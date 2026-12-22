@@ -1,0 +1,400 @@
+import { priorityRank } from "./task-display";
+import { relativeTaskDate } from "./dates";
+import type { Journal, Task } from "./types";
+
+export type SearchScope = "all" | "task" | "note" | "tag";
+
+export type SearchTagItem = {
+  id: string;
+  name: string;
+  count: number;
+};
+
+export type SearchResultTask = {
+  task: Task;
+  schedule: string;
+  score: number;
+};
+
+export type SearchResultNote = {
+  note: Journal;
+  snippet: string;
+  meta: string;
+  score: number;
+};
+
+export type SearchResultTag = {
+  tag: SearchTagItem;
+  score: number;
+};
+
+export type SearchResults = {
+  tasks: SearchResultTask[];
+  notes: SearchResultNote[];
+  tags: SearchResultTag[];
+  total: number;
+};
+
+type IndexedDoc = {
+  id: number;
+  kind: "task" | "note" | "tag";
+  primary: string;
+  primaryLower: string;
+  secondary: string;
+  secondaryLower: string;
+  tertiary: string;
+  tertiaryLower: string;
+  tokens: string[];
+  boost: number;
+  payload: Task | Journal | SearchTagItem;
+  extra: string;
+};
+
+type TrieNode = {
+  children: Map<string, TrieNode>;
+  docs: Set<number>;
+};
+
+export type SearchIndex = {
+  docs: IndexedDoc[];
+  trie: TrieNode;
+  taskScheduleById: Map<string, string>;
+  noteSnippetById: Map<string, { snippet: string; meta: string }>;
+};
+
+const WORD_RE = /[a-z0-9]+/g;
+
+function tokenize(text: string): string[] {
+  return text.toLowerCase().match(WORD_RE) ?? [];
+}
+
+function insertTrie(root: TrieNode, token: string, docId: number) {
+  let node = root;
+  for (let i = 0; i < token.length; i++) {
+    const ch = token[i];
+    let next = node.children.get(ch);
+    if (!next) {
+      next = { children: new Map(), docs: new Set() };
+      node.children.set(ch, next);
+    }
+    next.docs.add(docId);
+    node = next;
+  }
+}
+
+function lookupPrefix(root: TrieNode, prefix: string): Set<number> | null {
+  let node = root;
+  for (let i = 0; i < prefix.length; i++) {
+    const next = node.children.get(prefix[i]);
+    if (!next) return null;
+    node = next;
+  }
+  return node.docs;
+}
+
+/** Bounded Damerau-Levenshtein distance with early exit at maxDist. */
+function isWithinEditDistance(a: string, b: string, maxDist: number): boolean {
+  if (Math.abs(a.length - b.length) > maxDist) return false;
+  const m = a.length;
+  const n = b.length;
+  let prev = new Array<number>(n + 1);
+  let curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    let rowMin = curr[0];
+    const ai = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ai === b.charCodeAt(j - 1) ? 0 : 1;
+      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return false;
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n] <= maxDist;
+}
+
+function formatNoteMeta(dateIso: string, timezone: string): string {
+  const date = new Date(dateIso);
+  if (!Number.isFinite(date.getTime())) return "Journal";
+  const label = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    month: "short",
+    day: "numeric",
+  }).format(date);
+  return `Journal · ${label}`;
+}
+
+export function buildSearchIndex(
+  tasks: Task[],
+  journal: Journal[],
+  tags: SearchTagItem[],
+  timezone: string,
+  now: Date,
+): SearchIndex {
+  const docs: IndexedDoc[] = [];
+  const trie: TrieNode = { children: new Map(), docs: new Set() };
+  const taskScheduleById = new Map<string, string>();
+  const noteSnippetById = new Map<string, { snippet: string; meta: string }>();
+
+  for (const task of tasks) {
+    const schedule = task.due_at
+      ? relativeTaskDate(task.due_at, timezone, !!task.done, now)
+      : task.notes
+        ? task.notes.slice(0, 60)
+        : "Unscheduled";
+    taskScheduleById.set(task.id, schedule);
+
+    const primary = task.title;
+    const secondary = task.tag || "";
+    const tertiary = `${schedule} ${task.notes || ""}`;
+    const tokens = tokenize(`${primary} ${secondary} ${tertiary}`);
+    const id = docs.length;
+    const boost = (task.done ? -8 : 6) + (2 - priorityRank(task.priority)) * 2;
+    docs.push({
+      id,
+      kind: "task",
+      primary,
+      primaryLower: primary.toLowerCase(),
+      secondary,
+      secondaryLower: secondary.toLowerCase(),
+      tertiary,
+      tertiaryLower: tertiary.toLowerCase(),
+      tokens,
+      boost,
+      payload: task,
+      extra: schedule,
+    });
+    for (const tok of tokens) insertTrie(trie, tok, id);
+  }
+
+  for (const note of journal) {
+    const rawBody = (note.body || "").replace(/\s+/g, " ").trim();
+    const title = (note.summary || rawBody.slice(0, 60) || "Journal entry").trim();
+    const snippet = rawBody.slice(0, 120) || "Empty entry";
+    const meta = formatNoteMeta(note.created_at, timezone);
+    noteSnippetById.set(note.id, { snippet, meta });
+
+    const secondary = `${rawBody} ${note.summary || ""}`;
+    const tokens = tokenize(`${title} ${secondary}`);
+    const id = docs.length;
+    docs.push({
+      id,
+      kind: "note",
+      primary: title,
+      primaryLower: title.toLowerCase(),
+      secondary,
+      secondaryLower: secondary.toLowerCase(),
+      tertiary: meta,
+      tertiaryLower: meta.toLowerCase(),
+      tokens,
+      boost: 2,
+      payload: note,
+      extra: snippet,
+    });
+    for (const tok of tokens) insertTrie(trie, tok, id);
+  }
+
+  for (const tag of tags) {
+    const primary = tag.name;
+    const tokens = tokenize(primary);
+    const id = docs.length;
+    docs.push({
+      id,
+      kind: "tag",
+      primary,
+      primaryLower: primary.toLowerCase(),
+      secondary: "",
+      secondaryLower: "",
+      tertiary: "",
+      tertiaryLower: "",
+      tokens,
+      boost: Math.min(tag.count, 5),
+      payload: tag,
+      extra: "",
+    });
+    for (const tok of tokens) insertTrie(trie, tok, id);
+  }
+
+  return { docs, trie, taskScheduleById, noteSnippetById };
+}
+
+function scoreField(
+  fieldLower: string,
+  queryLower: string,
+  queryTokens: string[],
+  weight: number,
+): number {
+  if (!fieldLower) return 0;
+  let score = 0;
+  if (fieldLower === queryLower) score += weight * 6;
+  else if (fieldLower.startsWith(queryLower)) score += weight * 4;
+  else if (fieldLower.includes(queryLower)) score += weight * 2.5;
+
+  for (const tok of queryTokens) {
+    if (fieldLower.startsWith(tok)) score += weight * 1.4;
+    else if (fieldLower.includes(tok)) score += weight * 0.9;
+  }
+  return score;
+}
+
+export function querySearchIndex(
+  index: SearchIndex,
+  rawQuery: string,
+  scope: SearchScope,
+): SearchResults {
+  const query = rawQuery.trim();
+  const queryLower = query.toLowerCase();
+  const allowKind = (kind: IndexedDoc["kind"]) => scope === "all" || scope === kind;
+
+  if (!query) {
+    const tasks: SearchResultTask[] = [];
+    const notes: SearchResultNote[] = [];
+    const tags: SearchResultTag[] = [];
+    for (const doc of index.docs) {
+      if (!allowKind(doc.kind)) continue;
+      if (doc.kind === "task") {
+        tasks.push({ task: doc.payload as Task, schedule: doc.extra, score: doc.boost });
+      } else if (doc.kind === "note") {
+        const meta = index.noteSnippetById.get((doc.payload as Journal).id)!;
+        notes.push({ note: doc.payload as Journal, snippet: meta.snippet, meta: meta.meta, score: doc.boost });
+      } else {
+        tags.push({ tag: doc.payload as SearchTagItem, score: doc.boost });
+      }
+    }
+    tasks.sort((a, b) => b.score - a.score);
+    tags.sort((a, b) => b.tag.count - a.tag.count);
+    return { tasks, notes, tags, total: tasks.length + notes.length + tags.length };
+  }
+
+  const queryTokens = tokenize(queryLower);
+  const candidateIds = new Set<number>();
+
+  // 1. O(L) Trie prefix lookup for every query token
+  if (queryTokens.length > 0) {
+    for (const tok of queryTokens) {
+      const hits = lookupPrefix(index.trie, tok);
+      if (hits) {
+        for (const id of hits) candidateIds.add(id);
+      }
+    }
+  }
+
+  // 2. Substring + bounded fuzzy fallback when prefix hits are sparse
+  if (candidateIds.size < 12) {
+    for (const doc of index.docs) {
+      if (!allowKind(doc.kind) || candidateIds.has(doc.id)) continue;
+      if (
+        doc.primaryLower.includes(queryLower) ||
+        doc.secondaryLower.includes(queryLower) ||
+        doc.tertiaryLower.includes(queryLower)
+      ) {
+        candidateIds.add(doc.id);
+        continue;
+      }
+      if (queryLower.length >= 3) {
+        const maxDist = queryLower.length >= 6 ? 2 : 1;
+        for (const qTok of queryTokens) {
+          if (qTok.length < 3) continue;
+          if (doc.tokens.some((t) => isWithinEditDistance(qTok, t, maxDist))) {
+            candidateIds.add(doc.id);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const tasks: SearchResultTask[] = [];
+  const notes: SearchResultNote[] = [];
+  const tags: SearchResultTag[] = [];
+
+  for (const id of candidateIds) {
+    const doc = index.docs[id];
+    if (!allowKind(doc.kind)) continue;
+
+    let score =
+      doc.boost +
+      scoreField(doc.primaryLower, queryLower, queryTokens, 10) +
+      scoreField(doc.secondaryLower, queryLower, queryTokens, 5) +
+      scoreField(doc.tertiaryLower, queryLower, queryTokens, 2);
+
+    // Bonus when all query tokens match via prefix or substring
+    if (
+      queryTokens.length > 1 &&
+      queryTokens.every(
+        (t) =>
+          doc.primaryLower.includes(t) ||
+          doc.secondaryLower.includes(t) ||
+          doc.tertiaryLower.includes(t),
+      )
+    ) {
+      score += 12;
+    }
+
+    if (doc.kind === "task") {
+      tasks.push({ task: doc.payload as Task, schedule: doc.extra, score });
+    } else if (doc.kind === "note") {
+      const meta = index.noteSnippetById.get((doc.payload as Journal).id)!;
+      notes.push({ note: doc.payload as Journal, snippet: meta.snippet, meta: meta.meta, score });
+    } else {
+      tags.push({ tag: doc.payload as SearchTagItem, score });
+    }
+  }
+
+  tasks.sort(
+    (a, b) =>
+      b.score - a.score ||
+      priorityRank(a.task.priority) - priorityRank(b.task.priority),
+  );
+  notes.sort((a, b) => b.score - a.score);
+  tags.sort((a, b) => b.score - a.score || b.tag.count - a.tag.count);
+
+  return {
+    tasks: tasks.slice(0, 40),
+    notes: notes.slice(0, 20),
+    tags: tags.slice(0, 20),
+    total: tasks.length + notes.length + tags.length,
+  };
+}
+
+/** Merge overlapping match intervals for clean <mark> highlighting. */
+export function getHighlightRanges(
+  text: string,
+  rawQuery: string,
+): Array<[number, number]> {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query || !text) return [];
+  const lower = text.toLowerCase();
+  const terms = [...new Set([query, ...tokenize(query)])].filter(
+    (t) => t.length > 0,
+  );
+  const intervals: Array<[number, number]> = [];
+  for (const term of terms) {
+    let from = 0;
+    while (from < lower.length) {
+      const idx = lower.indexOf(term, from);
+      if (idx === -1) break;
+      intervals.push([idx, idx + term.length]);
+      from = idx + Math.max(1, term.length);
+    }
+  }
+  if (!intervals.length) return [];
+  intervals.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const merged: Array<[number, number]> = [intervals[0]];
+  for (let i = 1; i < intervals.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = intervals[i];
+    if (curr[0] <= prev[1]) {
+      prev[1] = Math.max(prev[1], curr[1]);
+    } else {
+      merged.push(curr);
+    }
+  }
+  return merged;
+}

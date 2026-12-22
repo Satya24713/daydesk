@@ -1,0 +1,716 @@
+package dev.satya.secondbrain;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+import androidx.webkit.WebViewAssetLoader;
+import java.util.ArrayList;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public class MainActivity extends AppCompatActivity {
+    private WebView webView;
+    private DatabaseHelper dbHelper;
+    private AndroidBridge bridge;
+    private ValueCallback<Uri[]> fileCallback;
+    private String pendingExportFilename;
+    private String pendingExportContent;
+    private final ExecutorService exportExecutor = Executors.newSingleThreadExecutor();
+    private static final int PICK_MEMORY = 501;
+    private static final int EXPORT_MEMORY = 502;
+    private static final int EXPORT_BACKUP = 503;
+    private static final int IMPORT_BACKUP = 504;
+    private static final int REQUEST_RECORD_AUDIO = 505;
+    private static final int REQUEST_POST_NOTIFICATIONS = 506;
+    public static volatile boolean isAppInForeground = false;
+    private SpeechRecognizer speechRecognizer;
+    private boolean pendingVoiceStart = false;
+    private boolean voiceActive = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable voiceRestartRunnable;
+    private Intent voiceRecognizerIntent;
+    private long lastVoiceRmsAt = 0L;
+    private static final String STATE_PENDING_EXPORT_FILENAME = "pending_export_filename";
+    private static final String STATE_PENDING_EXPORT_CONTENT = "pending_export_content";
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressWarnings("deprecation")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        if (savedInstanceState != null) {
+            pendingExportFilename = savedInstanceState.getString(STATE_PENDING_EXPORT_FILENAME);
+            pendingExportContent = savedInstanceState.getString(STATE_PENDING_EXPORT_CONTENT);
+        }
+
+        // Light status bar
+        Window window = getWindow();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            window.setStatusBarColor(Color.parseColor("#FCFCFD"));
+        }
+
+        dbHelper = new DatabaseHelper(this);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setFitsSystemWindows(true);
+        root.setBackgroundColor(Color.parseColor("#FCFCFD"));
+
+        webView = new WebView(this);
+        root.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(root);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+
+        final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/res/", new WebViewAssetLoader.ResourcesPathHandler(this))
+                .build();
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                return request == null ? null : assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                if (bridge != null) bridge.onWebViewReloaded();
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                if (uri != null
+                        && "https".equalsIgnoreCase(uri.getScheme())
+                        && "appassets.androidplatform.net".equalsIgnoreCase(uri.getHost())) {
+                    return false;
+                }
+                // External links (e.g. AI studio key): only open http(s) links outside the WebView.
+                if (uri != null && ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))) {
+                    try {
+                        Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                        startActivity(intent);
+                    } catch (Exception ignored) { }
+                }
+                return true;
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (fileCallback != null) fileCallback.onReceiveValue(null);
+                fileCallback = callback;
+                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                picker.addCategory(Intent.CATEGORY_OPENABLE);
+                picker.setType("*/*");
+                try { startActivityForResult(picker, PICK_MEMORY); }
+                catch (Exception e) { fileCallback.onReceiveValue(null); fileCallback = null; }
+                return true;
+            }
+        });
+
+        bridge = new AndroidBridge(this, dbHelper, webView);
+        webView.addJavascriptInterface(bridge, "AndroidBridge");
+        handleShareIntent(getIntent());
+        handleWidgetIntent(getIntent());
+
+        // Back button support
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack();
+                } else {
+                    finish();
+                }
+            }
+        });
+
+        webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html");
+        exportExecutor.execute(() -> AlarmScheduler.rescheduleAll(getApplicationContext()));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShareIntent(intent);
+        handleWidgetIntent(intent);
+    }
+
+    private void handleWidgetIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getStringExtra(TodayMomentumWidgetProvider.EXTRA_WIDGET_ACTION);
+        if (action == null || action.trim().isEmpty()) return;
+        intent.removeExtra(TodayMomentumWidgetProvider.EXTRA_WIDGET_ACTION);
+        if (bridge != null) {
+            bridge.handleWidgetAction(action);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        isAppInForeground = true;
+        if (WidgetUpdater.consumeMutated(this) && bridge != null) {
+            bridge.emitRefreshEvent();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        isAppInForeground = false;
+        WidgetUpdater.refreshAll(this);
+        super.onPause();
+    }
+
+    public void requestNotificationPermissionIfNeeded() {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return;
+            if (NotificationHelper.hasPermission(this)) return;
+            boolean alreadyRequested = NotificationHelper.wasPermissionRequested(this);
+            boolean shouldShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+                    this, Manifest.permission.POST_NOTIFICATIONS);
+            if (!alreadyRequested || shouldShowRationale) {
+                NotificationHelper.markPermissionRequested(this);
+                ActivityCompat.requestPermissions(
+                        this,
+                        new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                        REQUEST_POST_NOTIFICATIONS
+                );
+            } else {
+                try {
+                    Intent settingsIntent = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    settingsIntent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    startActivity(settingsIntent);
+                } catch (Exception ignored) {
+                    try {
+                        Intent appIntent = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                        appIntent.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(appIntent);
+                    } catch (Exception ignored2) { }
+                }
+            }
+        });
+    }
+
+    private void handleShareIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        String type = intent.getType();
+        if (type == null || !type.startsWith("text/")) return;
+        String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+        StringBuilder combined = new StringBuilder();
+        if (subject != null && !subject.trim().isEmpty()) {
+            combined.append(subject.trim());
+        }
+        if (text != null && !text.trim().isEmpty()) {
+            if (combined.length() > 0) combined.append("\n\n");
+            combined.append(text.trim());
+        }
+        String shared = combined.toString();
+        if (!shared.isEmpty() && bridge != null) {
+            bridge.handleIncomingShare(shared);
+        }
+        intent.setAction(Intent.ACTION_MAIN);
+    }
+
+    private void cancelVoiceRestart() {
+        if (voiceRestartRunnable != null) {
+            mainHandler.removeCallbacks(voiceRestartRunnable);
+            voiceRestartRunnable = null;
+        }
+    }
+
+    private void scheduleVoiceRestart(long delayMs) {
+        cancelVoiceRestart();
+        voiceRestartRunnable = () -> {
+            if (!voiceActive || isFinishing() || isDestroyed()
+                    || speechRecognizer == null || voiceRecognizerIntent == null) {
+                return;
+            }
+            try {
+                speechRecognizer.cancel();
+                speechRecognizer.startListening(voiceRecognizerIntent);
+            } catch (Exception ignored) { }
+        };
+        mainHandler.postDelayed(voiceRestartRunnable, delayMs);
+    }
+
+    public void startVoiceInput() {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                pendingVoiceStart = true;
+                if (bridge != null) bridge.emitVoiceEvent("permission_needed", "");
+                ActivityCompat.requestPermissions(
+                        this,
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        REQUEST_RECORD_AUDIO
+                );
+                return;
+            }
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                if (bridge != null) bridge.emitVoiceEvent("error", "Speech recognition is not available on this device.");
+                return;
+            }
+            voiceActive = true;
+            cancelVoiceRestart();
+            if (speechRecognizer == null) {
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+                speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                    @Override
+                    public void onReadyForSpeech(Bundle params) {
+                        lastVoiceRmsAt = 0L;
+                        if (bridge != null) bridge.emitVoiceEvent("listening", "");
+                    }
+                    @Override
+                    public void onBeginningOfSpeech() { }
+                    @Override
+                    public void onRmsChanged(float rmsdB) {
+                        long now = SystemClock.elapsedRealtime();
+                        if (now - lastVoiceRmsAt < 60L) return;
+                        lastVoiceRmsAt = now;
+                        float level = Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f));
+                        if (bridge != null) bridge.emitVoiceRms(level);
+                    }
+                    @Override
+                    public void onBufferReceived(byte[] buffer) { }
+                    @Override
+                    public void onEndOfSpeech() {
+                        if (!voiceActive && bridge != null) bridge.emitVoiceEvent("ended", "");
+                    }
+                    @Override
+                    public void onError(int error) {
+                        if (!voiceActive) return;
+                        if (voiceActive && (error == SpeechRecognizer.ERROR_NO_MATCH
+                                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                            scheduleVoiceRestart(180L);
+                            return;
+                        }
+                        if (error == SpeechRecognizer.ERROR_AUDIO
+                                || error == SpeechRecognizer.ERROR_NETWORK
+                                || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            voiceActive = false;
+                            cancelVoiceRestart();
+                            String msg = error == SpeechRecognizer.ERROR_AUDIO
+                                    ? "Audio recording error."
+                                    : error == SpeechRecognizer.ERROR_NETWORK
+                                    ? "Network error during voice input."
+                                    : "Microphone permission denied.";
+                            if (bridge != null) bridge.emitVoiceEvent("error", msg);
+                            return;
+                        }
+                        if (voiceActive) {
+                            scheduleVoiceRestart(180L);
+                            return;
+                        }
+                        String msg = error == SpeechRecognizer.ERROR_NO_MATCH
+                                ? "Didn't catch that. Try again."
+                                : "Voice input stopped.";
+                        if (bridge != null) bridge.emitVoiceEvent("error", msg);
+                    }
+                    @Override
+                    public void onResults(Bundle results) {
+                        String text = extractTopTranscript(results);
+                        if (voiceActive) {
+                            if (!text.isEmpty() && bridge != null) bridge.emitVoiceEvent("segment", text);
+                            scheduleVoiceRestart(120L);
+                        } else {
+                            if (bridge != null) bridge.emitVoiceEvent("final", text);
+                        }
+                    }
+                    @Override
+                    public void onPartialResults(Bundle partialResults) {
+                        String text = extractTopTranscript(partialResults);
+                        if (!text.isEmpty() && bridge != null) bridge.emitVoiceEvent("partial", text);
+                    }
+                    @Override
+                    public void onEvent(int eventType, Bundle params) { }
+                });
+            }
+            voiceRecognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L);
+            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
+            try {
+                speechRecognizer.cancel();
+                speechRecognizer.startListening(voiceRecognizerIntent);
+                if (bridge != null) bridge.emitVoiceEvent("listening", "");
+            } catch (Exception e) {
+                voiceActive = false;
+                cancelVoiceRestart();
+                if (bridge != null) bridge.emitVoiceEvent("error", "Could not start voice input.");
+            }
+        });
+    }
+
+    public void stopVoiceInput() {
+        runOnUiThread(() -> {
+            pendingVoiceStart = false;
+            voiceActive = false;
+            cancelVoiceRestart();
+            lastVoiceRmsAt = 0L;
+            if (speechRecognizer != null) {
+                try { speechRecognizer.stopListening(); } catch (Exception ignored) { }
+                try { speechRecognizer.cancel(); } catch (Exception ignored) { }
+            }
+            if (bridge != null) bridge.emitVoiceEvent("ended", "");
+        });
+    }
+
+    private static String extractTopTranscript(Bundle bundle) {
+        if (bundle == null) return "";
+        ArrayList<String> matches = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
+            return matches.get(0).trim();
+        }
+        return "";
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_RECORD_AUDIO) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            boolean shouldStart = pendingVoiceStart;
+            pendingVoiceStart = false;
+            if (granted && shouldStart) {
+                startVoiceInput();
+            } else if (!granted && bridge != null) {
+                bridge.emitVoiceEvent("error", "Microphone permission denied.");
+            }
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingExportFilename != null) {
+            outState.putString(STATE_PENDING_EXPORT_FILENAME, pendingExportFilename);
+        }
+        if (pendingExportContent != null) {
+            outState.putString(STATE_PENDING_EXPORT_CONTENT, pendingExportContent);
+        }
+    }
+
+    public void exportMemoryFile(String filename, String content) {
+        if (filename == null
+                || filename.length() > 120
+                || !filename.matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.md$")
+                || content == null
+                || content.length() > 20000) {
+            runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not export memory file.", Toast.LENGTH_SHORT).show());
+            return;
+        }
+        runOnUiThread(() -> {
+            pendingExportFilename = filename;
+            pendingExportContent = content;
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("text/markdown");
+            intent.putExtra(Intent.EXTRA_TITLE, filename);
+            try { startActivityForResult(intent, EXPORT_MEMORY); }
+            catch (Exception e) {
+                pendingExportFilename = null;
+                pendingExportContent = null;
+                Toast.makeText(getApplicationContext(), "Could not open file picker", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    public void exportBackupFile() {
+        runOnUiThread(() -> {
+            SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            fmt.setTimeZone(TimeZone.getDefault());
+            String filename = "daydesk-backup-" + fmt.format(new Date()) + ".zip";
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/zip");
+            intent.putExtra(Intent.EXTRA_TITLE, filename);
+            try { startActivityForResult(intent, EXPORT_BACKUP); }
+            catch (Exception e) {
+                Toast.makeText(getApplicationContext(), "Could not open file picker", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    public void importBackupFile() {
+        runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/zip");
+            try { startActivityForResult(intent, IMPORT_BACKUP); }
+            catch (Exception e) {
+                Toast.makeText(getApplicationContext(), "Could not open file picker", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void restoreBackupZip(Uri sourceUri) throws Exception {
+        String dbName = dbHelper.getDatabaseName();
+        File tempDb = new File(getCacheDir(), "restore-" + System.currentTimeMillis() + ".db");
+        boolean foundDb = false;
+        try {
+            try (InputStream rawIn = getContentResolver().openInputStream(sourceUri)) {
+                if (rawIn == null) throw new IOException("No input stream");
+                try (ZipInputStream zis = new ZipInputStream(rawIn)) {
+                    ZipEntry entry;
+                    while ((entry = zis.getNextEntry()) != null) {
+                        if (entry.getName().equals(dbName)) {
+                            try (FileOutputStream fos = new FileOutputStream(tempDb)) {
+                                byte[] buffer = new byte[8192];
+                                int read;
+                                while ((read = zis.read(buffer)) != -1) {
+                                    fos.write(buffer, 0, read);
+                                }
+                            }
+                            foundDb = true;
+                            break;
+                        }
+                        zis.closeEntry();
+                    }
+                }
+            }
+            if (!foundDb || tempDb.length() < 16) {
+                throw new IOException("Backup zip does not contain " + dbName);
+            }
+            byte[] header = new byte[16];
+            try (FileInputStream check = new FileInputStream(tempDb)) {
+                if (check.read(header) != 16) throw new IOException("Invalid SQLite file");
+            }
+            String magic = new String(header, StandardCharsets.US_ASCII);
+            if (!"SQLite format 3\0".equals(magic)) {
+                throw new IOException("Invalid SQLite header");
+            }
+
+            File dbFile = getDatabasePath(dbName);
+            File backupOld = new File(getCacheDir(), dbName + ".bak");
+            dbHelper.close();
+            if (dbFile.exists()) {
+                copyFile(dbFile, backupOld);
+            }
+            new File(dbFile.getPath() + "-wal").delete();
+            new File(dbFile.getPath() + "-shm").delete();
+            try {
+                copyFile(tempDb, dbFile);
+                backupOld.delete();
+            } catch (Exception e) {
+                if (backupOld.exists()) {
+                    copyFile(backupOld, dbFile);
+                    backupOld.delete();
+                }
+                throw e;
+            }
+        } finally {
+            if (tempDb.exists()) tempDb.delete();
+        }
+    }
+
+    private static void copyFile(File src, File dst) throws IOException {
+        try (FileInputStream in = new FileInputStream(src);
+             FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[8192];
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                out.write(buf, 0, read);
+            }
+        }
+    }
+
+    private void writeBackupZip(Uri targetUri) throws Exception {
+        dbHelper.getReadableDatabase().rawQuery("PRAGMA wal_checkpoint(FULL)", null).close();
+        File dbFile = getDatabasePath(dbHelper.getDatabaseName());
+        if (dbFile == null || !dbFile.exists()) {
+            throw new IOException("Database file not found");
+        }
+        JSONObject workspace = dbHelper.getWorkspaceData(false);
+        JSONArray memories = workspace.optJSONArray("memories");
+        JSONObject manifest = new JSONObject();
+        manifest.put("app", "Daydesk");
+        manifest.put("format_version", 1);
+        manifest.put("exported_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                .format(new Date()));
+        manifest.put("includes_api_key", false);
+        JSONObject counts = new JSONObject();
+        counts.put("tasks", workspace.optJSONArray("tasks") != null ? workspace.optJSONArray("tasks").length() : 0);
+        counts.put("journal", workspace.optJSONArray("journal") != null ? workspace.optJSONArray("journal").length() : 0);
+        counts.put("messages", workspace.optJSONArray("messages") != null ? workspace.optJSONArray("messages").length() : 0);
+        counts.put("metrics", workspace.optJSONArray("metrics") != null ? workspace.optJSONArray("metrics").length() : 0);
+        counts.put("metric_entries", workspace.optJSONArray("metricEntries") != null ? workspace.optJSONArray("metricEntries").length() : 0);
+        counts.put("memories", memories != null ? memories.length() : 0);
+        manifest.put("counts", counts);
+
+        try (OutputStream rawOut = getContentResolver().openOutputStream(targetUri)) {
+            if (rawOut == null) throw new IOException("No output stream");
+            try (ZipOutputStream zos = new ZipOutputStream(rawOut)) {
+                zos.putNextEntry(new ZipEntry("manifest.json"));
+                zos.write(manifest.toString(2).getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+
+                zos.putNextEntry(new ZipEntry(dbHelper.getDatabaseName()));
+                try (FileInputStream fis = new FileInputStream(dbFile)) {
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = fis.read(buffer)) != -1) {
+                        zos.write(buffer, 0, read);
+                    }
+                }
+                zos.closeEntry();
+
+                if (memories != null) {
+                    for (int i = 0; i < memories.length(); i++) {
+                        JSONObject meta = memories.optJSONObject(i);
+                        if (meta == null) continue;
+                        String id = meta.optString("id", "");
+                        String name = meta.optString("filename", id + ".md");
+                        if (id.isEmpty() || name.contains("..") || name.contains("/")) continue;
+                        JSONObject full = dbHelper.getMemory(id);
+                        String content = full.optString("content", "");
+                        zos.putNextEntry(new ZipEntry("memories/" + name));
+                        zos.write(content.getBytes(StandardCharsets.UTF_8));
+                        zos.closeEntry();
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == PICK_MEMORY && fileCallback != null) {
+            Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+            fileCallback.onReceiveValue(uri == null ? null : new Uri[]{uri});
+            fileCallback = null;
+        }
+        if (requestCode == EXPORT_MEMORY) {
+            String content = pendingExportContent;
+            pendingExportFilename = null;
+            pendingExportContent = null;
+            if (resultCode != RESULT_OK || data == null || data.getData() == null || content == null) return;
+            final Uri targetUri = data.getData();
+            if (exportExecutor.isShutdown()) return;
+            exportExecutor.execute(() -> {
+                try (OutputStream output = getContentResolver().openOutputStream(targetUri)) {
+                    if (output == null) throw new IOException("No output");
+                    output.write(content.getBytes(StandardCharsets.UTF_8));
+                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Memory file saved", Toast.LENGTH_SHORT).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not save memory file", Toast.LENGTH_SHORT).show());
+                }
+            });
+        }
+        if (requestCode == EXPORT_BACKUP) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri targetUri = data.getData();
+            if (exportExecutor.isShutdown()) return;
+            exportExecutor.execute(() -> {
+                try {
+                    writeBackupZip(targetUri);
+                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Backup saved", Toast.LENGTH_SHORT).show());
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not save backup", Toast.LENGTH_SHORT).show());
+                }
+            });
+        }
+        if (requestCode == IMPORT_BACKUP) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri sourceUri = data.getData();
+            if (exportExecutor.isShutdown()) return;
+            exportExecutor.execute(() -> {
+                try {
+                    restoreBackupZip(sourceUri);
+                    runOnUiThread(() -> {
+                        Toast.makeText(getApplicationContext(), "Backup restored", Toast.LENGTH_SHORT).show();
+                        if (webView != null) webView.reload();
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not restore backup", Toast.LENGTH_SHORT).show());
+                }
+            });
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        voiceActive = false;
+        cancelVoiceRestart();
+        if (speechRecognizer != null) {
+            try { speechRecognizer.destroy(); } catch (Exception ignored) { }
+            speechRecognizer = null;
+        }
+        exportExecutor.shutdown();
+        if (bridge != null) bridge.close();
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,2326 @@
+/* Centralized AI & Workspace Motion Layer
+ * GPU-friendly animations only: transform, opacity, and selective clip-path.
+ * All motion is gated by @media (prefers-reduced-motion: reduce).
+ */
+
+:root {
+  /* Easing curves */
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --motion-ease-spring-soft: cubic-bezier(0.2, 0.9, 0.25, 1.08);
+  --motion-ease-inout: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Durations */
+  --motion-instant: 110ms;
+  --motion-fast: 160ms;
+  --motion-base: 240ms;
+  --motion-slow: 320ms;
+  --motion-thinking: 1350ms;
+  --motion-ambient: 2600ms;
+
+  /* Stagger delays */
+  --motion-stagger: 42ms;
+  --motion-stagger-tight: 28ms;
+
+  /* Physics offsets & scales */
+  --motion-press-scale: 0.95;
+  --motion-press-scale-icon: 0.9;
+  --motion-hover-lift: -1px;
+  --motion-enter-y: 8px;
+
+  /* Glow tints (applied via pseudo-element opacity/transform, never animating box-shadow) */
+  --motion-ai-glow: rgba(37, 99, 235, 0.22);
+  --motion-ai-glow-cyan: rgba(2, 132, 199, 0.22);
+  --motion-success-glow: rgba(5, 150, 105, 0.22);
+}
+
+/* ---------- Core keyframes ---------- */
+
+@keyframes aiBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes aiDrawerIn {
+  from {
+    opacity: 0.65;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aiDrawerInMobile {
+  from {
+    opacity: 0.72;
+    transform: translate3d(0, 22px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aiPopoverIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes aiChipIn {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes aiMsgEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--motion-enter-y), 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aiWelcomeIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 7px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aiGlowHalo {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.1);
+  }
+}
+
+@keyframes aiThinkingDot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.32;
+    transform: translate3d(0, 0, 0) scale(0.82);
+  }
+  40% {
+    opacity: 1;
+    transform: translate3d(0, -3px, 0) scale(1.06);
+  }
+}
+
+@keyframes aiShimmerText {
+  from {
+    background-position: 180% 50%;
+  }
+  to {
+    background-position: -80% 50%;
+  }
+}
+
+@keyframes aiCursorPulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  50% {
+    opacity: 0.22;
+    transform: scaleY(0.88);
+  }
+}
+
+@keyframes aiProposalIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.99);
+    clip-path: inset(0 0 18% 0 round 14px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    clip-path: inset(0 0 0 0 round 14px);
+  }
+}
+
+@keyframes aiProposalItemIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes aiCheckPop {
+  0% {
+    opacity: 0.4;
+    transform: scale(0.65);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes aiSpinOnce {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aiSavingSweep {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(200%, 0, 0);
+  }
+}
+
+@keyframes aiConfirmPop {
+  0% {
+    transform: scale(0.94);
+  }
+  65% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* ---------- AI trigger buttons (physics + compositor glow) ---------- */
+
+.sb-ai-btn {
+  position: relative;
+  isolation: isolate;
+  transition:
+    transform var(--motion-fast) var(--motion-ease-spring-soft),
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.sb-ai-btn::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: linear-gradient(
+    120deg,
+    var(--motion-ai-glow-cyan),
+    var(--motion-ai-glow)
+  );
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  filter: blur(8px);
+  transform: scale(0.96);
+  transition:
+    opacity var(--motion-base) var(--motion-ease-out),
+    transform var(--motion-base) var(--motion-ease-out);
+}
+
+.sb-ai-btn:hover {
+  transform: translate3d(0, var(--motion-hover-lift), 0);
+}
+
+.sb-ai-btn:hover::before,
+.sb-ai-btn[data-ai-open="true"]::before {
+  opacity: 0.5;
+  transform: scale(1.02);
+}
+
+.sb-ai-btn[data-ai-busy="true"]::before {
+  opacity: 0.7;
+  animation: aiGlowHalo var(--motion-ambient) var(--motion-ease-inout) infinite;
+}
+
+.sb-ai-btn:active {
+  transform: scale(0.97);
+  transition-duration: var(--motion-instant);
+}
+
+.sb-ai-btn svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring);
+}
+
+.sb-ai-btn:hover svg {
+  transform: scale(1.1) rotate(-8deg);
+}
+
+/* Mobile central AI trigger button */
+.mobile-nav > button.mobile-add {
+  position: relative;
+  isolation: isolate;
+  transition:
+    transform var(--motion-fast) var(--motion-ease-spring-soft),
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out);
+}
+
+.mobile-nav > button.mobile-add::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    var(--motion-ai-glow) 0%,
+    var(--motion-ai-glow-cyan) 45%,
+    transparent 72%
+  );
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transform: scale(0.9);
+  transition:
+    opacity var(--motion-base) var(--motion-ease-out),
+    transform var(--motion-base) var(--motion-ease-out);
+}
+
+.mobile-nav > button.mobile-add:hover {
+  transform: translate3d(0, -1px, 0) scale(1.03);
+}
+
+.mobile-nav > button.mobile-add:hover::after,
+.mobile-nav > button.mobile-add.active::after {
+  opacity: 0.85;
+  transform: scale(1.06);
+}
+
+.mobile-nav > button.mobile-add[data-ai-busy="true"]::after {
+  opacity: 0.9;
+  animation: aiGlowHalo var(--motion-ambient) var(--motion-ease-inout) infinite;
+}
+
+.mobile-nav > button.mobile-add:active {
+  transform: scale(0.91);
+  transition-duration: var(--motion-instant);
+}
+
+.mobile-nav > button.mobile-add svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring);
+}
+
+.mobile-nav > button.mobile-add:hover svg {
+  transform: rotate(-10deg) scale(1.08);
+}
+
+/* Inline "Reflect in AI" trigger inside Journal */
+.ai-trigger-inline {
+  transition:
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-trigger-inline svg {
+  transition: transform var(--motion-fast) var(--motion-ease-out);
+}
+
+.ai-trigger-inline:hover svg {
+  transform: translate3d(2px, -2px, 0);
+}
+
+.ai-trigger-inline:active {
+  transform: scale(var(--motion-press-scale));
+}
+
+/* ---------- AI drawer entrance & scroll stability ---------- */
+
+.ai-drawer-backdrop {
+  animation: aiBackdropIn var(--motion-fast) var(--motion-ease-out) both;
+}
+
+.ai-drawer {
+  animation: aiDrawerIn var(--motion-slow) var(--motion-ease-out) both;
+  will-change: transform, opacity;
+}
+
+@media (max-width: 600px) {
+  .ai-drawer {
+    animation-name: aiDrawerInMobile;
+    animation-duration: 280ms;
+  }
+}
+
+.ai-drawer-body {
+  overscroll-behavior: contain;
+  overflow-anchor: auto;
+}
+
+.ai-drawer-close {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-drawer-close:active {
+  transform: scale(var(--motion-press-scale-icon));
+}
+
+.ai-clear-btn {
+  transition:
+    color var(--motion-fast) var(--motion-ease-out),
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-clear-btn:active:not(:disabled) {
+  transform: scale(var(--motion-press-scale));
+}
+
+.ai-clear-btn[data-confirm="true"] {
+  animation: aiConfirmPop var(--motion-base) var(--motion-ease-spring-soft);
+}
+
+/* ---------- Active companion breathing cues ---------- */
+
+.ai-drawer-title svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring);
+}
+
+.ai-drawer[data-busy="true"] .ai-drawer-title svg {
+  animation: aiGlowHalo var(--motion-ambient) var(--motion-ease-inout) infinite;
+}
+
+.ai-msg-avatar {
+  position: relative;
+  isolation: isolate;
+}
+
+.ai-msg-avatar[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  background: radial-gradient(
+    circle,
+    var(--motion-ai-glow-cyan) 0%,
+    transparent 70%
+  );
+  z-index: -1;
+  pointer-events: none;
+  animation: aiGlowHalo 1800ms var(--motion-ease-inout) infinite;
+}
+
+/* ---------- Empty welcome & starter buttons ---------- */
+
+.ai-welcome-badge {
+  position: relative;
+  isolation: isolate;
+  animation: aiWelcomeIn var(--motion-slow) var(--motion-ease-out) both;
+}
+
+.ai-welcome-badge::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 16px;
+  background: radial-gradient(
+    circle,
+    rgba(2, 132, 199, 0.2) 0%,
+    rgba(236, 72, 153, 0.12) 50%,
+    transparent 74%
+  );
+  z-index: -1;
+  pointer-events: none;
+  animation: aiGlowHalo 3400ms var(--motion-ease-inout) infinite;
+}
+
+.ai-welcome-title {
+  animation: aiWelcomeIn var(--motion-slow) var(--motion-ease-out) 40ms both;
+}
+
+.ai-welcome-sub {
+  animation: aiWelcomeIn var(--motion-slow) var(--motion-ease-out) 80ms both;
+}
+
+.ai-starter-btn {
+  animation: aiWelcomeIn var(--motion-slow) var(--motion-ease-out)
+    calc(110ms + var(--i, 0) * var(--motion-stagger)) both;
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-starter-btn:hover {
+  transform: translate3d(0, var(--motion-hover-lift), 0);
+}
+
+.ai-starter-btn:active {
+  transform: scale(0.985);
+  transition-duration: var(--motion-instant);
+}
+
+.ai-starter-arrow {
+  transition:
+    transform var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.ai-starter-btn:hover .ai-starter-arrow {
+  color: #0284c7;
+  transform: translate3d(2px, -2px, 0);
+}
+
+/* ---------- Composer, memory popover & chips ---------- */
+
+.ai-mem-popover {
+  transform-origin: bottom center;
+  animation: aiPopoverIn var(--motion-base) var(--motion-ease-spring-soft) both;
+}
+
+.ai-chip {
+  animation: aiChipIn var(--motion-fast) var(--motion-ease-spring) both;
+}
+
+.ai-chip button {
+  transition:
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-chip button:active {
+  transform: scale(0.85);
+}
+
+.ai-composer {
+  transition:
+    border-color var(--motion-fast) var(--motion-ease-out),
+    background var(--motion-fast) var(--motion-ease-out);
+}
+
+.ai-plus-btn {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-plus-btn svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring-soft);
+}
+
+.ai-plus-btn[aria-expanded="true"] {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+.ai-plus-btn[aria-expanded="true"] svg {
+  transform: rotate(45deg);
+}
+
+.ai-plus-btn:active {
+  transform: scale(var(--motion-press-scale-icon));
+}
+
+.ai-send-btn {
+  position: relative;
+  isolation: isolate;
+  transition:
+    transform var(--motion-fast) var(--motion-ease-spring-soft),
+    opacity var(--motion-fast) var(--motion-ease-out),
+    background var(--motion-fast) var(--motion-ease-out);
+}
+
+.ai-send-btn::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  background: var(--motion-ai-glow);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  filter: blur(7px);
+  transition: opacity var(--motion-base) var(--motion-ease-out);
+}
+
+.ai-send-btn:not(:disabled):hover {
+  transform: translate3d(0, var(--motion-hover-lift), 0);
+  background: #1e293b;
+}
+
+.ai-send-btn:not(:disabled):hover::before {
+  opacity: 0.7;
+}
+
+.ai-send-btn:not(:disabled):active {
+  transform: scale(var(--motion-press-scale));
+  transition-duration: var(--motion-instant);
+}
+
+/* ---------- Ambient thinking indicator (replaces static spinner) ---------- */
+
+.ai-thinking {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #64748b;
+  margin-top: 10px;
+  min-height: 20px;
+  animation: aiMsgEnter var(--motion-base) var(--motion-ease-out) both;
+}
+
+.ai-thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 14px;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.ai-thinking-dots > span {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #0284c7;
+  will-change: transform, opacity;
+  animation: aiThinkingDot var(--motion-thinking) var(--motion-ease-inout)
+    infinite;
+}
+
+.ai-thinking-dots > span:nth-child(2) {
+  animation-delay: 160ms;
+}
+
+.ai-thinking-dots > span:nth-child(3) {
+  animation-delay: 320ms;
+}
+
+.ai-thinking-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #64748b;
+  font-size: 13px;
+  min-height: 20px;
+}
+
+.ai-thinking-label {
+  background: linear-gradient(
+    90deg,
+    #64748b 0%,
+    #64748b 36%,
+    #0284c7 50%,
+    #64748b 64%,
+    #64748b 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiShimmerText 2200ms var(--motion-ease-inout) infinite;
+}
+
+/* ---------- Streaming text & cursor ---------- */
+
+.stream-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1.02em;
+  margin-left: 2px;
+  vertical-align: -0.15em;
+  border-radius: 999px;
+  background: #0284c7;
+  will-change: opacity, transform;
+  animation: aiCursorPulse 920ms var(--motion-ease-inout) infinite;
+}
+
+.ai-msg-enter {
+  animation: aiMsgEnter var(--motion-base) var(--motion-ease-out) both;
+}
+
+.ai-msg-text {
+  overflow-anchor: auto;
+}
+
+/* ---------- Inline message metadata & micro-actions ---------- */
+
+.ai-msg-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  min-height: 24px;
+}
+
+.ai-msg-meta-row .message-time {
+  margin-top: 0;
+}
+
+.ai-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.ai-micro-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-micro-btn:hover:not(:disabled) {
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.ai-micro-btn:active:not(:disabled) {
+  transform: scale(0.88);
+  transition-duration: var(--motion-instant);
+}
+
+.ai-micro-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ai-micro-btn[data-copied="true"] {
+  color: #059669;
+  background: #ecfdf5;
+}
+
+.ai-icon-pop {
+  display: inline-flex;
+  animation: aiCheckPop 260ms var(--motion-ease-spring) both;
+}
+
+.ai-icon-spin-once {
+  display: inline-flex;
+  animation: aiSpinOnce 520ms var(--motion-ease-out) both;
+}
+
+/* ---------- Proposal cards & Accept / Dismiss controls ---------- */
+
+.ai-drawer .proposal.ai-proposal-enter {
+  animation: aiProposalIn var(--motion-slow) var(--motion-ease-out) both;
+}
+
+.ai-drawer .proposal.ai-proposal-enter .proposal-item {
+  animation: aiProposalItemIn var(--motion-base) var(--motion-ease-out)
+    calc(70ms + var(--i, 0) * var(--motion-stagger-tight)) both;
+}
+
+.ai-proposal-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ai-drawer .proposal .ai-proposal-actions .button.primary {
+  flex: 1;
+  width: auto;
+  margin-top: 0;
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform var(--motion-fast) var(--motion-ease-spring-soft),
+    background var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out);
+}
+
+.ai-drawer .proposal .ai-proposal-actions .button.primary:not(:disabled):hover {
+  transform: translate3d(0, var(--motion-hover-lift), 0);
+  background: #1d4ed8;
+}
+
+.ai-drawer .proposal .ai-proposal-actions .button.primary:not(:disabled):active {
+  transform: scale(0.975);
+  transition-duration: var(--motion-instant);
+}
+
+.ai-drawer
+  .proposal
+  .ai-proposal-actions
+  .button.primary[data-state="saving"] {
+  background: #2563eb;
+  color: #ffffff;
+  opacity: 0.92;
+}
+
+.ai-drawer
+  .proposal
+  .ai-proposal-actions
+  .button.primary[data-state="saving"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 100%
+  );
+  animation: aiSavingSweep 1100ms var(--motion-ease-inout) infinite;
+  pointer-events: none;
+}
+
+.ai-drawer
+  .proposal
+  .ai-proposal-actions
+  .button.primary[data-state="applied"] {
+  background: #ecfdf5;
+  color: #059669;
+  opacity: 1;
+}
+
+.ai-drawer
+  .proposal
+  .ai-proposal-actions
+  .button.primary[data-state="applied"]
+  svg {
+  animation: aiCheckPop 300ms var(--motion-ease-spring) both;
+}
+
+.ai-proposal-dismiss {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #64748b;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex-shrink: 0;
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-proposal-dismiss:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.ai-proposal-dismiss:active:not(:disabled) {
+  transform: scale(0.95);
+  transition-duration: var(--motion-instant);
+}
+
+.ai-proposal-dismissed-bar {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px dashed #cbd5e1;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #64748b;
+  animation: aiMsgEnter var(--motion-fast) var(--motion-ease-out) both;
+}
+
+.ai-proposal-restore {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #2563eb;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ai-proposal-restore:hover {
+  background: #eff6ff;
+}
+
+.ai-proposal-restore:active {
+  transform: scale(0.95);
+}
+
+/* ---------- Reduced motion override ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-drawer-backdrop,
+  .ai-drawer,
+  .ai-mem-popover,
+  .ai-chip,
+  .ai-msg-enter,
+  .ai-thinking,
+  .ai-welcome-badge,
+  .ai-welcome-title,
+  .ai-welcome-sub,
+  .ai-starter-btn,
+  .ai-drawer .proposal.ai-proposal-enter,
+  .ai-drawer .proposal.ai-proposal-enter .proposal-item,
+  .ai-proposal-dismissed-bar,
+  .ai-icon-pop,
+  .ai-icon-spin-once,
+  .ai-clear-btn[data-confirm="true"],
+  .ai-thinking-dots > span,
+  .ai-thinking-label,
+  .stream-cursor,
+  .sb-ai-btn::before,
+  .mobile-nav > button.mobile-add::after,
+  .ai-welcome-badge::after,
+  .ai-msg-avatar::after,
+  .ai-drawer[data-busy="true"] .ai-drawer-title svg,
+  .ai-drawer
+    .proposal
+    .ai-proposal-actions
+    .button.primary[data-state="saving"]::after,
+  .sheet-backdrop,
+  .sheet,
+  .ss-backdrop,
+  .ss-panel,
+  .ss-icon.is-typing-bump,
+  .ss-clear-btn,
+  .ss-count-pop,
+  .ss-stagger-item,
+  .ss-mark,
+  .st-backdrop,
+  .st-sheet,
+  .st-tabpanel-enter,
+  .capture-modal-backdrop,
+  .capture-modal,
+  .cm-tag-menu,
+  .up-stream-enter-right,
+  .up-stream-enter-left,
+  .up-calendar-card,
+  .up-tag-popover,
+  .up-composer-details,
+  .up-btn-primary,
+  .view-enter,
+  .ts-backdrop,
+  .ts-sheet,
+  .ts-collapsible,
+  .ts-btn-primary[data-state="saving"]::after,
+  .detail-sheet,
+  .detail-sheet-frame,
+  .tk-date-swap,
+  .tk-row-stagger,
+  .tk-preset-stagger,
+  .task-check-pop {
+    animation: none !important;
+  }
+
+  .ai-thinking-label {
+    background: none;
+    color: #64748b;
+  }
+
+  .sb-ai-btn,
+  .mobile-nav > button,
+  .mobile-nav > button svg,
+  .mobile-nav > button.mobile-add,
+  .ai-starter-btn,
+  .ai-micro-btn,
+  .ai-send-btn,
+  .ai-plus-btn,
+  .ai-plus-btn svg,
+  .ai-proposal-dismiss,
+  .ai-proposal-restore,
+  .ai-drawer-close,
+  .ai-clear-btn,
+  .ai-trigger-inline,
+  .ai-trigger-inline svg,
+  .up-seg-thumb,
+  .st-tabs-thumb,
+  .tk-segmented-thumb,
+  .tk-progress-fill,
+  .tk-btn-log,
+  .tk-btn-log svg,
+  .water-pill-btn,
+  .filter-trigger-btn,
+  .filter-trigger-btn svg,
+  .sort-btn,
+  .new-task-btn,
+  .new-task-btn svg,
+  .cat-picker-option,
+  .ss-field-wrap,
+  .ss-scope-pill,
+  .ruler-readout-btn,
+  .ruler-tick-bar,
+  .tracker-heatmap > div,
+  .pin-switch-thumb,
+  .task-check,
+  .cm-tag-chevron,
+  .ts-type-pill,
+  .ts-btn-primary {
+    transition: none !important;
+  }
+}
+
+/* =========================================================================
+ * Global Interactive Motion Layer
+ * Category sheet, Search, Settings, Upcoming tabs, Task Composer,
+ * Quick Habits, Apple Ruler Slider, Tracker & Entry sheets.
+ * ========================================================================= */
+
+@keyframes sheetBackdropOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes sheetSlideUp {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheetSlideDown {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes sheetRiseDesktop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 36px, 0) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sheetDropDesktop {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0) scale(0.975);
+  }
+}
+
+@keyframes drawerOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(32px, 0, 0);
+  }
+}
+
+@keyframes drawerOutMobile {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+}
+
+@keyframes typingIconBump {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.22) rotate(-8deg);
+    color: #2563eb;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes markPop {
+  from {
+    opacity: 0.65;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes streamFromRight {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes streamFromLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes collapsibleIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes dateSwap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes taskCheckPop {
+  0% {
+    transform: scale(0.76);
+  }
+  55% {
+    transform: scale(1.16);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* ---------- AI drawer smooth close ---------- */
+
+.ai-drawer-backdrop.is-closing {
+  animation: sheetBackdropOut 220ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.ai-drawer-backdrop.is-closing .ai-drawer {
+  animation: drawerOut 220ms var(--motion-ease-out) both;
+}
+
+@media (max-width: 600px) {
+  .ai-drawer-backdrop.is-closing .ai-drawer {
+    animation-name: drawerOutMobile;
+  }
+}
+
+/* ---------- View switches & Mobile nav ---------- */
+
+.view-enter {
+  animation: viewEnter 260ms var(--motion-ease-out) backwards;
+}
+
+.mobile-nav > button:not(.mobile-add) {
+  transition:
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.mobile-nav > button:not(.mobile-add) svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring);
+}
+
+.mobile-nav > button:not(.mobile-add).active svg {
+  transform: translate3d(0, -1px, 0) scale(1.08);
+}
+
+.mobile-nav > button:not(.mobile-add):active {
+  transform: scale(0.92);
+}
+
+/* ---------- Today toolbar, task check & quick habits ---------- */
+
+.filter-trigger-btn,
+.sort-btn {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.filter-trigger-btn:active,
+.sort-btn:active {
+  transform: scale(0.95);
+}
+
+.filter-trigger-btn svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring-soft);
+}
+
+.filter-trigger-btn[aria-expanded="true"] svg {
+  transform: rotate(-90deg) !important;
+}
+
+.new-task-btn svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring);
+}
+
+.new-task-btn:hover svg {
+  transform: rotate(90deg) scale(1.06);
+}
+
+.task-check {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring);
+}
+
+.check-target:active .task-check {
+  transform: scale(0.84);
+}
+
+.check-target[aria-pressed="true"] .task-check {
+  animation: taskCheckPop 280ms var(--motion-ease-spring);
+}
+
+.water-pill-btn {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.water-pill-btn:hover:not(:disabled) {
+  transform: translate3d(0, -1px, 0);
+}
+
+.water-pill-btn:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: var(--motion-instant);
+}
+
+/* ---------- Category picker sheet (bottom-to-top) ---------- */
+
+.sheet-backdrop {
+  animation: aiBackdropIn 200ms var(--motion-ease-out) both;
+}
+
+.sheet-backdrop.is-closing {
+  animation: sheetBackdropOut 220ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.sheet {
+  animation: sheetRiseDesktop 280ms var(--motion-ease-spring-soft) both;
+  will-change: transform, opacity;
+}
+
+.sheet.is-closing {
+  animation: sheetDropDesktop 220ms var(--motion-ease-out) both;
+}
+
+@media (max-width: 600px) {
+  .sheet {
+    padding-top: 4px;
+    animation: sheetSlideUp 280ms var(--motion-ease-out) both;
+  }
+  .sheet.is-closing {
+    animation: sheetSlideDown 200ms var(--motion-ease-out) both;
+  }
+}
+
+.cat-picker-option {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.cat-picker-option:active {
+  transform: scale(0.975);
+}
+
+/* ---------- Search sheet (fluid open/close + typing feedback) ---------- */
+
+.ss-backdrop {
+  animation: aiBackdropIn 180ms var(--motion-ease-out) both;
+}
+
+.ss-backdrop.is-closing {
+  animation: sheetBackdropOut 220ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.ss-panel {
+  animation: sheetSlideUp 290ms var(--motion-ease-out) both;
+  will-change: transform, opacity;
+}
+
+.ss-panel.is-closing {
+  animation: sheetSlideDown 220ms var(--motion-ease-out) both;
+}
+
+.ss-field-wrap {
+  transition: transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ss-field-wrap:focus-within {
+  transform: translate3d(0, -1px, 0);
+}
+
+.ss-icon.is-typing-bump {
+  animation: typingIconBump 220ms var(--motion-ease-spring);
+}
+
+.ss-clear-btn {
+  animation: aiChipIn 160ms var(--motion-ease-spring) both;
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ss-clear-btn:active {
+  transform: scale(0.86);
+}
+
+.ss-count-pop {
+  display: inline-flex;
+  animation: aiChipIn 180ms var(--motion-ease-spring) both;
+}
+
+.ss-scope-pill {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ss-scope-pill:active {
+  transform: scale(0.94);
+}
+
+.ss-stagger-item {
+  animation: aiProposalItemIn 220ms var(--motion-ease-out)
+    calc(var(--i, 0) * var(--motion-stagger-tight)) both;
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ss-stagger-item:active {
+  transform: scale(0.985);
+}
+
+.ss-mark {
+  display: inline;
+  animation: markPop 180ms var(--motion-ease-out) both;
+}
+
+/* ---------- Settings sheet (fluid open/close + sliding tab thumb) ---------- */
+
+.st-backdrop {
+  animation: aiBackdropIn 180ms var(--motion-ease-out) both;
+}
+
+.st-backdrop.is-closing {
+  animation: sheetBackdropOut 220ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.st-sheet {
+  animation: sheetRiseDesktop 260ms var(--motion-ease-spring-soft) both;
+  will-change: transform, opacity;
+}
+
+.st-sheet.is-closing {
+  animation: sheetDropDesktop 220ms var(--motion-ease-out) both;
+}
+
+@media (max-width: 540px) {
+  .st-sheet {
+    animation: sheetSlideUp 300ms var(--motion-ease-out) both;
+  }
+  .st-sheet.is-closing {
+    animation: sheetSlideDown 220ms var(--motion-ease-out) both;
+  }
+}
+
+.st-tabs {
+  position: relative;
+  isolation: isolate;
+  gap: 0;
+}
+
+.st-tabs-thumb {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  bottom: 4px;
+  border-radius: 9px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform 280ms var(--motion-ease-spring-soft);
+  z-index: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.st-tab {
+  position: relative;
+  z-index: 1;
+}
+
+.st-tab[aria-selected="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.st-tabpanel-enter {
+  animation: viewEnter 220ms var(--motion-ease-out) both;
+}
+
+/* ---------- Upcoming tabs (sliding pill + directional stream) ---------- */
+
+#upcomingView .up-segmented {
+  position: relative;
+  isolation: isolate;
+  gap: 0;
+}
+
+#upcomingView .up-seg-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  bottom: 3px;
+  border-radius: 7px;
+  background: var(--up-surface);
+  box-shadow: 0 1px 3px rgba(24, 24, 27, 0.1), 0 1px 1px rgba(24, 24, 27, 0.04);
+  transition: transform 280ms var(--motion-ease-spring-soft);
+  z-index: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+#upcomingView .up-seg-btn {
+  position: relative;
+  z-index: 1;
+  transition:
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+#upcomingView .up-seg-btn:active {
+  transform: scale(0.96);
+}
+
+#upcomingView .up-seg-btn[aria-pressed="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+
+.up-stream-enter-right {
+  animation: streamFromRight 240ms var(--motion-ease-out) both;
+}
+
+.up-stream-enter-left {
+  animation: streamFromLeft 240ms var(--motion-ease-out) both;
+}
+
+.up-calendar-card,
+.up-tag-popover,
+.up-composer-details {
+  animation: collapsibleIn 220ms var(--motion-ease-out) both;
+}
+
+.up-btn-primary {
+  animation: aiChipIn 180ms var(--motion-ease-spring) both;
+}
+
+/* ---------- Task editor (modal/sheet enter & exit) ---------- */
+
+.capture-modal-backdrop {
+  animation: aiBackdropIn 180ms var(--motion-ease-out) both;
+}
+
+.capture-modal-backdrop.is-closing {
+  animation: sheetBackdropOut 220ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.capture-modal {
+  animation: sheetRiseDesktop 260ms var(--motion-ease-spring-soft) both;
+  will-change: transform, opacity;
+}
+
+.capture-modal.is-closing {
+  animation: sheetDropDesktop 220ms var(--motion-ease-out) both;
+}
+
+@media (max-width: 600px) {
+  .capture-modal {
+    animation: sheetSlideUp 300ms var(--motion-ease-out) both;
+  }
+  .capture-modal.is-closing {
+    animation: sheetSlideDown 220ms var(--motion-ease-out) both;
+  }
+}
+
+.cm-tag-menu {
+  transform-origin: top center;
+  animation: aiPopoverIn 200ms var(--motion-ease-spring-soft) both;
+}
+
+.cm-tag-chevron {
+  transition: transform var(--motion-base) var(--motion-ease-spring-soft);
+}
+
+/* ---------- Apple iOS-inspired horizontal RulerSlider ---------- */
+
+.ts-hero-box.is-ruler {
+  padding: 16px 0 12px;
+  overflow: hidden;
+}
+
+.ruler-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ruler-readout-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 0 16px;
+}
+
+.ruler-readout-edit {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ruler-readout-btn {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  padding: 2px 12px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  cursor: text;
+  transition:
+    transform 120ms var(--motion-ease-spring),
+    background var(--motion-fast) var(--motion-ease-out);
+}
+
+.ruler-readout-btn:hover {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.ruler-readout-btn.is-bump {
+  transform: scale(1.06);
+}
+
+.ruler-readout-num {
+  font-size: 42px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  color: var(--text-primary, #111827);
+}
+
+.ruler-readout-unit {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+}
+
+.ruler-hint {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted, #94a3b8);
+}
+
+.ruler-viewport {
+  position: relative;
+  width: 100%;
+  height: 76px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 18%,
+    #000 82%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 18%,
+    #000 82%,
+    transparent 100%
+  );
+}
+
+.ruler-needle {
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 3px;
+  height: 46px;
+  margin-left: -1.5px;
+  border-radius: 999px;
+  background: var(--accent, #2563eb);
+  box-shadow: 0 0 10px rgba(37, 99, 235, 0.35);
+  z-index: 3;
+  pointer-events: none;
+}
+
+.ruler-track {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  height: 100%;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  cursor: grab;
+  -webkit-overflow-scrolling: touch;
+  outline: none;
+}
+
+.ruler-track::-webkit-scrollbar {
+  display: none;
+}
+
+.ruler-track.is-dragging {
+  cursor: grabbing;
+  scroll-snap-type: none;
+}
+
+.ruler-spacer {
+  flex: 0 0 calc(50% - 7px);
+  height: 1px;
+}
+
+.ruler-ticks {
+  display: flex;
+  align-items: flex-start;
+  height: 100%;
+}
+
+.ruler-tick {
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 12px 0 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  scroll-snap-align: center;
+  cursor: pointer;
+}
+
+.ruler-tick-bar {
+  width: 1.5px;
+  height: 16px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.18);
+  transition:
+    background 120ms var(--motion-ease-out),
+    transform 120ms var(--motion-ease-out);
+}
+
+.ruler-tick.is-major .ruler-tick-bar {
+  width: 2px;
+  height: 30px;
+  background: rgba(15, 23, 42, 0.42);
+}
+
+.ruler-tick.is-active .ruler-tick-bar {
+  background: var(--accent, #2563eb);
+  transform: scaleY(1.12);
+}
+
+.ruler-tick-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #64748b);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ruler-tick.is-active .ruler-tick-label {
+  color: var(--accent, #2563eb);
+}
+
+/* ---------- Tracker, Detail & Entry sheets (enter + slide-back exit) ---------- */
+
+[data-sonner-toast] {
+  will-change: transform, opacity;
+}
+
+[data-sonner-toast][data-swiping="false"][data-mounted="true"][data-swipe-out="false"] {
+  transition:
+    transform 240ms var(--motion-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    opacity 240ms var(--motion-ease-out, cubic-bezier(0.22, 1, 0.36, 1)),
+    height 300ms ease,
+    box-shadow 200ms ease;
+}
+
+.ts-backdrop {
+  animation: aiBackdropIn 180ms var(--motion-ease-out) both;
+}
+
+.ts-backdrop.is-closing {
+  animation: sheetBackdropOut 220ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.ts-backdrop > .ts-sheet {
+  animation: sheetRiseDesktop 280ms var(--motion-ease-spring-soft) both;
+  will-change: transform, opacity;
+}
+
+.ts-backdrop.is-closing > .ts-sheet,
+.ts-sheet.is-closing {
+  animation: sheetDropDesktop 220ms var(--motion-ease-out) both;
+}
+
+@media (max-width: 540px) {
+  .ts-backdrop > .ts-sheet {
+    animation: sheetSlideUp 310ms var(--motion-ease-out) both;
+  }
+  .ts-backdrop.is-closing > .ts-sheet,
+  .ts-sheet.is-closing {
+    animation: sheetSlideDown 220ms var(--motion-ease-out) both;
+  }
+}
+
+.np-backdrop {
+  animation: aiBackdropIn 180ms var(--motion-ease-out) both;
+}
+
+.np-backdrop.is-closing {
+  animation: sheetBackdropOut 180ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.np-backdrop > .np-sheet {
+  animation: sheetRiseDesktop 220ms var(--motion-ease-spring-soft) both;
+  will-change: transform, opacity;
+}
+
+.np-backdrop.is-closing > .np-sheet,
+.np-sheet.is-closing {
+  animation: sheetDropDesktop 180ms var(--motion-ease-out) both;
+}
+
+@media (max-width: 639px) {
+  .np-backdrop > .np-sheet {
+    animation: sheetSlideUp 220ms var(--motion-ease-out) both;
+  }
+  .np-backdrop.is-closing > .np-sheet,
+  .np-sheet.is-closing {
+    animation: sheetSlideDown 180ms var(--motion-ease-out) both;
+  }
+}
+
+.ts-collapsible {
+  animation: collapsibleIn 200ms var(--motion-ease-out) both;
+}
+
+.ts-type-pill {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ts-type-pill:active {
+  transform: scale(0.95);
+}
+
+.ts-btn-primary {
+  position: relative;
+  overflow: hidden;
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.ts-btn-primary:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+.ts-btn-primary[data-state="saving"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.28) 50%,
+    transparent 100%
+  );
+  animation: aiSavingSweep 1050ms var(--motion-ease-inout) infinite;
+  pointer-events: none;
+}
+
+.ts-btn-primary.is-saved {
+  background: #059669 !important;
+  color: #ffffff !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.detail-sheet.is-open {
+  animation: aiBackdropIn 180ms var(--motion-ease-out) both;
+}
+
+.detail-sheet.is-closing {
+  animation: sheetBackdropOut 220ms var(--motion-ease-out) both;
+  pointer-events: none;
+}
+
+.detail-sheet-frame {
+  animation: sheetSlideUp 260ms var(--motion-ease-out) backwards;
+  will-change: transform;
+}
+
+.detail-sheet-frame.is-closing {
+  animation: sheetSlideDown 220ms var(--motion-ease-out) both;
+}
+
+.tk-segmented > .tk-segmented-thumb {
+  transition: transform 280ms var(--motion-ease-spring-soft);
+  will-change: transform;
+}
+
+.tk-date-swap {
+  display: inline-block;
+  animation: dateSwap 200ms var(--motion-ease-out) both;
+}
+
+.tk-row-stagger,
+.tk-preset-stagger {
+  animation: aiProposalItemIn 260ms var(--motion-ease-out)
+    calc(var(--i, 0) * var(--motion-stagger-tight)) both;
+}
+
+.tk-progress-fill {
+  transition: width 380ms var(--motion-ease-out);
+}
+
+.tk-btn-log {
+  transition:
+    background var(--motion-fast) var(--motion-ease-out),
+    border-color var(--motion-fast) var(--motion-ease-out),
+    color var(--motion-fast) var(--motion-ease-out),
+    transform var(--motion-fast) var(--motion-ease-spring-soft);
+}
+
+.tk-btn-log svg {
+  transition: transform var(--motion-base) var(--motion-ease-spring);
+}
+
+.tk-btn-log:hover svg {
+  transform: rotate(90deg);
+}
+
+.tk-btn-log:active {
+  transform: scale(0.88);
+}
+
+.tracker-heatmap > div {
+  transition: transform 140ms var(--motion-ease-spring-soft);
+}
+
+.tracker-heatmap > div:hover {
+  transform: scale(1.1);
+  z-index: 2;
+}
+
+.pin-switch-thumb {
+  transition: transform 240ms var(--motion-ease-spring);
+}
+
+/* ---------- Floating Cream Voice Orb Overlay ---------- */
+
+@keyframes voiceOrbBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes voiceOrbSphereIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes voiceOrbControlsIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 16px, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes voiceOrbDriftA {
+  0%,
+  100% {
+    transform: translate3d(-12%, -10%, 0) rotate(0deg) scale(1);
+  }
+  33% {
+    transform: translate3d(10%, -4%, 0) rotate(120deg) scale(1.08);
+  }
+  66% {
+    transform: translate3d(-4%, 12%, 0) rotate(240deg) scale(0.94);
+  }
+}
+
+@keyframes voiceOrbDriftB {
+  0%,
+  100% {
+    transform: translate3d(14%, 10%, 0) rotate(0deg) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-14%, -8%, 0) rotate(-180deg) scale(0.92);
+  }
+}
+
+@keyframes voiceOrbDriftC {
+  0%,
+  100% {
+    transform: translate3d(-6%, 14%, 0) rotate(0deg) scale(0.96);
+  }
+  50% {
+    transform: translate3d(12%, -12%, 0) rotate(180deg) scale(1.1);
+  }
+}
+
+@keyframes voiceOrbPulseDot {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+}
+
+.voice-orb-overlay {
+  --orb-energy: 0;
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom));
+  background: rgba(250, 248, 243, 0.34);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: voiceOrbBackdropIn 220ms var(--motion-ease-out) both;
+}
+
+.voice-orb-scrim-dismiss {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.voice-orb-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 28px;
+  max-width: 340px;
+  width: 100%;
+  pointer-events: none;
+  animation: voiceOrbSphereIn 380ms var(--motion-ease-spring-soft) both;
+}
+
+.voice-orb-stage {
+  position: relative;
+  width: 196px;
+  height: 196px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.voice-orb-halo {
+  position: absolute;
+  inset: 4px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(232, 213, 183, 0.62) 0%,
+    rgba(223, 195, 155, 0.28) 46%,
+    rgba(184, 200, 224, 0.14) 68%,
+    transparent 78%
+  );
+  filter: blur(calc(16px + var(--orb-energy) * 14px));
+  opacity: calc(0.55 + var(--orb-energy) * 0.42);
+  transform: scale(calc(0.96 + var(--orb-energy) * 0.26));
+  transition:
+    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease-out;
+  will-change: transform, opacity;
+}
+
+.voice-orb-sphere {
+  position: relative;
+  width: 156px;
+  height: 156px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: radial-gradient(
+    120% 120% at 32% 24%,
+    #ffffff 0%,
+    #faf8f3 44%,
+    #f3ede2 82%,
+    #e8dfd0 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.86);
+  box-shadow:
+    0 22px 48px rgba(120, 102, 76, 0.14),
+    0 6px 18px rgba(120, 102, 76, 0.08),
+    inset 0 -14px 26px rgba(212, 192, 162, 0.34),
+    inset 0 8px 18px rgba(255, 255, 255, 0.92);
+  transform: scale(calc(1 + var(--orb-energy) * 0.14))
+    scaleX(calc(1 + var(--orb-energy) * 0.025))
+    scaleY(calc(1 - var(--orb-energy) * 0.018));
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.voice-orb-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(18px);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.voice-orb-blob-champagne {
+  width: 118px;
+  height: 118px;
+  top: 12px;
+  left: 10px;
+  background: radial-gradient(circle, rgba(232, 213, 183, 0.92) 0%, rgba(232, 213, 183, 0) 74%);
+  opacity: calc(0.68 + var(--orb-energy) * 0.28);
+  animation: voiceOrbDriftA 9.5s ease-in-out infinite;
+}
+
+.voice-orb-blob-amber {
+  width: 112px;
+  height: 112px;
+  bottom: 8px;
+  right: 8px;
+  background: radial-gradient(circle, rgba(223, 195, 155, 0.88) 0%, rgba(223, 195, 155, 0) 74%);
+  opacity: calc(0.58 + var(--orb-energy) * 0.34);
+  animation: voiceOrbDriftB 11.2s ease-in-out infinite;
+}
+
+.voice-orb-blob-slate {
+  width: 104px;
+  height: 104px;
+  bottom: 18px;
+  left: 20px;
+  background: radial-gradient(circle, rgba(184, 200, 224, 0.62) 0%, rgba(184, 200, 224, 0) 74%);
+  opacity: calc(0.52 + var(--orb-energy) * 0.32);
+  animation: voiceOrbDriftC 13s ease-in-out infinite;
+}
+
+.voice-orb-specular {
+  position: absolute;
+  top: 14px;
+  left: 24px;
+  width: 78px;
+  height: 46px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(255, 255, 255, 0.28) 55%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: rotate(-18deg);
+  pointer-events: none;
+}
+
+.voice-orb-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.62);
+  pointer-events: none;
+}
+
+.voice-orb-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  width: 100%;
+  min-height: 92px;
+}
+
+.voice-orb-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #78716c;
+}
+
+.voice-orb-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #b08d57;
+  animation: voiceOrbPulseDot 1.6s ease-in-out infinite;
+}
+
+.voice-orb-overlay.is-processing .voice-orb-status::before {
+  background: #64748b;
+}
+
+.voice-orb-transcript {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: #1c1917;
+  letter-spacing: -0.01em;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-width: 300px;
+}
+
+.voice-orb-controls-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(36px, env(safe-area-inset-bottom) + 20px);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.voice-orb-controls {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px;
+  border-radius: 9999px;
+  background: rgba(255, 253, 249, 0.9);
+  border: 1px solid rgba(28, 25, 23, 0.08);
+  box-shadow:
+    0 12px 32px rgba(28, 25, 23, 0.1),
+    0 2px 8px rgba(28, 25, 23, 0.05);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: voiceOrbControlsIn 360ms var(--motion-ease-spring-soft) 60ms both;
+}
+
+.voice-orb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition:
+    transform var(--motion-fast) var(--motion-ease-spring-soft),
+    background var(--motion-fast) var(--motion-ease-out),
+    opacity var(--motion-fast) var(--motion-ease-out);
+}
+
+.voice-orb-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.voice-orb-btn-cancel {
+  width: 46px;
+  height: 46px;
+  background: rgba(28, 25, 23, 0.06);
+  color: #44403c;
+}
+
+.voice-orb-btn-cancel:hover {
+  background: rgba(28, 25, 23, 0.1);
+}
+
+.voice-orb-btn-done {
+  height: 46px;
+  padding: 0 18px;
+  background: #f3ede2;
+  color: #1c1917;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.voice-orb-btn-done:hover {
+  background: #ebe2d2;
+}
+
+.voice-orb-btn-send {
+  width: 46px;
+  height: 46px;
+  background: #1c1917;
+  color: #faf8f3;
+}
+
+.voice-orb-btn-send:disabled {
+  background: rgba(28, 25, 23, 0.16);
+  color: rgba(250, 248, 243, 0.85);
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb-overlay,
+  .voice-orb-center,
+  .voice-orb-controls,
+  .voice-orb-blob,
+  .voice-orb-status::before {
+    animation: none !important;
+  }
+  .voice-orb-sphere,
+  .voice-orb-halo {
+    transition: none !important;
+  }
+}
+

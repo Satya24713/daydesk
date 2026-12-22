@@ -1,0 +1,53 @@
+plugins { id 'com.android.application' }
+def signing = new Properties()
+def signingFile = file('../../.android-signing/signing.properties')
+def keystoreFile = file('../../.android-signing/second-brain.jks')
+if (signingFile.exists()) signingFile.withInputStream { signing.load(it) }
+def hasReleaseSigning = signingFile.exists() && keystoreFile.exists() && !signing.getProperty('password', '').trim().isEmpty()
+android {
+  useLibrary 'android.test.runner'
+  useLibrary 'android.test.base'
+  namespace 'dev.satya.secondbrain'
+  compileSdk 36
+  defaultConfig {
+    applicationId 'dev.satya.secondbrain'
+    minSdk 24
+    targetSdk 36
+    versionCode 11
+    versionName "2.0.0"
+    testInstrumentationRunner 'android.test.InstrumentationTestRunner'
+  }
+  signingConfigs {
+    if (hasReleaseSigning) {
+      release {
+        storeFile keystoreFile
+        storePassword signing.getProperty('password')
+        keyAlias 'second-brain'
+        keyPassword signing.getProperty('password')
+      }
+    }
+  }
+  buildTypes {
+    release {
+      if (hasReleaseSigning) {
+        signingConfig signingConfigs.release
+      }
+      minifyEnabled true
+      shrinkResources true
+      proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+    }
+    debug {
+      applicationIdSuffix '.debug'
+      minifyEnabled false
+    }
+  }
+}
+configurations.configureEach {
+  exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+  exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+}
+dependencies {
+  implementation 'androidx.appcompat:appcompat:1.7.0'
+  implementation 'androidx.webkit:webkit:1.12.1'
+  implementation 'androidx.core:core:1.15.0'
+}

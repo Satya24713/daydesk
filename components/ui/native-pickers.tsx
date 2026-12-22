@@ -1,0 +1,819 @@
+"use client";
+
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Search,
+  X,
+} from "lucide-react";
+import { dayKey, fromZonedInput, safeTimeZone } from "@/lib/dates";
+import { haptic } from "@/lib/haptics";
+import { useSheetDrag } from "@/lib/use-sheet-drag";
+
+export type SheetSelectOption = {
+  value: string;
+  label: string;
+  description?: string;
+};
+
+export function BottomSheet({
+  open,
+  title,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  title?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+
+  const { handleProps } = useSheetDrag({
+    onClose,
+    sheetRef,
+    backdropRef,
+    active: rendered && !closing,
+  });
+
+  useEffect(() => {
+    if (open) {
+      if (exitTimerRef.current) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+      setClosing(false);
+      setRendered(true);
+    } else if (rendered) {
+      setClosing(true);
+      if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = setTimeout(() => {
+        exitTimerRef.current = null;
+        setRendered(false);
+        setClosing(false);
+      }, 180);
+    }
+  }, [open, rendered]);
+
+  useEffect(() => {
+    return () => {
+      if (exitTimerRef.current) clearTimeout(exitTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  if (!rendered || typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      ref={backdropRef}
+      className={`np-backdrop fixed inset-0 z-[140] flex items-end sm:items-center justify-center bg-[#111827]/35 backdrop-blur-[2px] ${closing ? "is-closing" : ""}`}
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        ref={sheetRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || "Picker"}
+        className={`np-sheet w-full sm:max-w-md bg-white text-[#111827] rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#e6e8ed] max-h-[85dvh] flex flex-col overflow-hidden ${closing ? "is-closing" : ""}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div {...handleProps}>
+          <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+            <span className="h-1 w-9 rounded-full bg-[#dce0e7]" aria-hidden="true" />
+          </div>
+          <div className="flex items-center justify-between px-5 py-3 border-b border-[#e6e8ed]">
+            <h3 className="text-[15px] font-semibold text-[#111827] m-0">
+              {title || "Choose an option"}
+            </h3>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close picker"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-full text-[#68717e] hover:bg-[#f4f5f7] hover:text-[#111827] transition-colors"
+            >
+              <X size={17} />
+            </button>
+          </div>
+        </div>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function SheetSelect({
+  value,
+  onChange,
+  options,
+  placeholder = "Select…",
+  title,
+  searchable = false,
+  searchPlaceholder = "Search options…",
+  className = "",
+  id,
+  "aria-label": ariaLabel,
+  disabled = false,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: SheetSelectOption[];
+  placeholder?: string;
+  title?: string;
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  className?: string;
+  id?: string;
+  "aria-label"?: string;
+  disabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
+}) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+
+  const setOpen = (next: boolean) => {
+    if (next) setQuery("");
+    if (!isControlled) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
+
+  const selected = useMemo(
+    () => options.find((opt) => opt.value === value),
+    [options, value],
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        opt.value.toLowerCase().includes(q) ||
+        (opt.description && opt.description.toLowerCase().includes(q)),
+    );
+  }, [options, query]);
+
+  function openSheet() {
+    if (disabled) return;
+    haptic("light");
+    setOpen(true);
+  }
+
+  return (
+    <>
+      {!hideTrigger && (
+        <button
+          id={id}
+          type="button"
+          disabled={disabled}
+          aria-label={ariaLabel}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          onClick={openSheet}
+          className={`flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+        >
+          <span className="truncate flex-1">
+            {selected ? selected.label : placeholder}
+          </span>
+          <ChevronDown size={14} className="shrink-0 opacity-60" aria-hidden="true" />
+        </button>
+      )}
+
+      <BottomSheet
+        open={open}
+        title={title || ariaLabel || "Select"}
+        onClose={() => setOpen(false)}
+      >
+        {searchable && (
+          <div className="px-4 pt-3 pb-2 border-b border-[#e6e8ed]">
+            <div className="relative flex items-center">
+              <Search
+                size={15}
+                className="absolute left-3 text-[#68717e] pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
+                className="w-full pl-9 pr-8 py-2 text-[14px] rounded-xl bg-[#f5f6f8] border border-[#e6e8ed] text-[#111827] placeholder:text-[#68717e] focus:outline-none focus:border-[#2563eb]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 text-[#68717e] hover:text-[#111827]"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div
+          role="listbox"
+          aria-label={title || ariaLabel || "Options"}
+          className="overflow-y-auto p-2 space-y-1 flex-1"
+        >
+          {filtered.length === 0 ? (
+            <p className="py-8 text-center text-[13px] text-[#68717e]">
+              No matching options
+            </p>
+          ) : (
+            filtered.map((opt) => {
+              const isSelected = opt.value === value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    haptic("selection");
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-left transition-colors ${
+                    isSelected
+                      ? "bg-[#eff4fe] text-[#2563eb] font-medium"
+                      : "text-[#111827] hover:bg-[#f5f6f8]"
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] leading-snug truncate">
+                      {opt.label}
+                    </div>
+                    {opt.description && (
+                      <div className="text-[12px] text-[#68717e] truncate mt-0.5">
+                        {opt.description}
+                      </div>
+                    )}
+                  </div>
+                  {isSelected && (
+                    <Check size={16} className="shrink-0 text-[#2563eb]" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      </BottomSheet>
+    </>
+  );
+}
+
+type DateTimeParts = {
+  year: number;
+  month: number; // 0-11
+  day: number; // 1-31
+  hour24: number; // 0-23
+  minute: number; // 0-59
+};
+
+const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
+const SWIPE_MONTH_THRESHOLD = 48;
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function parseYmdHm(value: string, todayYmd: string): DateTimeParts {
+  const match = value
+    .trim()
+    .match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+  if (match) {
+    return {
+      year: Number(match[1]),
+      month: Number(match[2]) - 1,
+      day: Number(match[3]),
+      hour24: Number(match[4]),
+      minute: Number(match[5]),
+    };
+  }
+  const [y, m, d] = todayYmd.split("-").map(Number);
+  return {
+    year: y || new Date().getFullYear(),
+    month: (m ? m - 1 : new Date().getMonth()),
+    day: d || new Date().getDate(),
+    hour24: 9,
+    minute: 0,
+  };
+}
+
+function formatYmdHm(parts: DateTimeParts): string {
+  return `${String(parts.year).padStart(4, "0")}-${pad2(parts.month + 1)}-${pad2(parts.day)}T${pad2(parts.hour24)}:${pad2(parts.minute)}`;
+}
+
+function addDaysToYmd(ymd: string, delta: number): { year: number; month: number; day: number } {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + delta));
+  return {
+    year: dt.getUTCFullYear(),
+    month: dt.getUTCMonth(),
+    day: dt.getUTCDate(),
+  };
+}
+
+function formatPickerDisplay(value: string, timezone?: string, placeholder = "Set date & time"): string {
+  if (!value) return placeholder;
+  const tz = timezone ? safeTimeZone(timezone) : undefined;
+  const iso = timezone ? fromZonedInput(value, timezone) : null;
+  const date = iso ? new Date(iso) : new Date(value);
+  if (!Number.isFinite(date.getTime())) return placeholder;
+  return date.toLocaleString(undefined, {
+    ...(tz ? { timeZone: tz } : {}),
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+const WHEEL_ITEM_HEIGHT = 36;
+export const HOUR_ITEMS = Array.from({ length: 12 }, (_, i) => i + 1);
+export const MINUTE_ITEMS = Array.from({ length: 60 }, (_, i) => i);
+export const PERIOD_ITEMS: Array<"AM" | "PM"> = ["AM", "PM"];
+
+export function WheelColumn<T extends string | number>({
+  items,
+  selectedValue,
+  ariaLabel,
+  onSelect,
+  formatItem = (v) => (typeof v === "number" ? pad2(v) : v),
+}: {
+  items: T[];
+  selectedValue: T;
+  ariaLabel: string;
+  onSelect: (value: T) => void;
+  formatItem?: (value: T) => string;
+}) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const lastIndexRef = useRef<number>(Math.max(0, items.indexOf(selectedValue)));
+  const programmaticRef = useRef(false);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const idx = Math.max(0, items.indexOf(selectedValue));
+    const targetTop = idx * WHEEL_ITEM_HEIGHT;
+    lastIndexRef.current = idx;
+    if (Math.abs(el.scrollTop - targetTop) > 1) {
+      programmaticRef.current = true;
+      el.scrollTop = targetTop;
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        programmaticRef.current = false;
+      }, 120);
+    }
+  }, [items, selectedValue]);
+
+  useEffect(() => {
+    return () => {
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    };
+  }, []);
+
+  function handleScroll() {
+    const el = scrollerRef.current;
+    if (!el || programmaticRef.current) return;
+    const rawIdx = Math.round(el.scrollTop / WHEEL_ITEM_HEIGHT);
+    const idx = Math.max(0, Math.min(items.length - 1, rawIdx));
+    if (idx !== lastIndexRef.current) {
+      lastIndexRef.current = idx;
+      haptic("selection");
+      onSelect(items[idx]);
+    }
+  }
+
+  return (
+    <div className="relative h-[108px] w-16 overflow-hidden">
+      <div
+        ref={scrollerRef}
+        role="listbox"
+        aria-label={ariaLabel}
+        onScroll={handleScroll}
+        className="h-full overflow-y-auto snap-y snap-mandatory overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        style={{
+          paddingTop: `${WHEEL_ITEM_HEIGHT}px`,
+          paddingBottom: `${WHEEL_ITEM_HEIGHT}px`,
+          WebkitOverflowScrolling: "touch",
+        }}
+      >
+        {items.map((item) => {
+          const isSelected = item === selectedValue;
+          return (
+            <button
+              key={String(item)}
+              type="button"
+              role="option"
+              aria-selected={isSelected}
+              onClick={() => {
+                const el = scrollerRef.current;
+                const idx = items.indexOf(item);
+                if (idx >= 0) {
+                  lastIndexRef.current = idx;
+                  el?.scrollTo({
+                    top: idx * WHEEL_ITEM_HEIGHT,
+                    behavior: "smooth",
+                  });
+                }
+                if (!isSelected) {
+                  haptic("selection");
+                  onSelect(item);
+                }
+              }}
+              className={`h-[36px] w-full snap-center flex items-center justify-center text-[17px] tabular-nums transition-all duration-150 ${
+                isSelected
+                  ? "font-semibold text-[#111827] scale-100"
+                  : "font-medium text-[#68717e]/75 scale-90"
+              }`}
+            >
+              {formatItem(item)}
+            </button>
+          );
+        })}
+      </div>
+      {/* Top / Bottom soft drum fades */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-[#f7f7f5] to-transparent"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#f7f7f5] to-transparent"
+      />
+    </div>
+  );
+}
+
+export function DateTimeSheetPicker({
+  value,
+  onChange,
+  timezone = "Asia/Kolkata",
+  title = "Date & time",
+  placeholder = "Set date & time",
+  displayValue,
+  clearable = true,
+  min,
+  className = "",
+  id,
+  "aria-label": ariaLabel,
+  disabled = false,
+  showIcon = false,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  timezone?: string;
+  title?: string;
+  placeholder?: string;
+  displayValue?: string;
+  clearable?: boolean;
+  min?: string;
+  className?: string;
+  id?: string;
+  "aria-label"?: string;
+  disabled?: boolean;
+  showIcon?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const todayYmd = useMemo(
+    () => dayKey(new Date(), timezone) || new Date().toISOString().slice(0, 10),
+    [timezone, open],
+  );
+  const [draft, setDraft] = useState<DateTimeParts>(() =>
+    parseYmdHm(value, todayYmd),
+  );
+  const [viewYear, setViewYear] = useState(draft.year);
+  const [viewMonth, setViewMonth] = useState(draft.month);
+  const calTouchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  function openSheet() {
+    if (disabled) return;
+    const initial = parseYmdHm(value, todayYmd);
+    setDraft(initial);
+    setViewYear(initial.year);
+    setViewMonth(initial.month);
+    haptic("light");
+    setOpen(true);
+  }
+
+  const minYmd = min && /^\d{4}-\d{2}-\d{2}/.test(min) ? min.slice(0, 10) : "";
+
+  const calendarCells = useMemo(() => {
+    const firstWeekday = new Date(Date.UTC(viewYear, viewMonth, 1)).getUTCDay();
+    const daysInMonth = new Date(Date.UTC(viewYear, viewMonth + 1, 0)).getUTCDate();
+    const cells: Array<{ day: number; ymd: string } | null> = [];
+    for (let i = 0; i < firstWeekday; i++) cells.push(null);
+    for (let d = 1; d <= daysInMonth; d++) {
+      const ymd = `${String(viewYear).padStart(4, "0")}-${pad2(viewMonth + 1)}-${pad2(d)}`;
+      cells.push({ day: d, ymd });
+    }
+    return cells;
+  }, [viewYear, viewMonth]);
+
+  const monthLabel = useMemo(() => {
+    const dt = new Date(Date.UTC(viewYear, viewMonth, 15));
+    return dt.toLocaleString(undefined, {
+      timeZone: "UTC",
+      month: "long",
+      year: "numeric",
+    });
+  }, [viewYear, viewMonth]);
+
+  const selectedYmd = `${String(draft.year).padStart(4, "0")}-${pad2(draft.month + 1)}-${pad2(draft.day)}`;
+  const isPm = draft.hour24 >= 12;
+  const hour12 = draft.hour24 % 12 === 0 ? 12 : draft.hour24 % 12;
+
+  function stepMonth(delta: number) {
+    haptic("selection");
+    const next = new Date(Date.UTC(viewYear, viewMonth + delta, 1));
+    setViewYear(next.getUTCFullYear());
+    setViewMonth(next.getUTCMonth());
+  }
+
+  function applyQuickDay(offsetDays: number) {
+    haptic("selection");
+    const target = addDaysToYmd(todayYmd, offsetDays);
+    setDraft((prev) => ({ ...prev, ...target }));
+    setViewYear(target.year);
+    setViewMonth(target.month);
+  }
+
+  function selectHour12(nextHour12: number) {
+    setDraft((prev) => {
+      const pm = prev.hour24 >= 12;
+      const base = nextHour12 % 12;
+      return {
+        ...prev,
+        hour24: pm ? base + 12 : base,
+      };
+    });
+  }
+
+  function selectMinute(nextMinute: number) {
+    setDraft((prev) => ({
+      ...prev,
+      minute: nextMinute,
+    }));
+  }
+
+  function setPeriod(pm: boolean) {
+    if (pm === isPm) return;
+    haptic("selection");
+    setDraft((prev) => ({
+      ...prev,
+      hour24: pm ? (prev.hour24 % 12) + 12 : prev.hour24 % 12,
+    }));
+  }
+
+  const triggerText =
+    displayValue ?? formatPickerDisplay(value, timezone, placeholder);
+
+  return (
+    <>
+      <button
+        id={id}
+        type="button"
+        disabled={disabled}
+        aria-label={ariaLabel || title}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={openSheet}
+        className={`inline-flex items-center gap-1.5 text-left cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
+      >
+        {showIcon && (
+          <CalendarDays size={14} className="shrink-0 opacity-75" aria-hidden="true" />
+        )}
+        <span className={`truncate ${!value ? "text-[#68717e]" : ""}`}>
+          {triggerText}
+        </span>
+      </button>
+
+      <BottomSheet open={open} title={title} onClose={() => setOpen(false)}>
+        <div className="overflow-y-auto px-4 py-3 space-y-3.5">
+          {/* Quick Date Chips */}
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { label: "Today", offset: 0 },
+              { label: "Tomorrow", offset: 1 },
+              { label: "Next Week", offset: 7 },
+            ].map((chip) => {
+              const target = addDaysToYmd(todayYmd, chip.offset);
+              const chipYmd = `${String(target.year).padStart(4, "0")}-${pad2(target.month + 1)}-${pad2(target.day)}`;
+              const active = selectedYmd === chipYmd;
+              return (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => applyQuickDay(chip.offset)}
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors ${
+                    active
+                      ? "bg-[#2563eb] text-white"
+                      : "bg-[#f4f5f7] text-[#3c4351] hover:bg-[#e6e8ed]"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+            {clearable && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("selection");
+                  onChange("");
+                  setOpen(false);
+                }}
+                className="px-3 py-1.5 rounded-full text-[12px] font-medium bg-[#f4f5f7] text-[#b23b42] hover:bg-[#fee2e2] transition-colors ml-auto"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {/* Compact Month Calendar */}
+          <div
+            className="rounded-2xl border border-[#e6e8ed] bg-[#f7f7f5]/60 p-3"
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              if (!t) return;
+              calTouchStartRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+              const start = calTouchStartRef.current;
+              calTouchStartRef.current = null;
+              const t = e.changedTouches[0];
+              if (!start || !t) return;
+              const dx = t.clientX - start.x;
+              const dy = t.clientY - start.y;
+              if (Math.abs(dx) >= SWIPE_MONTH_THRESHOLD && Math.abs(dx) > Math.abs(dy)) {
+                stepMonth(dx < 0 ? 1 : -1);
+              }
+            }}
+          >
+            <div className="flex items-center justify-between mb-2">
+              <button
+                type="button"
+                onClick={() => stepMonth(-1)}
+                aria-label="Previous month"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-full text-[#3c4351] hover:bg-[#e6e8ed]/70"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span className="text-[13px] font-semibold text-[#111827]">
+                {monthLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => stepMonth(1)}
+                aria-label="Next month"
+                className="h-8 w-8 inline-flex items-center justify-center rounded-full text-[#3c4351] hover:bg-[#e6e8ed]/70"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-7 text-center mb-1">
+              {WEEKDAYS.map((wd, idx) => (
+                <span
+                  key={idx}
+                  className="text-[11px] font-medium text-[#68717e] py-1"
+                >
+                  {wd}
+                </span>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7 gap-y-1 text-center">
+              {calendarCells.map((cell, idx) => {
+                if (!cell) return <span key={`empty-${idx}`} />;
+                const isSelected = cell.ymd === selectedYmd;
+                const isToday = cell.ymd === todayYmd;
+                const isDisabled = Boolean(minYmd && cell.ymd < minYmd);
+                return (
+                  <button
+                    key={cell.ymd}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      haptic("selection");
+                      setDraft((prev) => ({
+                        ...prev,
+                        year: viewYear,
+                        month: viewMonth,
+                        day: cell.day,
+                      }));
+                    }}
+                    className={`h-8 w-8 mx-auto rounded-full text-[13px] tabular-nums inline-flex items-center justify-center transition-colors ${
+                      isSelected
+                        ? "bg-[#2563eb] text-white font-semibold shadow-xs"
+                        : isToday
+                          ? "ring-1 ring-[#2563eb]/50 text-[#2563eb] font-semibold hover:bg-[#eff4fe]"
+                          : "text-[#111827] hover:bg-[#e6e8ed]/70"
+                    } disabled:opacity-35 disabled:cursor-not-allowed`}
+                  >
+                    {cell.day}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Unified 3-Column Vertical Scroll-Snap Time Wheel */}
+          <div className="relative flex items-center justify-center rounded-2xl border border-[#e6e8ed] bg-[#f7f7f5] px-4 py-1.5">
+            {/* Centered subtle highlight band */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 right-3 top-1/2 -translate-y-1/2 h-[36px] rounded-xl bg-white/90 border border-[#e6e8ed] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+            />
+
+            <div className="relative z-10 flex items-center justify-center gap-1">
+              <WheelColumn
+                items={HOUR_ITEMS}
+                selectedValue={hour12}
+                ariaLabel="Hour"
+                onSelect={selectHour12}
+              />
+              <span className="text-[17px] font-semibold text-[#68717e] px-0.5 select-none">
+                :
+              </span>
+              <WheelColumn
+                items={MINUTE_ITEMS}
+                selectedValue={draft.minute}
+                ariaLabel="Minute"
+                onSelect={selectMinute}
+              />
+              <WheelColumn
+                items={PERIOD_ITEMS}
+                selectedValue={isPm ? "PM" : "AM"}
+                ariaLabel="AM or PM"
+                onSelect={(period) => setPeriod(period === "PM")}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#e6e8ed] bg-white">
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="px-4 py-2 rounded-xl text-[13px] font-medium text-[#3c4351] bg-[#f4f5f7] hover:bg-[#e6e8ed] transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              haptic("selection");
+              onChange(formatYmdHm(draft));
+              setOpen(false);
+            }}
+            className="px-5 py-2 rounded-xl text-[13px] font-semibold text-white bg-[#2563eb] hover:bg-[#1d4ed8] transition-colors"
+          >
+            Done
+          </button>
+        </div>
+      </BottomSheet>
+    </>
+  );
+}
