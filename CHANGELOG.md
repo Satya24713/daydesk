@@ -5,6 +5,21 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.5] - 2026-12-22
+
+### Changed
+- Bumped app version to `2.1.5` (`versionCode 13`, `versionName 2.1.5`).
+- Redesigned the **Journal** section with an editorial quiet-stream layout inspired by `journal.html`: serif header, expandable search drawer with active filter indicator, borderless auto-expanding composer card with mood pills, date-grouped daily sheets (`Today`, `Yesterday`, local dates), AI summary indicator, and a full-height Reader & distraction-free Editor overlay (`Reflect`, `Extract actions`, inline mood editing, and 2-step delete).
+- Removed the inline "Add a task or event…" composer from the **Upcoming** tab.
+- Removed the **Ask AI** button from the **Tracker** insights strip.
+
+### Fixed
+- **Stop/Cancel & overlapping sends**: Fixed stale `assistantGeneration` checks in `AndroidBridge`, disconnected cancelled HTTP requests immediately on a dedicated thread, checked cancellation inside `readGeminiReply`/`readOpenAiReply`, guarded `sendPromptText` callbacks/cleanup per request with synchronous `aiBusyRef`, blocked Enter submits while `aiBusy`, and keyed the Send/Stop button separately so React never reuses the DOM element mid-tap.
+- **Smart stream timeouts & thinking budget**: Replaced the rigid 3-minute timeout with a 45s stall/first-chunk timeout (`AI_STALL_TIMEOUT_MS`, resetting on every chunk/thought/progress line with failover before first data) and a 300s active-stream ceiling (`AI_STREAM_CEILING_MS`). Capped Gemini 2.5 `thinkingBudget` at `2048` when thinking is enabled (`0` when off).
+- **Action-claim guard**: Added an explicit hard rule to the AI system prompt forbidding claiming mutations when `actions[]` is empty, plus a subtle inline notice (`"No changes were queued — tap Retry or ask to apply"`) via `hasUnbackedMutationClaim()`.
+- **App-switch resilience**: Kept active AI HTTP calls running across `onPause()`, buffered final `done`/`error` events while backgrounded, and flushed them cleanly on `onResume()` and `visibilitychange`.
+- **Settings tab badge overlap**: Fixed `.st-tab` sizing, truncation, and compact `.st-tab-count` spacing so the `Memories` count badge never overlaps `Automations`.
+
 ## [2.1.0] - 2026-12-22
 
 ### Added

@@ -13,8 +13,8 @@ android {
     applicationId 'dev.satya.secondbrain'
     minSdk 24
     targetSdk 36
-    versionCode 12
-    versionName "2.1.0"
+    versionCode 13
+    versionName "2.1.5"
     testInstrumentationRunner 'android.test.InstrumentationTestRunner'
   }
   signingConfigs {
