@@ -53,6 +53,7 @@ import {
   groupAppliedSnapshots,
   type AppliedActionSnapshot,
 } from "@/lib/action-snapshots";
+import { hasUnbackedMutationClaim } from "@/lib/assistant-contract";
 import type { Action, AppData, Message } from "@/lib/types";
 import { SheetSelect } from "@/components/ui/native-pickers";
 import { TrackerIcon } from "./tracker-icon-picker";
@@ -1085,6 +1086,25 @@ const ChatMessageItem = memo(function ChatMessageItem({
           </div>
         )}
 
+        {!m.proposal_error && hasUnbackedMutationClaim(m.content, m.proposal) && (
+          <div className="claim-guard-notice" role="status">
+            <div className="claim-guard-notice-msg">
+              <AlertTriangle size={13} aria-hidden="true" />
+              <span>No changes were queued — tap Retry or ask to apply</span>
+            </div>
+            {showRegenerate && (
+              <button
+                type="button"
+                className="stub-restore"
+                disabled={aiBusy}
+                onClick={() => onRegenerate(m.id, previousUserContent)}
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
         {m.proposal?.length ? (
           m.applied ? (
             <AppliedReceiptList
@@ -1690,10 +1710,11 @@ export function ChatDrawer({
         !e.nativeEvent.isComposing
       ) {
         e.preventDefault();
+        if (aiBusy) return;
         onSendPrompt();
       }
     },
-    [onSendPrompt],
+    [aiBusy, onSendPrompt],
   );
   const handleImageInputChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
@@ -2342,6 +2363,7 @@ export function ChatDrawer({
 
                 {aiBusy ? (
                   <button
+                    key="stop"
                     type="button"
                     className="send-btn"
                     onClick={handleStopPrompt}
@@ -2351,6 +2373,7 @@ export function ChatDrawer({
                   </button>
                 ) : (
                   <button
+                    key="send"
                     type="submit"
                     className="send-btn"
                     disabled={

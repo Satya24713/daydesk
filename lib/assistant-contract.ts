@@ -17,6 +17,19 @@ import type {
 
 export const invalidProposalMessage =
   "This saved plan contains invalid details and cannot be applied. Ask the assistant to prepare it again. Your other data is unchanged.";
+
+const UNBACKED_MUTATION_CLAIM_RE =
+  /\b(?:i(?:'ve| have)\s+(?:unscheduled|updated|moved|rescheduled|added|created|deleted|removed|logged|saved|completed|marked|cleared|pinned|unpinned))\b/i;
+
+/** Detect replies claiming past-tense mutations when no actions were queued. */
+export function hasUnbackedMutationClaim(
+  reply: string,
+  actions?: Action[] | null,
+): boolean {
+  if (actions && actions.length > 0) return false;
+  if (!reply) return false;
+  return UNBACKED_MUTATION_CLAIM_RE.test(reply);
+}
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 

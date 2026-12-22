@@ -1385,6 +1385,26 @@
   background: var(--chat-accent-soft);
 }
 
+.ai-drawer .claim-guard-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: var(--chat-radius-md);
+  border: 1px dashed var(--chat-border-strong);
+  font-size: 12px;
+  color: var(--chat-ink-muted);
+}
+
+.ai-drawer .claim-guard-notice-msg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .ai-drawer .error-row {
   display: flex;
   align-items: center;

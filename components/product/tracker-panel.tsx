@@ -69,7 +69,6 @@ import {
   type TrackerRange,
 } from "@/lib/tracking";
 import {
-  buildTrendsPrompt,
   computeTrackerInsights,
 } from "@/lib/proactive-insights";
 import type { Task } from "@/lib/types";
@@ -814,7 +813,6 @@ export function TrackerPanel({
   timezone,
   now = new Date(),
   openNewTrigger = 0,
-  onAskAi,
   onChange,
 }: {
   metrics: Metric[];
@@ -823,7 +821,6 @@ export function TrackerPanel({
   timezone: string;
   now?: Date;
   openNewTrigger?: number;
-  onAskAi?: (prompt: string) => void;
   onChange: (message: string) => void | Promise<void>;
 }) {
   const today = useMemo(() => dayKey(now, timezone), [now, timezone]);
@@ -1333,21 +1330,6 @@ export function TrackerPanel({
                     </div>
                   )}
                 </div>
-                {onAskAi && (
-                  <button
-                    type="button"
-                    className="tk-ask-ai-pill"
-                    onClick={() => {
-                      haptic("light");
-                      onAskAi(
-                        buildTrendsPrompt(metrics, entries, tasks, timezone, now),
-                      );
-                    }}
-                  >
-                    <Sparkles size={13} strokeWidth={2.2} aria-hidden="true" />
-                    <span>Ask AI</span>
-                  </button>
-                )}
               </div>
             )}
             <div className="tk-card" role="list">

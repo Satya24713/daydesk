@@ -4206,22 +4206,30 @@ textarea,
 }
 
 .st-tab {
+  min-width: 0;
   height: 34px;
-  padding: 0 3px;
+  padding: 0 4px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   color: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
   transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.st-tab > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .st-tab:hover:not([aria-selected="true"]) {
@@ -4236,15 +4244,17 @@ textarea,
 }
 
 .st-tab-count {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
+  line-height: 1;
   background: rgba(15, 23, 42, 0.08);
   color: var(--text-secondary);
 }

@@ -124,6 +124,7 @@ export function useNativeEvents({
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
+        window.AndroidBridge?.flushPendingEvents?.();
         void load();
       }
     };

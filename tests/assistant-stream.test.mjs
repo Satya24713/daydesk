@@ -205,7 +205,7 @@ test("Web chat emits progressive text, then requires a saved completion event", 
   globalThis.fetch = originalFetch;
 });
 
-test("Long task requests keep waiting past one minute and renew their idle window on progress", async (t) => {
+test("Long task requests keep waiting past 45s when progress arrives and renew their stall window", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let id;
   globalThis.window = { AndroidBridge: { handleApiAsync(requestId) { id = requestId; } } };
@@ -213,46 +213,48 @@ test("Long task requests keep waiting past one minute and renew their idle windo
   let progress = 0, settled = false;
   const pending = streamAssistant("Create twelve tasks", (text) => updates.push(text), {}, () => progress++);
   pending.then(() => { settled = true; }, () => { settled = true; });
-  t.mock.timers.tick(61000);
+  t.mock.timers.tick(30000);
   await Promise.resolve();
   assert.equal(settled, false);
   window.onAndroidApiEvent(id, { type: "progress" });
   assert.equal(progress, 1);
   assert.deepEqual(updates, []);
-  t.mock.timers.tick(180000);
+  t.mock.timers.tick(35000);
+  await Promise.resolve();
+  assert.equal(settled, false);
   window.onAndroidApiEvent(id, { type: "chunk", text: '{"reply":"Twelve tasks prepared"' });
   assert.deepEqual(updates, ["Twelve tasks prepared"]);
   assert.equal(settled, false);
   window.onAndroidApiEvent(id, { type: "done", result: { id: "long-reply", reply: "Twelve tasks prepared", actions: [] } });
   assert.equal((await pending).id, "long-reply");
-  t.mock.timers.tick(600000);
+  t.mock.timers.tick(300000);
   assert.equal(progress, 1);
 });
 
-test("A silent native request still times out and late callbacks are ignored", async (t) => {
+test("A silent native request times out at 45s and late callbacks are ignored", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let id;
   globalThis.window = { AndroidBridge: { handleApiAsync(requestId) { id = requestId; } } };
   let chunks = 0;
   const pending = streamAssistant("Create tasks", () => chunks++);
   const rejection = assert.rejects(pending, /timed out/);
-  t.mock.timers.tick(210000);
+  t.mock.timers.tick(45000);
   await rejection;
   window.onAndroidApiEvent(id, { type: "chunk", text: '{"reply":"late"}' });
   assert.equal(chunks, 0);
 });
 
-test("Continuous progress cannot leave a broken native request waiting forever", async (t) => {
+test("Continuous progress cannot exceed the 300s active-stream ceiling", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let id;
   globalThis.window = { AndroidBridge: { handleApiAsync(requestId) { id = requestId; } } };
   const pending = streamAssistant("Create tasks", () => {});
   const rejection = assert.rejects(pending, /timed out/);
-  for (let i = 0; i < 5; i++) {
-    t.mock.timers.tick(100000);
+  for (let i = 0; i < 9; i++) {
+    t.mock.timers.tick(30000);
     window.onAndroidApiEvent(id, { type: "progress" });
   }
-  t.mock.timers.tick(100000);
+  t.mock.timers.tick(30000);
   await rejection;
 });
 

@@ -64,7 +64,7 @@ function renderInline(text: string): ReactNode[] {
   });
 }
 
-function JournalMarkdown({ text }: { text: string }) {
+export function JournalMarkdown({ text }: { text: string }) {
   const blocks = useMemo(() => {
     const lines = text.split("\n");
     const out: Array<

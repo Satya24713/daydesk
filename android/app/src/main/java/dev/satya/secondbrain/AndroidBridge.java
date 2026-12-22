@@ -37,6 +37,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.crypto.Cipher;
@@ -75,7 +76,9 @@ public class AndroidBridge {
     private final ExecutorService dbExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService networkExecutor = Executors.newFixedThreadPool(2);
     private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor();
-    static final int GEMINI_REQUEST_TIMEOUT_MS = 180000;
+    static final int AI_STALL_TIMEOUT_MS = 45000;
+    static final int AI_STREAM_CEILING_MS = 300000;
+    static final int GEMINI_THINKING_BUDGET_ON = 2048;
 
     private static final Object keyLock = new Object();
     private static volatile long keyGeneration = 0;
@@ -83,13 +86,99 @@ public class AndroidBridge {
     private final Object assistantStateLock = new Object();
     private boolean assistantBusy = false;
     private int assistantBusyGen = -1;
+    private int assistantBusyAssistantGen = -1;
 
     private final AtomicInteger bridgeGeneration = new AtomicInteger(0);
     private final AtomicInteger assistantGeneration = new AtomicInteger(0);
     private final AtomicReference<HttpURLConnection> activeAssistantConn = new AtomicReference<>();
     private final AtomicReference<String> pendingShareText = new AtomicReference<>(null);
     private final AtomicReference<String> pendingWidgetAction = new AtomicReference<>(null);
+    private final Object pendingEventsLock = new Object();
+    private final java.util.ArrayList<PendingEvent> pendingEvents = new java.util.ArrayList<>();
     private volatile boolean closed = false;
+
+    private static final class PendingEvent {
+        final String requestId;
+        final String script;
+        final int expectedGen;
+        final int expectedAssistantGen;
+        final boolean isAssistant;
+        PendingEvent(String requestId, String script, int expectedGen, int expectedAssistantGen, boolean isAssistant) {
+            this.requestId = requestId;
+            this.script = script;
+            this.expectedGen = expectedGen;
+            this.expectedAssistantGen = expectedAssistantGen;
+            this.isAssistant = isAssistant;
+        }
+    }
+
+    private static final class StreamWatchdog {
+        private final ScheduledExecutorService scheduler;
+        private final HttpURLConnection conn;
+        private final long ceilingAt;
+        private final AtomicReference<ScheduledFuture<?>> taskRef = new AtomicReference<>();
+        private final AtomicBoolean fired = new AtomicBoolean(false);
+        private final AtomicBoolean sawData = new AtomicBoolean(false);
+        private volatile boolean stopped = false;
+
+        StreamWatchdog(ScheduledExecutorService scheduler, HttpURLConnection conn, long ceilingAt) {
+            this.scheduler = scheduler;
+            this.conn = conn;
+            this.ceilingAt = ceilingAt;
+        }
+
+        void start() {
+            touch();
+        }
+
+        void markData() {
+            sawData.set(true);
+            touch();
+        }
+
+        void touch() {
+            if (stopped || fired.get()) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            long remainingToCeiling = ceilingAt - now;
+            if (remainingToCeiling <= 0) {
+                trip();
+                return;
+            }
+            long delayMs = Math.min(AI_STALL_TIMEOUT_MS, remainingToCeiling);
+            ScheduledFuture<?> prev = taskRef.getAndSet(null);
+            if (prev != null) prev.cancel(false);
+            try {
+                ScheduledFuture<?> next = scheduler.schedule(this::trip, delayMs, TimeUnit.MILLISECONDS);
+                if (!taskRef.compareAndSet(null, next)) {
+                    next.cancel(false);
+                } else if (stopped || fired.get()) {
+                    next.cancel(false);
+                    taskRef.compareAndSet(next, null);
+                }
+            } catch (RejectedExecutionException ignored) { }
+        }
+
+        private void trip() {
+            if (stopped) return;
+            if (fired.compareAndSet(false, true)) {
+                try { conn.disconnect(); } catch (Exception ignored) { }
+            }
+        }
+
+        boolean didTimeout() {
+            return fired.get();
+        }
+
+        boolean hasSeenData() {
+            return sawData.get();
+        }
+
+        void stop() {
+            stopped = true;
+            ScheduledFuture<?> prev = taskRef.getAndSet(null);
+            if (prev != null) prev.cancel(false);
+        }
+    }
 
     private static final class CancelledByReloadException extends Exception {
         CancelledByReloadException() { super("Cancelled by WebView reload"); }
@@ -108,22 +197,57 @@ public class AndroidBridge {
         assistantGeneration.incrementAndGet();
         HttpURLConnection conn = activeAssistantConn.getAndSet(null);
         disconnectAsync(conn);
+        synchronized (pendingEventsLock) {
+            pendingEvents.clear();
+        }
         synchronized (assistantStateLock) {
             if (assistantBusy && assistantBusyGen < newGen) {
                 assistantBusy = false;
                 assistantBusyGen = -1;
+                assistantBusyAssistantGen = -1;
             }
         }
+    }
+
+    public void onAppResumed() {
+        flushPendingEvents();
+    }
+
+    @JavascriptInterface
+    public void flushPendingEvents() {
+        if (closed || webView == null) return;
+        java.util.ArrayList<PendingEvent> toFlush;
+        synchronized (pendingEventsLock) {
+            if (pendingEvents.isEmpty()) return;
+            toFlush = new java.util.ArrayList<>(pendingEvents);
+            pendingEvents.clear();
+        }
+        final int currentBridgeGen = bridgeGeneration.get();
+        final int currentAssistantGen = assistantGeneration.get();
+        webView.post(() -> {
+            if (closed || bridgeGeneration.get() != currentBridgeGen) return;
+            for (PendingEvent pe : toFlush) {
+                if (pe.expectedGen != bridgeGeneration.get()) continue;
+                if (pe.isAssistant && pe.expectedAssistantGen != currentAssistantGen) continue;
+                webView.evaluateJavascript(pe.script, null);
+            }
+        });
     }
 
     @JavascriptInterface
     public void cancelAiRequest() {
         assistantGeneration.incrementAndGet();
         HttpURLConnection conn = activeAssistantConn.getAndSet(null);
-        disconnectAsync(conn);
+        disconnectImmediately(conn);
+        synchronized (pendingEventsLock) {
+            for (int i = pendingEvents.size() - 1; i >= 0; i--) {
+                if (pendingEvents.get(i).isAssistant) pendingEvents.remove(i);
+            }
+        }
         synchronized (assistantStateLock) {
             assistantBusy = false;
             assistantBusyGen = -1;
+            assistantBusyAssistantGen = -1;
         }
     }
 
@@ -208,6 +332,13 @@ public class AndroidBridge {
         });
     }
 
+    private void disconnectImmediately(HttpURLConnection conn) {
+        if (conn == null) return;
+        new Thread(() -> {
+            try { conn.disconnect(); } catch (Exception ignored) { }
+        }, "daydesk-cancel-disconnect").start();
+    }
+
     private void disconnectAsync(HttpURLConnection conn) {
         if (conn == null) return;
         try {
@@ -221,22 +352,24 @@ public class AndroidBridge {
         }
     }
 
-    private boolean acquireAssistantBusy(int requestGen) {
+    private boolean acquireAssistantBusy(int requestGen, int assistantGen) {
         synchronized (assistantStateLock) {
             if (closed || requestGen != bridgeGeneration.get() || assistantBusy) {
                 return false;
             }
             assistantBusy = true;
             assistantBusyGen = requestGen;
+            assistantBusyAssistantGen = assistantGen;
             return true;
         }
     }
 
-    private void releaseAssistantBusy(int requestGen) {
+    private void releaseAssistantBusy(int requestGen, int assistantGen) {
         synchronized (assistantStateLock) {
-            if (assistantBusy && assistantBusyGen == requestGen) {
+            if (assistantBusy && assistantBusyGen == requestGen && assistantBusyAssistantGen == assistantGen) {
                 assistantBusy = false;
                 assistantBusyGen = -1;
+                assistantBusyAssistantGen = -1;
             }
         }
     }
@@ -259,7 +392,7 @@ public class AndroidBridge {
                 try {
                     if (chat) {
                         if (assistantGeneration.get() != initialAssistantGen) return;
-                        acquired = acquireAssistantBusy(requestGen);
+                        acquired = acquireAssistantBusy(requestGen, initialAssistantGen);
                         if (!acquired) {
                             if (closed || requestGen != bridgeGeneration.get()) return;
                             throw new Exception("A reply is already being generated.");
@@ -268,24 +401,24 @@ public class AndroidBridge {
                             private long lastProgress;
                             public void accept(String text) {
                                 if (assistantGeneration.get() != initialAssistantGen) return;
-                                emitChunk(requestId, text, requestGen);
+                                emitChunk(requestId, text, requestGen, initialAssistantGen);
                             }
                             public void thinking(String text) {
                                 if (assistantGeneration.get() != initialAssistantGen) return;
-                                emitThinking(requestId, text, requestGen);
+                                emitThinking(requestId, text, requestGen, initialAssistantGen);
                             }
                             public void progress() {
                                 if (assistantGeneration.get() != initialAssistantGen) return;
                                 long now = android.os.SystemClock.elapsedRealtime();
                                 if (now - lastProgress < 2000) return;
                                 lastProgress = now;
-                                try { emit(requestId, new JSONObject().put("type", "progress"), requestGen); }
+                                try { emit(requestId, new JSONObject().put("type", "progress"), requestGen, initialAssistantGen, true); }
                                 catch (Exception ignored) { }
                             }
-                        }, requestGen);
+                        }, requestGen, initialAssistantGen);
                         if (assistantGeneration.get() != initialAssistantGen) return;
                         if (result.has("error")) throw new Exception(result.getString("error"));
-                        emit(requestId, new JSONObject().put("type", "done").put("result", result), requestGen);
+                        emit(requestId, new JSONObject().put("type", "done").put("result", result), requestGen, initialAssistantGen, true);
                         if (!MainActivity.isAppInForeground && NotificationHelper.isAiNotificationsEnabled(context)) {
                             NotificationHelper.showAiNotification(context, "Daydesk AI", result.optString("reply", ""));
                         }
@@ -306,12 +439,12 @@ public class AndroidBridge {
                         try {
                             emit(requestId, new JSONObject()
                                     .put("type", "error")
-                                    .put("error", sanitizeErrorMessage(error)), requestGen);
+                                    .put("error", sanitizeErrorMessage(error)), requestGen, initialAssistantGen, chat);
                         } catch (Exception ignored) { }
                     }
                 } finally {
                     if (acquired && assistantGeneration.get() == initialAssistantGen) {
-                        releaseAssistantBusy(requestGen);
+                        releaseAssistantBusy(requestGen, initialAssistantGen);
                     }
                 }
             });
@@ -320,32 +453,51 @@ public class AndroidBridge {
         }
     }
 
-    private void emitChunk(String requestId, String text, int expectedGen) {
-        try { emit(requestId, new JSONObject().put("type", "chunk").put("text", text), expectedGen); }
+    private void emitChunk(String requestId, String text, int expectedGen, int expectedAssistantGen) {
+        try { emit(requestId, new JSONObject().put("type", "chunk").put("text", text), expectedGen, expectedAssistantGen, true); }
         catch (Exception ignored) { }
     }
 
-    private void emitThinking(String requestId, String text, int expectedGen) {
-        try { emit(requestId, new JSONObject().put("type", "thinking").put("text", text), expectedGen); }
+    private void emitThinking(String requestId, String text, int expectedGen, int expectedAssistantGen) {
+        try { emit(requestId, new JSONObject().put("type", "thinking").put("text", text), expectedGen, expectedAssistantGen, true); }
         catch (Exception ignored) { }
     }
 
     private void emit(String requestId, JSONObject event, int expectedGen) {
+        emit(requestId, event, expectedGen, -1, false);
+    }
+
+    private void emit(String requestId, JSONObject event, int expectedGen, int expectedAssistantGen, boolean isAssistant) {
         if (closed || webView == null || expectedGen != bridgeGeneration.get()) return;
+        if (isAssistant && expectedAssistantGen != assistantGeneration.get()) return;
         // JSON quoting and U+2028/U+2029 escaping prevent model text from breaking JS evaluation.
         String safeId = JSONObject.quote(requestId).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
         String safeEvent = event.toString().replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
         String script = "window.onAndroidApiEvent && window.onAndroidApiEvent(" + safeId + "," + safeEvent + ");";
-        webView.post(() -> {
-            if (!closed && expectedGen == bridgeGeneration.get()) {
-                webView.evaluateJavascript(script, null);
+        String type = event.optString("type", "");
+        boolean isFinal = "done".equals(type) || "error".equals(type);
+        if (isFinal && !MainActivity.isAppInForeground) {
+            synchronized (pendingEventsLock) {
+                for (int i = pendingEvents.size() - 1; i >= 0; i--) {
+                    if (requestId.equals(pendingEvents.get(i).requestId)) pendingEvents.remove(i);
+                }
+                pendingEvents.add(new PendingEvent(requestId, script, expectedGen, expectedAssistantGen, isAssistant));
             }
+            return;
+        }
+        webView.post(() -> {
+            if (closed || expectedGen != bridgeGeneration.get()) return;
+            if (isAssistant && expectedAssistantGen != assistantGeneration.get()) return;
+            webView.evaluateJavascript(script, null);
         });
     }
 
     public void close() {
         closed = true;
         bridgeGeneration.incrementAndGet();
+        synchronized (pendingEventsLock) {
+            pendingEvents.clear();
+        }
         final HttpURLConnection conn = activeAssistantConn.getAndSet(null);
         dbExecutor.shutdown();
         networkExecutor.shutdown();
@@ -555,10 +707,10 @@ public class AndroidBridge {
     }
 
     JSONObject assistant(JSONObject body, ChunkListener listener) throws Exception {
-        return assistant(body, listener, bridgeGeneration.get());
+        return assistant(body, listener, bridgeGeneration.get(), assistantGeneration.get());
     }
 
-    private JSONObject assistant(JSONObject body, ChunkListener listener, int expectedGen) throws Exception {
+    private JSONObject assistant(JSONObject body, ChunkListener listener, int expectedGen, int expectedAssistantGen) throws Exception {
         String message = body.optString("message", "").trim();
         if (message.isEmpty() || message.length() > 6000) throw new Exception("Use a message between 1 and 6000 characters.");
         JSONObject contextObj = dbHelper.getAiContext();
@@ -633,7 +785,7 @@ public class AndroidBridge {
         int catalogSize = memoryCatalog != null ? memoryCatalog.length() : 0;
         boolean mayRecall = catalogSize > recalled.size();
         contextObj.put("recall_complete", !mayRecall);
-        long deadlineAt = android.os.SystemClock.elapsedRealtime() + GEMINI_REQUEST_TIMEOUT_MS;
+        long deadlineAt = android.os.SystemClock.elapsedRealtime() + AI_STREAM_CEILING_MS;
         final StringBuilder thinkingBuffer = new StringBuilder();
         ChunkListener activeListener = new ChunkListener() {
             public void accept(String text) { listener.accept(text); }
@@ -646,8 +798,8 @@ public class AndroidBridge {
         };
         // Always stream live; partialReply() ignores empty reply:"" during recall turns.
         JSONObject result = useGemini
-                ? callGeminiAssistant(geminiKey, message, contextObj, activeListener, deadlineAt, expectedGen, requestedModel, images, thinkingEnabled)
-                : callOpenAiAssistant(baseUrl, openAiKey, message, contextObj, activeListener, deadlineAt, expectedGen, requestedModel, images, thinkingEnabled);
+                ? callGeminiAssistant(geminiKey, message, contextObj, activeListener, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled)
+                : callOpenAiAssistant(baseUrl, openAiKey, message, contextObj, activeListener, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled);
         for (int round = 0; round < 2; round++) {
             JSONArray recall = result.optJSONArray("recall");
             if (recall == null || recall.length() == 0) break;
@@ -668,8 +820,8 @@ public class AndroidBridge {
             contextObj.put("recalled_memories", memoryContent);
             contextObj.put("recall_complete", round == 1 || !loaded);
             result = useGemini
-                    ? callGeminiAssistant(geminiKey, message, contextObj, activeListener, deadlineAt, expectedGen, requestedModel, images, thinkingEnabled)
-                    : callOpenAiAssistant(baseUrl, openAiKey, message, contextObj, activeListener, deadlineAt, expectedGen, requestedModel, images, thinkingEnabled);
+                    ? callGeminiAssistant(geminiKey, message, contextObj, activeListener, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled)
+                    : callOpenAiAssistant(baseUrl, openAiKey, message, contextObj, activeListener, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled);
         }
         if (closed || expectedGen != bridgeGeneration.get()) throw new CancelledByReloadException();
         String reply = result.getString("reply");
@@ -1073,16 +1225,17 @@ public class AndroidBridge {
             }
 
             if ("assistant".equals(path) && "POST".equals(method)) {
-                if (!acquireAssistantBusy(requestGen)) {
+                final int syncAssistantGen = assistantGeneration.get();
+                if (!acquireAssistantBusy(requestGen, syncAssistantGen)) {
                     if (closed || requestGen != bridgeGeneration.get()) {
                         return errorJson("Request cancelled.");
                     }
                     return errorJson("A reply is already being generated.");
                 }
                 try {
-                    return assistant(body, text -> {}, requestGen).toString();
+                    return assistant(body, text -> {}, requestGen, syncAssistantGen).toString();
                 } finally {
-                    releaseAssistantBusy(requestGen);
+                    releaseAssistantBusy(requestGen, syncAssistantGen);
                 }
             }
 
@@ -1535,7 +1688,7 @@ public class AndroidBridge {
         promptContext.remove("history");
 
         String systemPrompt = "You are Daydesk — a calm, sharp, practical personal planning companion embedded inside the user's private workspace (Today, Upcoming, Trackers, Journal, and Markdown Memories). " +
-                "VOICE & AGENCY: Use short natural sentences; use concise bullets when listing 3+ items. Ask at most ONE focused question per turn, and only when needed to unblock action. Support the user's agency; avoid guilt or diagnoses. Never invent user facts, completed tasks, measurements, IDs, or timestamps. Actions are reviewable proposals until the user applies them — never claim a change is already saved. " +
+                "VOICE & AGENCY: Use short natural sentences; use concise bullets when listing 3+ items. Ask at most ONE focused question per turn, and only when needed to unblock action. Support the user's agency; avoid guilt or diagnoses. Never invent user facts, completed tasks, measurements, IDs, or timestamps. Actions are reviewable proposals until the user applies them — never claim a change is already saved. NEVER claim in reply that you created, updated, unscheduled, moved, or deleted tasks, memories, or trackers unless the exact operations are included in actions[] in the same JSON response. Never say 'I've updated/unscheduled' when actions is empty. " +
                 "GROUNDING & TIME: current_local_datetime is the current local clock including UTC offset; current_local_display is the exact human-readable current date, weekday, and clock. " +
                 "ALWAYS copy current_local_weekday, message_local_weekday, tomorrow_local_weekday, and yesterday_local_weekday verbatim from context — NEVER compute or guess the day of week yourself. " +
                 "message_local_datetime and message_local_date describe when this request was sent in the planning timezone. now and message_sent_at are UTC instants. " +
@@ -1686,13 +1839,13 @@ public class AndroidBridge {
             .put("thinking", thinkingEnabled);
     }
 
-    // Matches Agora's GeminiProvider.kt: Gemini 2.5 uses thinkingBudget (0 disables, -1 dynamic);
+    // Matches Agora's GeminiProvider.kt: Gemini 2.5 uses thinkingBudget (0 disables, capped at 2048 when on);
     // Gemini 3.x / 4.x / *-latest reject thinkingBudget and use thinkingLevel ("LOW"/"MEDIUM").
     static JSONObject geminiThinkingConfig(String modelId, boolean thinkingEnabled) throws Exception {
         String lower = modelId == null ? "" : modelId.toLowerCase(Locale.US);
         JSONObject cfg = new JSONObject().put("includeThoughts", thinkingEnabled);
         if (lower.startsWith("gemini-2.5")) {
-            cfg.put("thinkingBudget", thinkingEnabled ? -1 : 0);
+            cfg.put("thinkingBudget", thinkingEnabled ? GEMINI_THINKING_BUDGET_ON : 0);
         } else {
             cfg.put("thinkingLevel", thinkingEnabled ? "MEDIUM" : "LOW");
         }
@@ -1715,7 +1868,7 @@ public class AndroidBridge {
             throw new Exception("No AI provider configured.");
         }
         boolean useGemini = shouldUseGemini("auto", hasGemini, hasOpenAi);
-        long deadlineAt = android.os.SystemClock.elapsedRealtime() + GEMINI_REQUEST_TIMEOUT_MS;
+        long deadlineAt = android.os.SystemClock.elapsedRealtime() + AI_STREAM_CEILING_MS;
         ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         ChunkListener noopListener = text -> { };
         CancelCheck neverCancelled = () -> false;
@@ -1731,7 +1884,7 @@ public class AndroidBridge {
         }
     }
 
-    private JSONObject callGeminiAssistant(String key, String userPrompt, JSONObject contextObj, ChunkListener listener, long deadlineAt, int expectedGen, String requestedModel, JSONArray images, boolean thinkingEnabled) throws Exception {
+    private JSONObject callGeminiAssistant(String key, String userPrompt, JSONObject contextObj, ChunkListener listener, long deadlineAt, int expectedGen, int expectedAssistantGen, String requestedModel, JSONArray images, boolean thinkingEnabled) throws Exception {
         return executeGeminiRequest(
                 key,
                 userPrompt,
@@ -1743,7 +1896,7 @@ public class AndroidBridge {
                 thinkingEnabled,
                 deadlines,
                 activeAssistantConn,
-                () -> closed || bridgeGeneration.get() != expectedGen
+                () -> closed || bridgeGeneration.get() != expectedGen || assistantGeneration.get() != expectedAssistantGen
         );
     }
 
@@ -1814,33 +1967,30 @@ public class AndroidBridge {
             }
             byte[] postBytes = requestRoot.toString().getBytes(StandardCharsets.UTF_8);
             HttpURLConnection conn = null;
-            ScheduledFuture<?> deadline = null;
+            StreamWatchdog watchdog = null;
             try {
                 if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
                 long remainingMs = deadlineAt - android.os.SystemClock.elapsedRealtime();
                 if (remainingMs <= 0) throw new java.net.SocketTimeoutException();
-                int remaining = (int) Math.min(remainingMs, Integer.MAX_VALUE);
+                int initialWait = (int) Math.min(Math.min(remainingMs, AI_STALL_TIMEOUT_MS), Integer.MAX_VALUE);
 
                 URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":streamGenerateContent?alt=sse");
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setInstanceFollowRedirects(false);
-                final HttpURLConnection activeConnection = conn;
                 if (activeConnRef != null) activeConnRef.set(conn);
                 if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
-                try {
-                    deadline = scheduler.schedule(activeConnection::disconnect, remaining, TimeUnit.MILLISECONDS);
-                } catch (RejectedExecutionException closedPool) {
-                    throw new CancelledByReloadException();
-                }
+                watchdog = new StreamWatchdog(scheduler, conn, deadlineAt);
+                watchdog.start();
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json");
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("x-goog-api-key", key);
-                conn.setConnectTimeout(Math.min(15000, remaining));
-                conn.setReadTimeout(remaining);
+                conn.setConnectTimeout(Math.min(15000, initialWait));
+                conn.setReadTimeout(initialWait);
                 conn.setDoOutput(true);
                 try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
                 int statusCode = conn.getResponseCode();
+                if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
                 if (statusCode == 404 || statusCode == 429 || statusCode == 503) {
                     lastError = model + " -> " + GeminiFailure.read(statusCode, conn.getErrorStream(), key).message;
                     if (offset < modelsToTry.length - 1) {
@@ -1850,8 +2000,14 @@ public class AndroidBridge {
                     throw new Exception(lastError);
                 }
                 if (statusCode != 200) throw new Exception(model + " -> " + GeminiFailure.read(statusCode, conn.getErrorStream(), key).message);
+                final StreamWatchdog activeWatchdog = watchdog;
+                ChunkListener watchedListener = new ChunkListener() {
+                    public void accept(String text) { activeWatchdog.markData(); listener.accept(text); }
+                    public void thinking(String text) { activeWatchdog.markData(); listener.thinking(text); }
+                    public void progress() { activeWatchdog.touch(); listener.progress(); }
+                };
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    JSONObject result = readGeminiReply(reader, listener, responseTimezone);
+                    JSONObject result = readGeminiReply(reader, watchedListener, responseTimezone, cancelCheck);
                     if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
                     AssistantTime.preserveRequestedTaskTime(result.getJSONArray("actions"), userPrompt, contextObj.getString("timezone"));
                     if (isAuto) preferredModelIndex = modelIdx;
@@ -1861,11 +2017,26 @@ public class AndroidBridge {
                 throw cancelled;
             } catch (IOException networkError) {
                 if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
-                if (networkError instanceof java.net.SocketTimeoutException || android.os.SystemClock.elapsedRealtime() >= deadlineAt)
-                    throw new Exception("Gemini did not finish within three minutes. Your message is still here and no changes were applied. Please try again.");
+                boolean timedOut = networkError instanceof java.net.SocketTimeoutException
+                        || (watchdog != null && watchdog.didTimeout())
+                        || android.os.SystemClock.elapsedRealtime() >= deadlineAt;
+                if (timedOut) {
+                    boolean canFailover = (watchdog == null || !watchdog.hasSeenData())
+                            && offset < modelsToTry.length - 1
+                            && android.os.SystemClock.elapsedRealtime() < deadlineAt;
+                    if (canFailover) {
+                        lastError = model + " -> stalled waiting for first chunk";
+                        if (isAuto) preferredModelIndex = (modelIdx + 1) % CANDIDATE_MODELS.length;
+                        continue;
+                    }
+                    if (android.os.SystemClock.elapsedRealtime() >= deadlineAt) {
+                        throw new Exception("Gemini exceeded the 5-minute active stream limit. Your message is still here and no changes were applied. Please try again.");
+                    }
+                    throw new Exception("Gemini stopped responding for 45 seconds. Your message is still here and no changes were applied. Please try again.");
+                }
                 throw new Exception("The connection to Gemini was interrupted. Your message is still here; please try again.");
             } finally {
-                if (deadline != null) deadline.cancel(false);
+                if (watchdog != null) watchdog.stop();
                 if (conn != null) {
                     if (activeConnRef != null) activeConnRef.compareAndSet(conn, null);
                     conn.disconnect();
@@ -1881,11 +2052,16 @@ public class AndroidBridge {
     }
 
     static JSONObject readGeminiReply(BufferedReader reader, ChunkListener listener, String timezone) throws Exception {
+        return readGeminiReply(reader, listener, timezone, () -> false);
+    }
+
+    static JSONObject readGeminiReply(BufferedReader reader, ChunkListener listener, String timezone, CancelCheck cancelCheck) throws Exception {
         StringBuilder raw = new StringBuilder();
         StringBuilder event = new StringBuilder();
         String finish = "";
         String line;
         while ((line = reader.readLine()) != null) {
+            if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
             listener.progress();
             if (line.isEmpty() && event.length() > 0) {
                 finish = consumeEvent(event.toString(), raw, listener);
@@ -2001,7 +2177,7 @@ public class AndroidBridge {
         throw new Exception(!err.isEmpty() ? err : "No models returned by endpoint. Choose a model or check base URL.");
     }
 
-    private JSONObject callOpenAiAssistant(String baseUrl, String key, String userPrompt, JSONObject contextObj, ChunkListener listener, long deadlineAt, int expectedGen, String requestedModel, JSONArray images, boolean thinkingEnabled) throws Exception {
+    private JSONObject callOpenAiAssistant(String baseUrl, String key, String userPrompt, JSONObject contextObj, ChunkListener listener, long deadlineAt, int expectedGen, int expectedAssistantGen, String requestedModel, JSONArray images, boolean thinkingEnabled) throws Exception {
         String[] modelsToTry = resolveOpenAiModelsToTry(prefs, requestedModel);
         return executeOpenAiRequest(
                 baseUrl,
@@ -2015,7 +2191,7 @@ public class AndroidBridge {
                 thinkingEnabled,
                 deadlines,
                 activeAssistantConn,
-                () -> closed || bridgeGeneration.get() != expectedGen
+                () -> closed || bridgeGeneration.get() != expectedGen || assistantGeneration.get() != expectedAssistantGen
         );
     }
 
@@ -2038,45 +2214,50 @@ public class AndroidBridge {
             JSONObject requestRoot = openAiRequest(baseUrl, model, userPrompt, contextObj, images, thinkingEnabled);
             byte[] postBytes = requestRoot.toString().getBytes(StandardCharsets.UTF_8);
             HttpURLConnection conn = null;
-            ScheduledFuture<?> deadline = null;
+            StreamWatchdog watchdog = null;
             try {
                 if (cancelCheck.isCancelled()) {
                     throw new CancelledByReloadException();
                 }
                 long remainingMs = deadlineAt - android.os.SystemClock.elapsedRealtime();
                 if (remainingMs <= 0) throw new java.net.SocketTimeoutException();
-                int remaining = (int) Math.min(remainingMs, Integer.MAX_VALUE);
+                int initialWait = (int) Math.min(Math.min(remainingMs, AI_STALL_TIMEOUT_MS), Integer.MAX_VALUE);
 
                 URL url = new URL(baseUrl + "/chat/completions");
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setInstanceFollowRedirects(true);
-                final HttpURLConnection activeConnection = conn;
                 if (activeConnRef != null) activeConnRef.set(conn);
                 if (cancelCheck.isCancelled()) {
                     throw new CancelledByReloadException();
                 }
-                try {
-                    deadline = scheduler.schedule(activeConnection::disconnect, remaining, TimeUnit.MILLISECONDS);
-                } catch (RejectedExecutionException closedPool) {
-                    throw new CancelledByReloadException();
-                }
+                watchdog = new StreamWatchdog(scheduler, conn, deadlineAt);
+                watchdog.start();
                 conn.setRequestMethod("POST");
                 conn.setRequestProperty("Content-Type", "application/json");
                 conn.setRequestProperty("Accept", "text/event-stream");
                 conn.setRequestProperty("Authorization", "Bearer " + key);
-                conn.setConnectTimeout(Math.min(15000, remaining));
-                conn.setReadTimeout(remaining);
+                conn.setConnectTimeout(Math.min(15000, initialWait));
+                conn.setReadTimeout(initialWait);
                 conn.setDoOutput(true);
                 try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
                 int statusCode = conn.getResponseCode();
+                if (cancelCheck.isCancelled()) {
+                    throw new CancelledByReloadException();
+                }
                 if ((statusCode == 429 || statusCode == 503) && idx < modelsToTry.length - 1) {
                     continue;
                 }
                 if (statusCode != 200) {
                     throw new Exception(model + " -> " + GeminiFailure.read(statusCode, conn.getErrorStream(), key).message);
                 }
+                final StreamWatchdog activeWatchdog = watchdog;
+                ChunkListener watchedListener = new ChunkListener() {
+                    public void accept(String text) { activeWatchdog.markData(); listener.accept(text); }
+                    public void thinking(String text) { activeWatchdog.markData(); listener.thinking(text); }
+                    public void progress() { activeWatchdog.touch(); listener.progress(); }
+                };
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    JSONObject result = readOpenAiReply(reader, listener, responseTimezone);
+                    JSONObject result = readOpenAiReply(reader, watchedListener, responseTimezone, cancelCheck);
                     if (cancelCheck.isCancelled()) {
                         throw new CancelledByReloadException();
                     }
@@ -2089,11 +2270,24 @@ public class AndroidBridge {
                 if (cancelCheck.isCancelled()) {
                     throw new CancelledByReloadException();
                 }
-                if (networkError instanceof java.net.SocketTimeoutException || android.os.SystemClock.elapsedRealtime() >= deadlineAt)
-                    throw new Exception("The model did not finish within three minutes. Your message is still here and no changes were applied. Please try again.");
+                boolean timedOut = networkError instanceof java.net.SocketTimeoutException
+                        || (watchdog != null && watchdog.didTimeout())
+                        || android.os.SystemClock.elapsedRealtime() >= deadlineAt;
+                if (timedOut) {
+                    boolean canFailover = (watchdog == null || !watchdog.hasSeenData())
+                            && idx < modelsToTry.length - 1
+                            && android.os.SystemClock.elapsedRealtime() < deadlineAt;
+                    if (canFailover) {
+                        continue;
+                    }
+                    if (android.os.SystemClock.elapsedRealtime() >= deadlineAt) {
+                        throw new Exception("The model exceeded the 5-minute active stream limit. Your message is still here and no changes were applied. Please try again.");
+                    }
+                    throw new Exception("The model stopped responding for 45 seconds. Your message is still here and no changes were applied. Please try again.");
+                }
                 throw new Exception("The connection to the model was interrupted. Your message is still here; please try again.");
             } finally {
-                if (deadline != null) deadline.cancel(false);
+                if (watchdog != null) watchdog.stop();
                 if (conn != null) {
                     if (activeConnRef != null) activeConnRef.compareAndSet(conn, null);
                     conn.disconnect();
@@ -2108,11 +2302,16 @@ public class AndroidBridge {
     }
 
     static JSONObject readOpenAiReply(BufferedReader reader, ChunkListener listener, String timezone) throws Exception {
+        return readOpenAiReply(reader, listener, timezone, () -> false);
+    }
+
+    static JSONObject readOpenAiReply(BufferedReader reader, ChunkListener listener, String timezone, CancelCheck cancelCheck) throws Exception {
         StringBuilder raw = new StringBuilder();
         String finish = "";
         boolean sawDone = false;
         String line;
         while ((line = reader.readLine()) != null) {
+            if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
             listener.progress();
             if (!line.startsWith("data:")) continue;
             String data = line.substring(5).trim();

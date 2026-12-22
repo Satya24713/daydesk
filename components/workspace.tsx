@@ -43,12 +43,16 @@ import { getLinkedTrackerId } from "@/lib/task-tracker-links";
 import { TaskRow } from "./product/task-row";
 import { SwipeableTaskRow } from "./ui/swipeable-task-row";
 import "@/app/tracker.css";
+import "@/app/journal.css";
 import {
   JOURNAL_MOODS,
-  JournalEntryBody,
   attachJournalMood,
   type JournalMood,
 } from "./product/journal-mood";
+import {
+  JournalReaderOverlay,
+  splitJournalEntry,
+} from "./product/journal-reader";
 import { Reminders } from "./product/reminders";
 import {
   entryTimestamp,
@@ -304,7 +308,6 @@ const UpcomingView = memo(function UpcomingView({
   onToggleTask,
   onSnoozeTask,
   onEditTask,
-  onSaved,
 }: {
   recovery: boolean;
   tasks: Task[];
@@ -331,17 +334,7 @@ const UpcomingView = memo(function UpcomingView({
   onToggleTask: (task: Task) => void;
   onSnoozeTask: (task: Task) => void;
   onEditTask: (task: Task) => void;
-  onSaved: (message: string) => Promise<void>;
 }) {
-  const [upTitle, setUpTitle] = useState("");
-  const [upDetailsOpen, setUpDetailsOpen] = useState(false);
-  const [upKind, setUpKind] = useState<"task" | "event">("task");
-  const [upTag, setUpTag] = useState("");
-  const [upDate, setUpDate] = useState("");
-  const [upTime, setUpTime] = useState("");
-  const [upPriority, setUpPriority] = useState<Task["priority"]>("normal");
-  const [upNotes, setUpNotes] = useState("");
-  const [upBusy, setUpBusy] = useState(false);
   const [upCalOpen, setUpCalOpen] = useState(false);
   const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
   const upTagPopWrapRef = useRef<HTMLDivElement>(null);
@@ -371,36 +364,6 @@ const UpcomingView = memo(function UpcomingView({
     () => (tag ? tasks.filter((task) => task.tag === tag) : tasks),
     [tasks, tag],
   );
-
-  async function addUpcomingTask(e: FormEvent) {
-    e.preventDefault();
-    const title = upTitle.trim();
-    if (!title || upBusy) return;
-    setUpBusy(true);
-    try {
-      let dueAt: string | null = null;
-      if (upDate) {
-        const localStr = `${upDate}T${upTime || "09:00"}`;
-        dueAt = fromZonedInput(localStr, tz);
-      }
-      await api("tasks", "POST", {
-        title,
-        notes: upNotes.trim(),
-        tag: upTag.trim(),
-        kind: upKind,
-        priority: upPriority,
-        due_at: dueAt,
-      });
-      setUpTitle("");
-      setUpNotes("");
-      setUpDetailsOpen(false);
-      await onSaved("Task added");
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setUpBusy(false);
-    }
-  }
 
   return (
     <section id="upcomingView" key="upcoming" className="view-enter">
@@ -669,142 +632,6 @@ const UpcomingView = memo(function UpcomingView({
               </span>
             </button>
           </div>
-
-          <form
-            className="up-composer"
-            autoComplete="off"
-            onSubmit={addUpcomingTask}
-          >
-            <div className="up-composer-main">
-              <span className="up-composer-plus" aria-hidden="true">
-                <Plus size={18} />
-              </span>
-              <input
-                className="up-composer-input"
-                type="text"
-                value={upTitle}
-                onChange={(e) => setUpTitle(e.target.value)}
-                placeholder="Add a task or event…"
-                aria-label="New task or event title"
-              />
-              <div className="up-composer-actions">
-                <button
-                  type="button"
-                  className="up-btn-ghost"
-                  aria-expanded={upDetailsOpen}
-                  onClick={() => setUpDetailsOpen((o) => !o)}
-                >
-                  Details
-                </button>
-                {(upTitle.trim().length > 0 || upDetailsOpen) && (
-                  <button
-                    type="submit"
-                    className="up-btn-primary"
-                    disabled={!upTitle.trim() || upBusy}
-                  >
-                    {upBusy ? "Adding…" : "Add"}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {upDetailsOpen && (
-              <div className="up-composer-details">
-                <div className="up-field-group">
-                  <label className="up-field-label" htmlFor="up-draft-type">
-                    Type
-                  </label>
-                  <select
-                    id="up-draft-type"
-                    className="up-field-input"
-                    value={upKind}
-                    onChange={(e) =>
-                      setUpKind(e.target.value as "task" | "event")
-                    }
-                  >
-                    <option value="task">Task</option>
-                    <option value="event">Event</option>
-                  </select>
-                </div>
-                <div className="up-field-group">
-                  <label className="up-field-label" htmlFor="up-draft-tag">
-                    Tag
-                  </label>
-                  <input
-                    id="up-draft-tag"
-                    className="up-field-input"
-                    type="text"
-                    list="up-tag-list"
-                    placeholder="e.g. college"
-                    value={upTag}
-                    onChange={(e) => setUpTag(e.target.value)}
-                  />
-                  <datalist id="up-tag-list">
-                    {tags.map((t) => (
-                      <option key={t} value={t} />
-                    ))}
-                  </datalist>
-                </div>
-                <div className="up-field-group">
-                  <label className="up-field-label" htmlFor="up-draft-date">
-                    Date
-                  </label>
-                  <input
-                    id="up-draft-date"
-                    className="up-field-input"
-                    type="date"
-                    value={upDate}
-                    onChange={(e) => setUpDate(e.target.value)}
-                  />
-                </div>
-                <div className="up-field-group">
-                  <label className="up-field-label" htmlFor="up-draft-time">
-                    Time
-                  </label>
-                  <input
-                    id="up-draft-time"
-                    className="up-field-input"
-                    type="time"
-                    value={upTime}
-                    onChange={(e) => setUpTime(e.target.value)}
-                  />
-                </div>
-                <div className="up-field-group">
-                  <label
-                    className="up-field-label"
-                    htmlFor="up-draft-priority"
-                  >
-                    Priority
-                  </label>
-                  <select
-                    id="up-draft-priority"
-                    className="up-field-input"
-                    value={upPriority}
-                    onChange={(e) =>
-                      setUpPriority(e.target.value as Task["priority"])
-                    }
-                  >
-                    <option value="low">Low</option>
-                    <option value="normal">Medium</option>
-                    <option value="high">High</option>
-                  </select>
-                </div>
-                <div className="up-field-group span-2">
-                  <label className="up-field-label" htmlFor="up-draft-notes">
-                    Notes
-                  </label>
-                  <input
-                    id="up-draft-notes"
-                    className="up-field-input"
-                    type="text"
-                    placeholder="Optional context or location"
-                    value={upNotes}
-                    onChange={(e) => setUpNotes(e.target.value)}
-                  />
-                </div>
-              </div>
-            )}
-          </form>
         </div>
 
         <div className="up-scroll-list">
@@ -891,7 +718,7 @@ const UpcomingView = memo(function UpcomingView({
               >
                 {tag
                   ? "Try another search or clear your filter."
-                  : "Add a task above or choose another date."}
+                  : "Choose another date or add a task from Today."}
               </Empty>
             )}
           </div>
@@ -904,31 +731,103 @@ const UpcomingView = memo(function UpcomingView({
 const JournalView = memo(function JournalView({
   journal,
   tz,
-  onOpenSearch,
   onOpenSettings,
   onReflect,
   onExtractActions,
-  onEditEntry,
   onSaved,
 }: {
   journal: Journal[];
   tz: string;
-  onOpenSearch: () => void;
+  onOpenSearch?: () => void;
   onOpenSettings: () => void;
   onReflect: (value: string) => void;
   onExtractActions: (value: string) => void;
-  onEditEntry: (entry: Journal) => void;
+  onEditEntry?: (entry: Journal) => void;
   onSaved: (message: string) => Promise<void>;
 }) {
   const [journalDraft, setJournalDraft] = useState("");
   const [journalMood, setJournalMood] = useState<JournalMood | null>(null);
   const [journalBusy, setJournalBusy] = useState(false);
   const [journalFilter, setJournalFilter] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const filteredJournal = useMemo(
     () => filterJournalEntries(journal, journalFilter),
     [journal, journalFilter],
   );
+
+  const activeEntry = useMemo(
+    () =>
+      activeEntryId ? journal.find((e) => e.id === activeEntryId) ?? null : null,
+    [journal, activeEntryId],
+  );
+
+  const dayGroups = useMemo(() => {
+    const todayIso = dayKey(new Date(), tz);
+    const yesterdayDate = new Date(Date.now() - 86400000);
+    const yesterdayIso = dayKey(yesterdayDate, tz);
+    const dayFmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    });
+    const yearFmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    });
+    const currentYear = todayIso.slice(0, 4);
+    const buckets = new Map<string, { label: string; items: Journal[] }>();
+
+    for (const entry of filteredJournal) {
+      const key = dayKey(entry.created_at, tz) || "other";
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        let label = "Earlier";
+        if (key === todayIso) label = "Today";
+        else if (key === yesterdayIso) label = "Yesterday";
+        else if (key !== "other") {
+          const dt = new Date(entry.created_at);
+          if (Number.isFinite(dt.getTime())) {
+            label = key.slice(0, 4) === currentYear ? dayFmt.format(dt) : yearFmt.format(dt);
+          }
+        }
+        bucket = { label, items: [] };
+        buckets.set(key, bucket);
+      }
+      bucket.items.push(entry);
+    }
+    return Array.from(buckets.entries());
+  }, [filteredJournal, tz]);
+
+  const timeFmt = useMemo(
+    () =>
+      new Intl.DateTimeFormat("en-US", {
+        timeZone: tz,
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    [tz],
+  );
+
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(220, Math.max(78, el.scrollHeight))}px`;
+  }, [journalDraft]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      const t = window.setTimeout(() => searchInputRef.current?.focus(), 60);
+      return () => window.clearTimeout(t);
+    }
+  }, [searchOpen]);
 
   async function saveJournal(e: FormEvent) {
     e.preventDefault();
@@ -948,39 +847,87 @@ const JournalView = memo(function JournalView({
     }
   }
 
+  const hasFilter = journalFilter.trim().length > 0;
+  const canSave = journalDraft.trim().length > 0 && !journalBusy;
+
   return (
-    <>
-      <header className="top-header">
-        <h1 className="top-date">Journal</h1>
-        <div className="top-header-actions">
-          <button
-            type="button"
-            className="top-mobile-btn"
-            aria-label="Search tasks"
-            onClick={() => {
-              haptic("light");
-              onOpenSearch();
-            }}
-          >
-            <Search size={17} />
-          </button>
-          <button
-            type="button"
-            className="top-mobile-btn"
-            aria-label="Settings"
-            onClick={() => {
-              haptic("light");
-              onOpenSettings();
-            }}
-          >
-            <Settings size={17} />
-          </button>
+    <div className="jn-shell">
+      <header className="jn-header">
+        <div className="jn-header-row">
+          <h1 className="jn-page-title">Journal</h1>
+          <div className="jn-header-actions">
+            <button
+              type="button"
+              className="jn-icon-btn"
+              aria-label="Filter thoughts"
+              aria-expanded={searchOpen}
+              onClick={() => {
+                haptic("light");
+                setSearchOpen((v) => !v);
+              }}
+            >
+              <Search size={18} />
+              {hasFilter && <span className="jn-filter-dot" aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="jn-icon-btn"
+              aria-label="Settings"
+              onClick={() => {
+                haptic("light");
+                onOpenSettings();
+              }}
+            >
+              <Settings size={18} />
+            </button>
+          </div>
+        </div>
+
+        <div className={`jn-search-drawer ${searchOpen ? "is-open" : ""}`}>
+          <div className="jn-search-drawer-inner">
+            <div className="jn-search-field">
+              <Search size={15} className="jn-search-icon" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="jn-search-input"
+                value={journalFilter}
+                onChange={(e) => setJournalFilter(e.target.value)}
+                placeholder="Search thoughts or tags…"
+                aria-label="Filter thoughts"
+              />
+              {hasFilter && (
+                <button
+                  type="button"
+                  className="jn-search-clear"
+                  aria-label="Clear filter"
+                  onClick={() => {
+                    setJournalFilter("");
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </header>
-      <div className="journal-view">
-        <form className="journal-composer" onSubmit={saveJournal}>
+
+      <form className="jn-composer" onSubmit={saveJournal}>
+        <div className="jn-composer-body">
+          <textarea
+            ref={composerRef}
+            className="jn-input"
+            aria-label="Journal entry"
+            placeholder="What’s taking up space in your head?"
+            value={journalDraft}
+            onChange={(e) => setJournalDraft(e.target.value)}
+            maxLength={12000}
+            rows={3}
+          />
           <div
-            className="flex flex-wrap items-center gap-1.5 pb-2"
+            className="jn-tag-row"
             role="group"
             aria-label="Mood or context tag"
           >
@@ -994,132 +941,151 @@ const JournalView = memo(function JournalView({
                   onClick={() =>
                     setJournalMood((cur) => (cur === mood ? null : mood))
                   }
-                  className={`rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer ${
-                    active
-                      ? "bg-[#111827] text-white border-[#111827]"
-                      : "bg-[#f8fafc] text-[#475569] border-[#e2e8f0] hover:bg-[#f1f5f9]"
-                  }`}
+                  className="jn-tag-pill"
                 >
-                  {mood}
+                  {active && <span className="jn-tag-dot" aria-hidden="true" />}
+                  <span>{mood}</span>
                 </button>
               );
             })}
           </div>
-          <textarea
-            aria-label="Journal entry"
-            placeholder="What’s taking up space in your head?"
-            value={journalDraft}
-            onChange={(e) => setJournalDraft(e.target.value)}
-            maxLength={12000}
-            rows={4}
-          />
-          <div>
-            <span>Just for you. No perfect words needed.</span>
-            <button
-              className="wm-btn-dark"
-              disabled={!journalDraft.trim() || journalBusy}
-            >
-              {journalBusy ? "Saving…" : "Save thought"}
-              <ArrowUpRight size={15} />
-            </button>
-          </div>
-        </form>
-        <div
-          className="section-title"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "12px",
-            flexWrap: "wrap",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-            }}
-          >
-            <h2>Your thoughts</h2>
-            <span>({filteredJournal.length})</span>
-          </div>
-          <input
-            type="text"
-            value={journalFilter}
-            onChange={(e) => setJournalFilter(e.target.value)}
-            placeholder="Filter thoughts..."
-            aria-label="Filter thoughts"
-            style={{
-              height: "32px",
-              padding: "0 11px",
-              borderRadius: "8px",
-              border: "1px solid #e2e8f0",
-              background: "#ffffff",
-              fontSize: "13px",
-              minWidth: "180px",
-            }}
-          />
         </div>
-        {filteredJournal.length ? (
-          filteredJournal.map((entry) => (
-            <article className="journal-entry" key={entry.id}>
-              <time>{formatDue(entry.created_at, tz)}</time>
-              <JournalEntryBody body={entry.body} />
-              {entry.summary && (
-                <div className="journal-summary">
-                  <Sparkles size={15} />
-                  <p>{entry.summary}</p>
-                </div>
-              )}
-              <div className="journal-actions">
-                <button
-                  className="text-button ai-trigger-inline"
-                  onClick={() =>
-                    onReflect(
-                      `Help me reflect on this journal entry and suggest a small next step. Do not save a duplicate entry.\n\n${entry.body.slice(0, 5000)}`,
-                    )
-                  }
-                >
-                  Reflect in AI
-                  <ArrowUpRight size={14} />
-                </button>
-                <button
-                  className="text-button ai-trigger-inline"
-                  onClick={() =>
-                    onExtractActions(
-                      `Extract any concrete follow-up tasks (reminders/next steps mentioned) and/or tracker log entries (matching my existing trackers) from this journal entry as reviewable Proposal Cards. Do NOT create a duplicate journal entry.\n\n${entry.body.slice(0, 5000)}`,
-                    )
-                  }
-                >
-                  Extract actions
-                  <Sparkles size={13} />
-                </button>
-                <button
-                  className="text-button"
-                  onClick={() => onEditEntry(entry)}
-                >
-                  Edit thought
-                </button>
-              </div>
-            </article>
-          ))
-        ) : (
-          <Empty
-            icon={<BookOpen size={24} />}
-            heading={
-              journalFilter
-                ? "No matching thoughts"
-                : "A blank page, without the pressure."
-            }
+        <div className="jn-composer-footer">
+          <p className="jn-reassurance">Just for you. No perfect words needed.</p>
+          <button
+            type="submit"
+            className={`jn-save-btn ${canSave ? "is-ready" : ""}`}
+            disabled={!canSave}
           >
-            {journalFilter
-              ? "Try a different search word."
-              : "A thought, a good moment, a messy brain dump. Start anywhere."}
-          </Empty>
+            {journalBusy ? "Saving…" : "Save"}
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </button>
+        </div>
+      </form>
+
+      <section className="jn-stream" aria-label="Your thoughts">
+        <div className="jn-stream-head">
+          <h2 className="jn-stream-title">
+            <span>Your thoughts</span>
+            <span className="jn-count">({filteredJournal.length})</span>
+          </h2>
+          {hasFilter && (
+            <button
+              type="button"
+              className="jn-reset-pill"
+              onClick={() => setJournalFilter("")}
+            >
+              <span>Clear filter</span>
+              <X size={12} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {dayGroups.length ? (
+          <div className="jn-groups">
+            {dayGroups.map(([key, group]) => (
+              <div className="jn-day-group" key={key}>
+                <h3 className="jn-day-label">{group.label}</h3>
+                <ul className="jn-day-sheet">
+                  {group.items.map((entry) => {
+                    const parsed = splitJournalEntry(entry.body);
+                    const dt = new Date(entry.created_at);
+                    const clock = Number.isFinite(dt.getTime())
+                      ? timeFmt.format(dt)
+                      : "";
+                    return (
+                      <li className="jn-row" key={entry.id}>
+                        <button
+                          type="button"
+                          className="jn-row-trigger"
+                          onClick={() => {
+                            haptic("light");
+                            setActiveEntryId(entry.id);
+                          }}
+                        >
+                          <div className="jn-row-main">
+                            <p className="jn-row-title">{parsed.title}</p>
+                            {parsed.preview && (
+                              <p className="jn-row-preview">{parsed.preview}</p>
+                            )}
+                            <div className="jn-row-meta">
+                              {clock && <span>{clock}</span>}
+                              {parsed.mood && (
+                                <>
+                                  {clock && (
+                                    <span className="jn-meta-sep" aria-hidden="true">
+                                      ·
+                                    </span>
+                                  )}
+                                  <span className="jn-meta-tag">{parsed.mood}</span>
+                                </>
+                              )}
+                              {entry.summary && (
+                                <>
+                                  {(clock || parsed.mood) && (
+                                    <span className="jn-meta-sep" aria-hidden="true">
+                                      ·
+                                    </span>
+                                  )}
+                                  <span className="jn-meta-ai" title="Has AI summary">
+                                    <Sparkles size={11.5} aria-hidden="true" />
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          <ChevronRight
+                            size={16}
+                            className="jn-row-chevron"
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="jn-empty">
+            <div className="jn-empty-icon" aria-hidden="true">
+              <BookOpen size={22} />
+            </div>
+            <h3 className="jn-empty-title">
+              {hasFilter
+                ? "No matching thoughts"
+                : "A blank page, without the pressure."}
+            </h3>
+            <p className="jn-empty-copy">
+              {hasFilter
+                ? "Try a different search word or clear your filter."
+                : "A thought, a good moment, a messy brain dump. Start anywhere."}
+            </p>
+            {hasFilter && (
+              <button
+                type="button"
+                className="jn-text-link"
+                onClick={() => setJournalFilter("")}
+              >
+                Clear search
+              </button>
+            )}
+          </div>
         )}
-      </div>
-    </>
+      </section>
+
+      {activeEntry && (
+        <JournalReaderOverlay
+          entry={activeEntry}
+          tz={tz}
+          onClose={() => setActiveEntryId(null)}
+          onSaved={onSaved}
+          onReflect={onReflect}
+          onExtractActions={onExtractActions}
+        />
+      )}
+    </div>
   );
 });
 
@@ -2301,18 +2267,23 @@ export default function Workspace() {
   });
 
   const stopPrompt = useCallback(() => {
-    const wasBusy = aiRequest.current;
+    const wasBusy = aiRequest.current || aiBusyRef.current;
     const cancelledText = wasBusy ? lastSentPromptRef.current.trim() : "";
     lastSentPromptRef.current = "";
     aiCancelledRef.current = true;
-    aiAbortRef.current?.abort();
+    const controller = aiAbortRef.current;
     aiAbortRef.current = null;
-    cancelActiveAssistant();
+    if (controller) {
+      controller.abort();
+    } else {
+      cancelActiveAssistant();
+    }
     streamChannel.finish();
     setPendingChat([]);
     setAiError("");
     setAiProgress(false);
     aiRequest.current = false;
+    aiBusyRef.current = false;
     setAiBusy(false);
     if (cancelledText) {
       setPrompt((prev) => (prev.trim() ? prev : cancelledText));
@@ -2328,8 +2299,8 @@ export default function Workspace() {
     if (
       (!trimmed && !imagesToSend.length) ||
       aiRequest.current ||
+      aiBusyRef.current ||
       clearingAi ||
-      aiBusy ||
       !data?.aiConfigured
     )
       return;
@@ -2342,11 +2313,14 @@ export default function Workspace() {
     const controller = new AbortController();
     aiAbortRef.current = controller;
     aiRequest.current = true;
+    aiBusyRef.current = true;
     setAiBusy(true);
     setAiProgress(false);
     setAiError("");
     setPrompt("");
     followChat.current = true;
+    const isCurrent = () =>
+      aiAbortRef.current === controller && !controller.signal.aborted;
     const validMemoryIds = attachedMemories
       .filter((id) => data.memories?.some((m) => m.id === id))
       .slice(0, MAX_ATTACHED_MEMORIES);
@@ -2379,6 +2353,7 @@ export default function Workspace() {
       const result = await streamAssistant(
         displayText,
         (content) => {
+          if (!isCurrent()) return;
           streamChannel.setReply(content);
         },
         {
@@ -2405,16 +2380,18 @@ export default function Workspace() {
           },
         },
         () => {
+          if (!isCurrent()) return;
           streamChannel.markProgress();
           setAiProgress(true);
         },
         (thinkingDelta) => {
+          if (!isCurrent()) return;
           streamedThinking += thinkingDelta;
           streamChannel.appendThinking(thinkingDelta);
         },
         controller.signal,
       );
-      if (aiCancelledRef.current) return;
+      if (!isCurrent()) return;
       streamChannel.finish();
       if (streamedThinking.trim()) {
         setThinkingByMessageId((prev) => ({
@@ -2456,8 +2433,9 @@ export default function Workspace() {
         return [];
       });
     } catch (e) {
+      if (!isCurrent()) return;
       setPendingChat([]);
-      if (!aiCancelledRef.current && (e as Error)?.name !== "AbortError") {
+      if ((e as Error)?.name !== "AbortError") {
         setAiError((e as Error).message);
         setPrompt((draft) => draft || trimmed);
       }
@@ -2465,10 +2443,11 @@ export default function Workspace() {
       if (aiAbortRef.current === controller) {
         aiAbortRef.current = null;
         lastSentPromptRef.current = "";
+        streamChannel.finish();
+        aiRequest.current = false;
+        aiBusyRef.current = false;
+        setAiBusy(false);
       }
-      streamChannel.finish();
-      aiRequest.current = false;
-      setAiBusy(false);
     }
   }
   useEffect(() => {
@@ -2477,6 +2456,7 @@ export default function Workspace() {
 
   function sendPrompt(e?: FormEvent) {
     e?.preventDefault();
+    if (aiBusyRef.current || aiRequest.current) return;
     void sendPromptText(prompt);
   }
 
@@ -2657,7 +2637,6 @@ export default function Workspace() {
           onToggleTask={toggle}
           onSnoozeTask={snoozeToTomorrow}
           onEditTask={setEditing}
-          onSaved={saved}
         />
       ) : (
         <main
@@ -2701,7 +2680,6 @@ export default function Workspace() {
                   timezone={tz}
                   now={now}
                   openNewTrigger={newTrackerTrigger}
-                  onAskAi={sendPromptImmediately}
                   onChange={saved}
                 />
               </Suspense>

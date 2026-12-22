@@ -1,7 +1,9 @@
 // Shared thinking request configuration matching Agora's provider conventions:
-// - Gemini 2.5 uses thinkingBudget (0 disables, -1 dynamic).
+// - Gemini 2.5 uses thinkingBudget (0 disables, capped at 2048 when on).
 // - Gemini 3.x / 4.x / *-latest reject thinkingBudget and use thinkingLevel ("LOW" / "MEDIUM").
 // - OpenAI-compatible / NVIDIA NIM templates honor both enable_thinking and thinking flags.
+
+export const GEMINI_THINKING_BUDGET_ON = 2048;
 
 export type GeminiThinkingConfig = {
   includeThoughts: boolean;
@@ -17,7 +19,7 @@ export function geminiThinkingConfig(
   if (lower.startsWith("gemini-2.5")) {
     return {
       includeThoughts: enabled,
-      thinkingBudget: enabled ? -1 : 0,
+      thinkingBudget: enabled ? GEMINI_THINKING_BUDGET_ON : 0,
     };
   }
   return {

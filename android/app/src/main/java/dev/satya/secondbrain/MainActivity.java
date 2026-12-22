@@ -230,8 +230,11 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         isAppInForeground = true;
-        if (WidgetUpdater.consumeMutated(this) && bridge != null) {
-            bridge.emitRefreshEvent();
+        if (bridge != null) {
+            bridge.onAppResumed();
+            if (WidgetUpdater.consumeMutated(this)) {
+                bridge.emitRefreshEvent();
+            }
         }
     }
 

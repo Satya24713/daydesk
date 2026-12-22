@@ -43,6 +43,7 @@ declare global {
       importBackupFile?: () => void;
       haptic?: (style: string) => void;
       cancelAiRequest?: () => void;
+      flushPendingEvents?: () => void;
       consumePendingShare?: () => string | null;
       consumePendingWidgetAction?: () => string | null;
       startVoiceInput?: () => void;
@@ -116,10 +117,10 @@ function nativeRequest<T>(
     };
     const touch = () => {
       clearTimeout(timer);
-      timer = setTimeout(timedOut, chat ? 210000 : 180000);
+      timer = setTimeout(timedOut, chat ? 45000 : 180000);
     };
     touch();
-    if (chat) deadline = setTimeout(timedOut, 600000);
+    if (chat) deadline = setTimeout(timedOut, 300000);
     if (window.onAndroidApiEvent !== dispatchBridgeEvent) {
       window.onAndroidApiEvent = dispatchBridgeEvent;
     }
@@ -222,7 +223,7 @@ export async function streamAssistant(
     );
   if (typeof window !== "undefined" && window.AndroidBridge)
     throw new Error("Install the updated app to use live chat.");
-  const timeoutSignal = AbortSignal.timeout(180000);
+  const timeoutSignal = AbortSignal.timeout(300000);
   const fetchSignal =
     signal && typeof AbortSignal.any === "function"
       ? AbortSignal.any([signal, timeoutSignal])

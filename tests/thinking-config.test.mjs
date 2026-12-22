@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { geminiThinkingConfig, openAiThinkingKwargs } from "../lib/thinking-config.ts";
-import { safeMessages, safeAssistantResult } from "../lib/assistant-contract.ts";
+import { geminiThinkingConfig, openAiThinkingKwargs, GEMINI_THINKING_BUDGET_ON } from "../lib/thinking-config.ts";
+import { safeMessages, safeAssistantResult, hasUnbackedMutationClaim } from "../lib/assistant-contract.ts";
 
 test("geminiThinkingConfig uses thinkingBudget for 2.5 and thinkingLevel for 3.x / flash-latest", () => {
   // Gemini 2.5: budget form
@@ -11,7 +11,7 @@ test("geminiThinkingConfig uses thinkingBudget for 2.5 and thinkingLevel for 3.x
   });
   assert.deepEqual(geminiThinkingConfig("gemini-2.5-flash", true), {
     includeThoughts: true,
-    thinkingBudget: -1,
+    thinkingBudget: GEMINI_THINKING_BUDGET_ON,
   });
 
   // Gemini flash-latest / 3.x: level form, NEVER thinkingBudget (prevents INVALID_ARGUMENT)
@@ -68,4 +68,12 @@ test("safeMessages and safeAssistantResult preserve persisted thinking across re
     actions: [],
   });
   assert.equal(live.thinking, "Step 1: say hi.");
+});
+
+test("hasUnbackedMutationClaim flags past-tense mutation claims when actions are empty", () => {
+  assert.equal(hasUnbackedMutationClaim("I've unscheduled your meeting.", []), true);
+  assert.equal(hasUnbackedMutationClaim("I have updated the task to tomorrow.", []), true);
+  assert.equal(hasUnbackedMutationClaim("I've deleted that tracker entry.", undefined), true);
+  assert.equal(hasUnbackedMutationClaim("I've added Buy milk to Today.", [{ type: "task", title: "Buy milk" }]), false);
+  assert.equal(hasUnbackedMutationClaim("Here are your tasks for today.", []), false);
 });
