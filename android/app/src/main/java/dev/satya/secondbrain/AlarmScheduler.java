@@ -15,8 +15,8 @@ import java.util.Set;
 import java.util.TimeZone;
 
 public final class AlarmScheduler {
-    private static final int TASK_REQ_BASE = 60000;
-    private static final int AUTO_REQ_BASE = 80000;
+    private static final int AUTO_TYPE_BIT = 0x40000000;
+    private static final int REQUEST_CODE_MASK = 0x3FFFFFFF;
 
     private AlarmScheduler() { }
 
@@ -78,12 +78,23 @@ public final class AlarmScheduler {
         return PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
     }
 
+    private static int stableRequestCode(String id, boolean isAutomation) {
+        String key = (isAutomation ? "auto:" : "task:") + (id == null ? "" : id);
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < key.length(); i++) {
+            h ^= key.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        int mixed = (int) ((h ^ (h >>> 32)) & REQUEST_CODE_MASK);
+        return isAutomation ? (AUTO_TYPE_BIT | mixed) : mixed;
+    }
+
     private static int taskRequestCode(String taskId) {
-        return TASK_REQ_BASE + Math.abs((taskId == null ? "" : taskId).hashCode() % 19000);
+        return stableRequestCode(taskId, false);
     }
 
     private static int autoRequestCode(String autoId) {
-        return AUTO_REQ_BASE + Math.abs((autoId == null ? "" : autoId).hashCode() % 19000);
+        return stableRequestCode(autoId, true);
     }
 
     private static void setAlarmSafe(AlarmManager am, long triggerAtMillis, PendingIntent pi) {

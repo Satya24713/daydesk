@@ -1,5 +1,6 @@
 "use client";
 import {
+  memo,
   useState,
   useEffect,
   useCallback,
@@ -7,6 +8,7 @@ import {
   useRef,
   lazy,
   Suspense,
+  type FormEvent,
 } from "react";
 import {
   Sun,
@@ -34,38 +36,20 @@ import {
 import { haptic, initGlobalHaptics } from "@/lib/haptics";
 import { StreamChannel } from "@/lib/stream-channel";
 import { createLatestRequest } from "@/lib/request-order";
-import {
-  dayKey,
-  formatDue,
-  fromZonedInput,
-  relativeTaskDate,
-  safeTimeZone,
-  zonedInput,
-} from "@/lib/dates";
+import { dayKey, formatDue, fromZonedInput, safeTimeZone } from "@/lib/dates";
 import { safeMessages } from "@/lib/assistant-contract";
-import type {
-  AppData,
-  Task,
-  Journal,
-  Message,
-} from "@/lib/types";
-import { UpcomingCalendar } from "./product/upcoming-calendar";
-import { priorityRank, tagColors, taskVisibleOnView } from "@/lib/task-display";
-import { TaskEditor, getLinkedTrackerId } from "./product/task-editor";
+import type { AppData, Task, Journal, Message } from "@/lib/types";
+import { getLinkedTrackerId } from "@/lib/task-tracker-links";
 import { TaskRow } from "./product/task-row";
 import { SwipeableTaskRow } from "./ui/swipeable-task-row";
-import { VoiceOrbOverlay } from "./ui/voice-orb-overlay";
 import "@/app/tracker.css";
-import { SearchSheet } from "./product/search-sheet";
 import {
   JOURNAL_MOODS,
-  JournalEditor,
   JournalEntryBody,
   attachJournalMood,
   type JournalMood,
-} from "./product/journal-editor";
+} from "./product/journal-mood";
 import { Reminders } from "./product/reminders";
-import { SettingsSheet } from "./product/settings-sheet";
 import {
   entryTimestamp,
   isMetricPinned,
@@ -75,13 +59,10 @@ import {
   type Metric,
 } from "@/lib/tracking";
 import { QuickHabitsStrip } from "./product/quick-habits-strip";
-import {
-  buildRitualPrompt,
-  getDailyRitualMode,
-} from "@/lib/proactive-insights";
+import { buildRitualPrompt, getDailyRitualMode } from "@/lib/proactive-insights";
 import { EntryEditor } from "./product/tracker-entry-editor";
 import { AnimatedNumber } from "./product/animated-number";
-import { ChatDrawer, type AttachedImage } from "./product/chat-drawer";
+import type { AttachedImage } from "./product/chat-drawer";
 import { Empty, Reveal } from "./product/primitives";
 import { MOTION_DURATION } from "@/lib/motion";
 import {
@@ -91,51 +72,69 @@ import {
   saveSnapshotStore,
   type AppliedActionSnapshot,
 } from "@/lib/action-snapshots";
+import {
+  HORIZONS,
+  MAX_ATTACHED_IMAGES,
+  MAX_ATTACHED_MEMORIES,
+  MODEL_STORAGE_KEY,
+  computeOverdueTriageUpdates,
+  computeSnoozeTarget,
+  computeTagMeta,
+  copyTextToClipboard,
+  createBusyLock,
+  createLoadedTracker,
+  filterAndSortTasks,
+  filterJournalEntries,
+  filterUpcomingTasks,
+  groupTodayTasks,
+  groupUpcomingTasks,
+  loadSavedModel,
+  type Horizon,
+  type TodayGroup,
+  type UpcomingGroup,
+  type View,
+} from "@/lib/workspace-helpers";
+import { useVoiceSession } from "@/lib/use-voice-session";
+import { useNativeEvents } from "@/lib/use-native-events";
 
-const HORIZONS = ["all", "7days", "unscheduled"] as const;
+const EMPTY_TASKS: Task[] = [];
+const EMPTY_METRICS: Metric[] = [];
+const EMPTY_JOURNAL: Journal[] = [];
 
 const TrackerPanel = lazy(() =>
   import("./product/tracker-panel").then((m) => ({ default: m.TrackerPanel })),
 );
+const ChatDrawer = lazy(() =>
+  import("./product/chat-drawer").then((m) => ({ default: m.ChatDrawer })),
+);
+const SettingsSheet = lazy(() =>
+  import("./product/settings-sheet").then((m) => ({ default: m.SettingsSheet })),
+);
+const SearchSheet = lazy(() =>
+  import("./product/search-sheet").then((m) => ({ default: m.SearchSheet })),
+);
+const TaskEditor = lazy(() =>
+  import("./product/task-editor").then((m) => ({ default: m.TaskEditor })),
+);
+const JournalEditor = lazy(() =>
+  import("./product/journal-editor").then((m) => ({ default: m.JournalEditor })),
+);
+const UpcomingCalendar = lazy(() =>
+  import("./product/upcoming-calendar").then((m) => ({
+    default: m.UpcomingCalendar,
+  })),
+);
+const VoiceOrbOverlay = lazy(() =>
+  import("./ui/voice-orb-overlay").then((m) => ({
+    default: m.VoiceOrbOverlay,
+  })),
+);
+const AppTourSheet = lazy(() =>
+  import("./product/app-tour-sheet").then((m) => ({
+    default: m.AppTourSheet,
+  })),
+);
 
-const MAX_ATTACHED_MEMORIES = 20;
-const MAX_ATTACHED_IMAGES = 4;
-const MODEL_STORAGE_KEY = "daydesk:selected-model";
-
-function loadSavedModel(): string {
-  if (typeof window === "undefined") return "auto";
-  try {
-    return window.localStorage.getItem(MODEL_STORAGE_KEY) || "auto";
-  } catch {
-    return "auto";
-  }
-}
-
-function createBusyLock() {
-  const active = new Set<string>();
-  return {
-    acquire: (id: string) => {
-      if (active.has(id)) return false;
-      active.add(id);
-      return true;
-    },
-    release: (id: string) => {
-      active.delete(id);
-    },
-  };
-}
-
-function createLoadedTracker() {
-  let populated = false;
-  return {
-    mark: () => {
-      populated = true;
-    },
-    isPopulated: () => populated,
-  };
-}
-
-type View = "today" | "upcoming" | "tracker" | "journal";
 const nav = [
   { id: "today" as View, label: "Today", icon: Sun },
   { id: "upcoming" as View, label: "Upcoming", icon: CalendarDays },
@@ -143,32 +142,1363 @@ const nav = [
   { id: "journal" as View, label: "Journal", icon: BookOpen },
 ];
 
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+type TagColorStyle = Record<string, string>;
+
+const WorkspaceSidebar = memo(function WorkspaceSidebar({
+  view,
+  pending,
+  metricsCount,
+  tags,
+  tag,
+  tagColorMap,
+  pendingTagCounts,
+  aiOpen,
+  aiBusy,
+  profileName,
+  memoriesCount,
+  onOpenSearch,
+  onChangeView,
+  onSelectTag,
+  onOpenAi,
+  onOpenSettings,
+}: {
+  view: View;
+  pending: number;
+  metricsCount: number;
+  tags: string[];
+  tag: string;
+  tagColorMap: Map<string, TagColorStyle>;
+  pendingTagCounts: Map<string, number>;
+  aiOpen: boolean;
+  aiBusy: boolean;
+  profileName: string;
+  memoriesCount: number;
+  onOpenSearch: () => void;
+  onChangeView: (v: View) => void;
+  onSelectTag: (t: string) => void;
+  onOpenAi: () => void;
+  onOpenSettings: () => void;
+}) {
+  return (
+    <aside className="sidebar" aria-label="Workspace navigation">
+      <button type="button" className="sb-search" onClick={onOpenSearch}>
+        <Search size={15} />
+        <span className="sb-search-text">Find or jump...</span>
+        <kbd className="sb-kbd">Ctrl K</kbd>
+      </button>
+
+      <nav className="sb-section" aria-label="Workspace">
+        <div className="sb-heading">
+          <span>Workspace</span>
+        </div>
+        {nav.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={`sb-item ${view === item.id ? "is-active" : ""}`}
+            aria-current={view === item.id ? "page" : undefined}
+            onClick={() => onChangeView(item.id)}
+          >
+            <item.icon size={16} />
+            <span className="sb-item-label">{item.label}</span>
+            {item.id === "today" && pending > 0 && (
+              <span className="sb-badge">{pending}</span>
+            )}
+            {item.id === "tracker" && (
+              <span className="sb-count">{metricsCount}</span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      <nav className="sb-section" aria-label="Tags">
+        <div className="sb-heading">
+          <span>Tags</span>
+          <span>#</span>
+        </div>
+        {tags.length ? (
+          tags.map((t) => {
+            const colors = tagColorMap.get(t);
+            return (
+              <button
+                key={t}
+                type="button"
+                className={`sb-item ${tag === t ? "is-active" : ""}`}
+                onClick={() => onSelectTag(t)}
+              >
+                <span
+                  className="sb-dot"
+                  style={{ background: colors?.["--tag-color"] || "#0d9488" }}
+                  aria-hidden="true"
+                />
+                <span className="sb-item-label">{t}</span>
+                <span className="sb-count">{pendingTagCounts.get(t) || 0}</span>
+              </button>
+            );
+          })
+        ) : (
+          <p className="sb-empty-tags">Make your own as you go.</p>
+        )}
+      </nav>
+
+      <div className="sb-footer">
+        <button
+          type="button"
+          className="sb-ai-btn"
+          data-ai-open={aiOpen ? "true" : undefined}
+          data-ai-busy={aiBusy ? "true" : undefined}
+          onClick={onOpenAi}
+        >
+          <Sparkles size={16} />
+          <span>AI companion</span>
+        </button>
+
+        <button
+          type="button"
+          className="sb-profile-btn"
+          aria-label="Open Workspace & Memories settings"
+          onClick={onOpenSettings}
+        >
+          <span className="sb-avatar">
+            {profileName ? profileName.slice(0, 1).toUpperCase() : "S"}
+          </span>
+          <span className="sb-profile-meta">
+            <span className="sb-profile-name">
+              {profileName || "Your workspace"}
+            </span>
+            <span className="sb-profile-sub">
+              {memoriesCount} {memoriesCount === 1 ? "memory" : "memories"} ·
+              Settings
+            </span>
+          </span>
+          <Settings className="sb-gear" size={16} />
+        </button>
+      </div>
+    </aside>
+  );
+});
+
+const UpcomingView = memo(function UpcomingView({
+  recovery,
+  tasks,
+  upcomingVisibleTasks,
+  upcomingGroups,
+  horizon,
+  horizonDir,
+  calendarDate,
+  tag,
+  tags,
+  tagColorMap,
+  pendingTagCounts,
+  sort,
+  tz,
+  today,
+  now,
+  busyIds,
+  onOpenSearch,
+  onOpenSettings,
+  onSelectHorizon,
+  onSetCalendarDate,
+  onSetTag,
+  onCycleSort,
+  onToggleTask,
+  onSnoozeTask,
+  onEditTask,
+  onSaved,
+}: {
+  recovery: boolean;
+  tasks: Task[];
+  upcomingVisibleTasks: Task[];
+  upcomingGroups: UpcomingGroup[];
+  horizon: Horizon;
+  horizonDir: "left" | "right";
+  calendarDate: string;
+  tag: string;
+  tags: string[];
+  tagColorMap: Map<string, TagColorStyle>;
+  pendingTagCounts: Map<string, number>;
+  sort: string;
+  tz: string;
+  today: string;
+  now: Date;
+  busyIds: Set<string>;
+  onOpenSearch: () => void;
+  onOpenSettings: () => void;
+  onSelectHorizon: (id: Horizon) => void;
+  onSetCalendarDate: (d: string) => void;
+  onSetTag: (t: string) => void;
+  onCycleSort: () => void;
+  onToggleTask: (task: Task) => void;
+  onSnoozeTask: (task: Task) => void;
+  onEditTask: (task: Task) => void;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const [upTitle, setUpTitle] = useState("");
+  const [upDetailsOpen, setUpDetailsOpen] = useState(false);
+  const [upKind, setUpKind] = useState<"task" | "event">("task");
+  const [upTag, setUpTag] = useState("");
+  const [upDate, setUpDate] = useState("");
+  const [upTime, setUpTime] = useState("");
+  const [upPriority, setUpPriority] = useState<Task["priority"]>("normal");
+  const [upNotes, setUpNotes] = useState("");
+  const [upBusy, setUpBusy] = useState(false);
+  const [upCalOpen, setUpCalOpen] = useState(false);
+  const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
+  const upTagPopWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!upTagMenuOpen) return;
+    const onOutside = (e: PointerEvent) => {
+      if (
+        upTagPopWrapRef.current &&
+        !upTagPopWrapRef.current.contains(e.target as Node)
+      ) {
+        setUpTagMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUpTagMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [upTagMenuOpen]);
+
+  const calendarTasks = useMemo(
+    () => (tag ? tasks.filter((task) => task.tag === tag) : tasks),
+    [tasks, tag],
+  );
+
+  async function addUpcomingTask(e: FormEvent) {
+    e.preventDefault();
+    const title = upTitle.trim();
+    if (!title || upBusy) return;
+    setUpBusy(true);
     try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to legacy selection copy for restricted WebViews.
+      let dueAt: string | null = null;
+      if (upDate) {
+        const localStr = `${upDate}T${upTime || "09:00"}`;
+        dueAt = fromZonedInput(localStr, tz);
+      }
+      await api("tasks", "POST", {
+        title,
+        notes: upNotes.trim(),
+        tag: upTag.trim(),
+        kind: upKind,
+        priority: upPriority,
+        due_at: dueAt,
+      });
+      setUpTitle("");
+      setUpNotes("");
+      setUpDetailsOpen(false);
+      await onSaved("Task added");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setUpBusy(false);
     }
   }
-  if (typeof document === "undefined") return false;
-  try {
-    const textarea = document.createElement("textarea");
-    textarea.value = text;
-    textarea.setAttribute("readonly", "");
-    textarea.style.position = "fixed";
-    textarea.style.opacity = "0";
-    textarea.style.pointerEvents = "none";
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
+
+  return (
+    <section id="upcomingView" key="upcoming" className="view-enter">
+      <div className="up-shell up-shell--locked">
+        <div className="up-fixed-top">
+          {recovery && (
+            <p className="form-error" role="status" style={{ marginBottom: "14px" }}>
+              Chat history is temporarily hidden. Your saved data is intact.
+            </p>
+          )}
+          <header className="up-top-bar">
+            <div className="up-title-group">
+              <h1 className="up-page-title">Upcoming horizon</h1>
+              <span
+                className="up-count-badge"
+                aria-label="Remaining upcoming items"
+              >
+                {upcomingVisibleTasks.length}
+              </span>
+            </div>
+
+            <div className="top-header-actions">
+              <button
+                type="button"
+                className="top-mobile-btn"
+                aria-label="Search tasks"
+                onClick={() => {
+                  haptic("light");
+                  onOpenSearch();
+                }}
+              >
+                <Search size={17} />
+              </button>
+              <button
+                type="button"
+                className="top-mobile-btn"
+                aria-label="Settings"
+                onClick={() => {
+                  haptic("light");
+                  onOpenSettings();
+                }}
+              >
+                <Settings size={17} />
+              </button>
+            </div>
+          </header>
+
+          <div className="up-segmented" role="tablist" aria-label="Time horizon">
+            <span
+              className="up-seg-thumb"
+              aria-hidden="true"
+              style={{
+                width: `calc((100% - 6px) / ${HORIZONS.length})`,
+                transform: `translate3d(${HORIZONS.indexOf(horizon) * 100}%, 0, 0)`,
+              }}
+            />
+            {(
+              [
+                ["all", "All upcoming"],
+                ["7days", "Next 7 days"],
+                ["unscheduled", "Unscheduled"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                role="tab"
+                type="button"
+                className="up-seg-btn"
+                aria-selected={horizon === id}
+                aria-pressed={horizon === id}
+                onClick={() => {
+                  onSelectHorizon(id);
+                  if (id === "unscheduled") {
+                    setUpCalOpen(false);
+                    onSetCalendarDate("");
+                  }
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="up-utility-row">
+            <div className="up-utility-left">
+              {horizon !== "unscheduled" && (
+                <div className="up-split-pill">
+                  <button
+                    type="button"
+                    className={`up-util-btn up-util-icon-btn ${calendarDate ? "is-active-blue" : ""} ${upCalOpen ? "is-open" : ""}`}
+                    aria-label="Toggle calendar"
+                    title={
+                      calendarDate
+                        ? new Date(`${calendarDate}T12:00:00Z`).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            timeZone: "UTC",
+                          })
+                        : new Intl.DateTimeFormat("en-US", {
+                            timeZone: tz,
+                            month: "short",
+                            year: "numeric",
+                          }).format(now)
+                    }
+                    aria-expanded={upCalOpen}
+                    onClick={() => {
+                      setUpCalOpen((v) => !v);
+                      setUpTagMenuOpen(false);
+                    }}
+                  >
+                    <CalendarDays size={15} />
+                  </button>
+                  {calendarDate && (
+                    <button
+                      type="button"
+                      className="up-util-clear is-active-blue"
+                      aria-label="Clear selected date"
+                      onClick={() => onSetCalendarDate("")}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {tags.length > 0 && (
+                <div className="up-tag-pop-wrap" ref={upTagPopWrapRef}>
+                  <div className="up-split-pill">
+                    <button
+                      type="button"
+                      className={`up-util-btn ${tag ? "is-tagged" : ""} ${upTagMenuOpen ? "is-open" : ""}`}
+                      aria-expanded={upTagMenuOpen}
+                      aria-label="Filter by tag"
+                      style={
+                        tag
+                          ? {
+                              backgroundColor: tagColorMap.get(tag)?.["--tag-bg"],
+                              color: tagColorMap.get(tag)?.["--tag-color"],
+                              borderColor: tagColorMap.get(tag)?.["--tag-border"],
+                            }
+                          : undefined
+                      }
+                      onClick={() => {
+                        setUpTagMenuOpen((v) => !v);
+                      }}
+                    >
+                      {tag ? (
+                        <>
+                          <span
+                            className="up-tag-dot"
+                            style={{
+                              background:
+                                tagColorMap.get(tag)?.["--tag-color"] || "#0d9488",
+                            }}
+                          />
+                          <span>{tag}</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="up-tag-cluster" aria-hidden="true">
+                            <span style={{ background: "#2E7D32" }} />
+                            <span style={{ background: "#B5382B" }} />
+                            <span style={{ background: "#2055A8" }} />
+                          </span>
+                          <span>Tags</span>
+                        </>
+                      )}
+                    </button>
+                    {tag && (
+                      <button
+                        type="button"
+                        className="up-util-clear"
+                        aria-label={`Clear ${tag} filter`}
+                        style={{
+                          backgroundColor: tagColorMap.get(tag)?.["--tag-bg"],
+                          color: tagColorMap.get(tag)?.["--tag-color"],
+                          borderColor: tagColorMap.get(tag)?.["--tag-border"],
+                        }}
+                        onClick={() => onSetTag("")}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+
+                  {upTagMenuOpen && (
+                    <div
+                      className="up-tag-popover"
+                      role="dialog"
+                      aria-label="Filter by tag"
+                    >
+                      <div className="up-tag-pop-head">
+                        <span>Tags ({tags.length})</span>
+                        {tag && (
+                          <button
+                            type="button"
+                            className="up-clear-link"
+                            onClick={() => {
+                              onSetTag("");
+                              setUpTagMenuOpen(false);
+                            }}
+                          >
+                            Clear filter
+                          </button>
+                        )}
+                      </div>
+                      <div className="up-tag-pop-list">
+                        {tags.map((t) => {
+                          const colors = tagColorMap.get(t);
+                          const active = tag === t;
+                          const count = pendingTagCounts.get(t) || 0;
+                          return (
+                            <button
+                              key={t}
+                              type="button"
+                              className={`up-tag-pop-chip ${active ? "is-active" : ""}`}
+                              aria-pressed={active}
+                              style={
+                                active
+                                  ? {
+                                      backgroundColor: colors?.["--tag-bg"],
+                                      color: colors?.["--tag-color"],
+                                      borderColor: colors?.["--tag-border"],
+                                    }
+                                  : undefined
+                              }
+                              onClick={() => {
+                                onSetTag(active ? "" : t);
+                                setUpTagMenuOpen(false);
+                              }}
+                            >
+                              <span
+                                className="up-tag-dot"
+                                style={{
+                                  background:
+                                    colors?.["--tag-color"] || "#0d9488",
+                                }}
+                              />
+                              <span>{t}</span>
+                              {count > 0 && (
+                                <span className="up-tag-pop-count">{count}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="up-util-btn"
+              aria-label="Switch sort order"
+              onClick={onCycleSort}
+            >
+              <SlidersHorizontal size={13} />
+              <span>
+                {sort === "due"
+                  ? "By date"
+                  : sort === "priority"
+                    ? "By priority"
+                    : "Newest"}
+              </span>
+            </button>
+          </div>
+
+          <form
+            className="up-composer"
+            autoComplete="off"
+            onSubmit={addUpcomingTask}
+          >
+            <div className="up-composer-main">
+              <span className="up-composer-plus" aria-hidden="true">
+                <Plus size={18} />
+              </span>
+              <input
+                className="up-composer-input"
+                type="text"
+                value={upTitle}
+                onChange={(e) => setUpTitle(e.target.value)}
+                placeholder="Add a task or event…"
+                aria-label="New task or event title"
+              />
+              <div className="up-composer-actions">
+                <button
+                  type="button"
+                  className="up-btn-ghost"
+                  aria-expanded={upDetailsOpen}
+                  onClick={() => setUpDetailsOpen((o) => !o)}
+                >
+                  Details
+                </button>
+                {(upTitle.trim().length > 0 || upDetailsOpen) && (
+                  <button
+                    type="submit"
+                    className="up-btn-primary"
+                    disabled={!upTitle.trim() || upBusy}
+                  >
+                    {upBusy ? "Adding…" : "Add"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {upDetailsOpen && (
+              <div className="up-composer-details">
+                <div className="up-field-group">
+                  <label className="up-field-label" htmlFor="up-draft-type">
+                    Type
+                  </label>
+                  <select
+                    id="up-draft-type"
+                    className="up-field-input"
+                    value={upKind}
+                    onChange={(e) =>
+                      setUpKind(e.target.value as "task" | "event")
+                    }
+                  >
+                    <option value="task">Task</option>
+                    <option value="event">Event</option>
+                  </select>
+                </div>
+                <div className="up-field-group">
+                  <label className="up-field-label" htmlFor="up-draft-tag">
+                    Tag
+                  </label>
+                  <input
+                    id="up-draft-tag"
+                    className="up-field-input"
+                    type="text"
+                    list="up-tag-list"
+                    placeholder="e.g. college"
+                    value={upTag}
+                    onChange={(e) => setUpTag(e.target.value)}
+                  />
+                  <datalist id="up-tag-list">
+                    {tags.map((t) => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
+                </div>
+                <div className="up-field-group">
+                  <label className="up-field-label" htmlFor="up-draft-date">
+                    Date
+                  </label>
+                  <input
+                    id="up-draft-date"
+                    className="up-field-input"
+                    type="date"
+                    value={upDate}
+                    onChange={(e) => setUpDate(e.target.value)}
+                  />
+                </div>
+                <div className="up-field-group">
+                  <label className="up-field-label" htmlFor="up-draft-time">
+                    Time
+                  </label>
+                  <input
+                    id="up-draft-time"
+                    className="up-field-input"
+                    type="time"
+                    value={upTime}
+                    onChange={(e) => setUpTime(e.target.value)}
+                  />
+                </div>
+                <div className="up-field-group">
+                  <label
+                    className="up-field-label"
+                    htmlFor="up-draft-priority"
+                  >
+                    Priority
+                  </label>
+                  <select
+                    id="up-draft-priority"
+                    className="up-field-input"
+                    value={upPriority}
+                    onChange={(e) =>
+                      setUpPriority(e.target.value as Task["priority"])
+                    }
+                  >
+                    <option value="low">Low</option>
+                    <option value="normal">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+                <div className="up-field-group span-2">
+                  <label className="up-field-label" htmlFor="up-draft-notes">
+                    Notes
+                  </label>
+                  <input
+                    id="up-draft-notes"
+                    className="up-field-input"
+                    type="text"
+                    placeholder="Optional context or location"
+                    value={upNotes}
+                    onChange={(e) => setUpNotes(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </form>
+        </div>
+
+        <div className="up-scroll-list">
+          {upCalOpen && horizon !== "unscheduled" && (
+            <div className="up-calendar-card" style={{ marginBottom: "14px" }}>
+              <Suspense fallback={null}>
+                <UpcomingCalendar
+                  tasks={calendarTasks}
+                  timezone={tz}
+                  today={today}
+                  selected={calendarDate}
+                  onSelect={(d) => {
+                    onSetCalendarDate(d);
+                    setUpTagMenuOpen(false);
+                  }}
+                />
+              </Suspense>
+            </div>
+          )}
+
+          <div
+            key={horizon}
+            className={`up-agenda-stream up-stream-enter-${horizonDir}`}
+            aria-live="polite"
+          >
+            {upcomingVisibleTasks.length ? (
+              upcomingGroups.map((group) => (
+                <section className="up-day-section" key={group.label}>
+                  <div className="up-day-header">
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "baseline",
+                        gap: "8px",
+                      }}
+                    >
+                      <h2 className="up-day-heading">{group.label}</h2>
+                      {group.relative && (
+                        <span
+                          style={{
+                            fontSize: "12px",
+                            fontWeight: 500,
+                            color: "#94948e",
+                          }}
+                        >
+                          · {group.relative}
+                        </span>
+                      )}
+                    </div>
+                    <span className="up-day-count">{group.items.length}</span>
+                  </div>
+                  <div className="up-day-list">
+                    {group.items.map((task) => (
+                      <SwipeableTaskRow
+                        key={task.id}
+                        done={!!task.done}
+                        disabled={busyIds.has(task.id)}
+                        onSwipeComplete={() => onToggleTask(task)}
+                        onSwipeSnooze={() => onSnoozeTask(task)}
+                      >
+                        <TaskRow
+                          task={task}
+                          tags={tags}
+                          timezone={tz}
+                          busy={busyIds.has(task.id)}
+                          onToggle={() => onToggleTask(task)}
+                          onEdit={() => onEditTask(task)}
+                        />
+                      </SwipeableTaskRow>
+                    ))}
+                  </div>
+                </section>
+              ))
+            ) : (
+              <Empty
+                icon={<CalendarDays size={24} />}
+                heading={
+                  tag
+                    ? "No matching tasks"
+                    : calendarDate
+                      ? "No tasks on this date"
+                      : "No upcoming tasks"
+                }
+              >
+                {tag
+                  ? "Try another search or clear your filter."
+                  : "Add a task above or choose another date."}
+              </Empty>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+});
+
+const JournalView = memo(function JournalView({
+  journal,
+  tz,
+  onOpenSearch,
+  onOpenSettings,
+  onReflect,
+  onExtractActions,
+  onEditEntry,
+  onSaved,
+}: {
+  journal: Journal[];
+  tz: string;
+  onOpenSearch: () => void;
+  onOpenSettings: () => void;
+  onReflect: (value: string) => void;
+  onExtractActions: (value: string) => void;
+  onEditEntry: (entry: Journal) => void;
+  onSaved: (message: string) => Promise<void>;
+}) {
+  const [journalDraft, setJournalDraft] = useState("");
+  const [journalMood, setJournalMood] = useState<JournalMood | null>(null);
+  const [journalBusy, setJournalBusy] = useState(false);
+  const [journalFilter, setJournalFilter] = useState("");
+
+  const filteredJournal = useMemo(
+    () => filterJournalEntries(journal, journalFilter),
+    [journal, journalFilter],
+  );
+
+  async function saveJournal(e: FormEvent) {
+    e.preventDefault();
+    const trimmed = journalDraft.trim();
+    if (!trimmed || journalBusy) return;
+    setJournalBusy(true);
+    try {
+      const payload = attachJournalMood(trimmed, journalMood);
+      await api("journal", "POST", { body: payload });
+      setJournalDraft("");
+      setJournalMood(null);
+      await onSaved("Thought saved");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setJournalBusy(false);
+    }
   }
-}
+
+  return (
+    <>
+      <header className="top-header">
+        <h1 className="top-date">Journal</h1>
+        <div className="top-header-actions">
+          <button
+            type="button"
+            className="top-mobile-btn"
+            aria-label="Search tasks"
+            onClick={() => {
+              haptic("light");
+              onOpenSearch();
+            }}
+          >
+            <Search size={17} />
+          </button>
+          <button
+            type="button"
+            className="top-mobile-btn"
+            aria-label="Settings"
+            onClick={() => {
+              haptic("light");
+              onOpenSettings();
+            }}
+          >
+            <Settings size={17} />
+          </button>
+        </div>
+      </header>
+      <div className="journal-view">
+        <form className="journal-composer" onSubmit={saveJournal}>
+          <div
+            className="flex flex-wrap items-center gap-1.5 pb-2"
+            role="group"
+            aria-label="Mood or context tag"
+          >
+            {JOURNAL_MOODS.map((mood) => {
+              const active = journalMood === mood;
+              return (
+                <button
+                  key={mood}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    setJournalMood((cur) => (cur === mood ? null : mood))
+                  }
+                  className={`rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[#111827] text-white border-[#111827]"
+                      : "bg-[#f8fafc] text-[#475569] border-[#e2e8f0] hover:bg-[#f1f5f9]"
+                  }`}
+                >
+                  {mood}
+                </button>
+              );
+            })}
+          </div>
+          <textarea
+            aria-label="Journal entry"
+            placeholder="What’s taking up space in your head?"
+            value={journalDraft}
+            onChange={(e) => setJournalDraft(e.target.value)}
+            maxLength={12000}
+            rows={4}
+          />
+          <div>
+            <span>Just for you. No perfect words needed.</span>
+            <button
+              className="wm-btn-dark"
+              disabled={!journalDraft.trim() || journalBusy}
+            >
+              {journalBusy ? "Saving…" : "Save thought"}
+              <ArrowUpRight size={15} />
+            </button>
+          </div>
+        </form>
+        <div
+          className="section-title"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+            flexWrap: "wrap",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+            }}
+          >
+            <h2>Your thoughts</h2>
+            <span>({filteredJournal.length})</span>
+          </div>
+          <input
+            type="text"
+            value={journalFilter}
+            onChange={(e) => setJournalFilter(e.target.value)}
+            placeholder="Filter thoughts..."
+            aria-label="Filter thoughts"
+            style={{
+              height: "32px",
+              padding: "0 11px",
+              borderRadius: "8px",
+              border: "1px solid #e2e8f0",
+              background: "#ffffff",
+              fontSize: "13px",
+              minWidth: "180px",
+            }}
+          />
+        </div>
+        {filteredJournal.length ? (
+          filteredJournal.map((entry) => (
+            <article className="journal-entry" key={entry.id}>
+              <time>{formatDue(entry.created_at, tz)}</time>
+              <JournalEntryBody body={entry.body} />
+              {entry.summary && (
+                <div className="journal-summary">
+                  <Sparkles size={15} />
+                  <p>{entry.summary}</p>
+                </div>
+              )}
+              <div className="journal-actions">
+                <button
+                  className="text-button ai-trigger-inline"
+                  onClick={() =>
+                    onReflect(
+                      `Help me reflect on this journal entry and suggest a small next step. Do not save a duplicate entry.\n\n${entry.body.slice(0, 5000)}`,
+                    )
+                  }
+                >
+                  Reflect in AI
+                  <ArrowUpRight size={14} />
+                </button>
+                <button
+                  className="text-button ai-trigger-inline"
+                  onClick={() =>
+                    onExtractActions(
+                      `Extract any concrete follow-up tasks (reminders/next steps mentioned) and/or tracker log entries (matching my existing trackers) from this journal entry as reviewable Proposal Cards. Do NOT create a duplicate journal entry.\n\n${entry.body.slice(0, 5000)}`,
+                    )
+                  }
+                >
+                  Extract actions
+                  <Sparkles size={13} />
+                </button>
+                <button
+                  className="text-button"
+                  onClick={() => onEditEntry(entry)}
+                >
+                  Edit thought
+                </button>
+              </div>
+            </article>
+          ))
+        ) : (
+          <Empty
+            icon={<BookOpen size={24} />}
+            heading={
+              journalFilter
+                ? "No matching thoughts"
+                : "A blank page, without the pressure."
+            }
+          >
+            {journalFilter
+              ? "Try a different search word."
+              : "A thought, a good moment, a messy brain dump. Start anywhere."}
+          </Empty>
+        )}
+      </div>
+    </>
+  );
+});
+
+const TodayView = memo(function TodayView({
+  now,
+  tz,
+  pending,
+  completed,
+  todayTasksCount,
+  overdueCount,
+  progress,
+  pinnedMetrics,
+  ritualMode,
+  ritualDismissed,
+  triagingOverdue,
+  tag,
+  tags,
+  tagColorMap,
+  catPickerOpen,
+  sort,
+  activeTodayTasks,
+  completedTodayTasks,
+  todayGroups,
+  busyIds,
+  onOpenSearch,
+  onOpenSettings,
+  onNewTask,
+  onLogMetric,
+  onTriggerRitual,
+  onDismissRitual,
+  onTriageOverdue,
+  onOpenCatPicker,
+  onClearTag,
+  onCycleSort,
+  onToggleTask,
+  onSnoozeTask,
+  onEditTask,
+}: {
+  now: Date;
+  tz: string;
+  pending: number;
+  completed: number;
+  todayTasksCount: number;
+  overdueCount: number;
+  progress: number;
+  pinnedMetrics: Metric[];
+  ritualMode: "morning" | "evening";
+  ritualDismissed: boolean;
+  triagingOverdue: boolean;
+  tag: string;
+  tags: string[];
+  tagColorMap: Map<string, TagColorStyle>;
+  catPickerOpen: boolean;
+  sort: string;
+  activeTodayTasks: Task[];
+  completedTodayTasks: Task[];
+  todayGroups: TodayGroup[];
+  busyIds: Set<string>;
+  onOpenSearch: () => void;
+  onOpenSettings: () => void;
+  onNewTask: () => void;
+  onLogMetric: (m: Metric) => void;
+  onTriggerRitual: () => void;
+  onDismissRitual: () => void;
+  onTriageOverdue: () => void;
+  onOpenCatPicker: () => void;
+  onClearTag: () => void;
+  onCycleSort: () => void;
+  onToggleTask: (task: Task) => void;
+  onSnoozeTask: (task: Task) => void;
+  onEditTask: (task: Task) => void;
+}) {
+  return (
+    <>
+      <div className="today-fixed-top">
+        <header className="top-header">
+          <h1 className="date-title">
+            <span className="weekday">
+              {new Intl.DateTimeFormat("en-GB", {
+                timeZone: tz,
+                weekday: "long",
+              }).format(now)}
+            </span>
+            <span className="day-month">
+              {new Intl.DateTimeFormat("en-GB", {
+                timeZone: tz,
+                day: "numeric",
+                month: "short",
+              }).format(now)}
+            </span>
+          </h1>
+          <div className="top-header-actions">
+            <button
+              type="button"
+              className="top-mobile-btn"
+              aria-label="Search tasks"
+              onClick={() => {
+                haptic("light");
+                onOpenSearch();
+              }}
+            >
+              <Search size={17} />
+            </button>
+            <button
+              type="button"
+              className="top-mobile-btn"
+              aria-label="Settings"
+              onClick={() => {
+                haptic("light");
+                onOpenSettings();
+              }}
+            >
+              <Settings size={17} />
+            </button>
+            <button
+              type="button"
+              className="new-task-btn"
+              aria-label="Add task"
+              onClick={() => {
+                haptic("light");
+                onNewTask();
+              }}
+            >
+              <Plus size={18} strokeWidth={2.3} />
+            </button>
+          </div>
+        </header>
+
+        <section
+          className="summary-card"
+          aria-label="Today's momentum and quick habits"
+        >
+          <div className="momentum-block">
+            <div className="momentum-top">
+              <span className="momentum-label">Today’s momentum</span>
+              <span className="momentum-meta tabular">
+                {pending} left · {overdueCount} overdue
+              </span>
+            </div>
+            <div className="momentum-stat-row">
+              <span className="momentum-pct tabular">
+                <AnimatedNumber value={progress} decimals={0} />%
+              </span>
+              <span className="momentum-frac tabular">
+                (<AnimatedNumber value={completed} decimals={0} />/
+                {todayTasksCount})
+              </span>
+            </div>
+            <div
+              className="progress-track"
+              role="progressbar"
+              aria-label="Today’s task progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+            >
+              <div
+                className={`progress-fill ${progress === 100 && todayTasksCount > 0 ? "complete" : ""}`}
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          </div>
+
+          <QuickHabitsStrip metrics={pinnedMetrics} onLog={onLogMetric} />
+
+          {!ritualDismissed && (
+            <div className="ritual-pill-row">
+              <button
+                type="button"
+                className="ritual-pill-main"
+                onClick={onTriggerRitual}
+              >
+                <span className="ritual-pill-icon" aria-hidden="true">
+                  {ritualMode === "morning" ? (
+                    <Sun size={14} strokeWidth={2.2} />
+                  ) : (
+                    <Moon size={14} strokeWidth={2.2} />
+                  )}
+                </span>
+                <span className="ritual-pill-copy">
+                  <strong>
+                    {ritualMode === "morning"
+                      ? "Morning brief"
+                      : "Evening wind-down"}
+                  </strong>
+                  <span className="ritual-pill-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="ritual-pill-sub tabular">
+                    {ritualMode === "morning"
+                      ? `${pending + overdueCount} open · Plan today`
+                      : "Wrap up & roll over"}
+                  </span>
+                </span>
+                <Sparkles
+                  size={13}
+                  strokeWidth={2.2}
+                  className="ritual-pill-sparkle"
+                  aria-hidden="true"
+                />
+              </button>
+              <button
+                type="button"
+                className="ritual-pill-dismiss"
+                aria-label={`Dismiss ${ritualMode === "morning" ? "morning brief" : "evening wind-down"} for today`}
+                onClick={onDismissRitual}
+              >
+                <X size={13} strokeWidth={2.2} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </section>
+
+        {overdueCount > 0 && (
+          <div className="mt-2.5 flex items-center">
+            <button
+              type="button"
+              disabled={triagingOverdue}
+              onClick={onTriageOverdue}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#fef3c7]/75 border border-[#f59e0b]/25 px-3 py-1.5 text-[12px] font-medium text-[#92400e] hover:bg-[#fef3c7] active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
+            >
+              <CalendarDays size={13} strokeWidth={2.2} aria-hidden="true" />
+              <span>
+                {triagingOverdue
+                  ? "Moving…"
+                  : `Move ${overdueCount} overdue to Today`}
+              </span>
+            </button>
+          </div>
+        )}
+
+        <div className="list-toolbar">
+          <div className={`filter-control-group ${tag ? "is-filtered" : ""}`}>
+            <button
+              type="button"
+              className="filter-trigger-btn"
+              aria-haspopup="dialog"
+              aria-expanded={catPickerOpen}
+              onClick={() => {
+                haptic("light");
+                onOpenCatPicker();
+              }}
+            >
+              {tag ? (
+                <>
+                  <span
+                    className="cat-dot"
+                    style={{
+                      background:
+                        tagColorMap.get(tag)?.["--tag-color"] || "#22c55e",
+                    }}
+                  />
+                  <strong>{tag}</strong>
+                </>
+              ) : (
+                <>
+                  <span className="muted-label">Category:</span>
+                  <strong>All</strong>
+                </>
+              )}
+              <ChevronRight size={13} style={{ transform: "rotate(90deg)" }} />
+            </button>
+            {tag && (
+              <button
+                type="button"
+                className="filter-clear-btn"
+                aria-label="Clear category filter"
+                onClick={onClearTag}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          <div className="today-toolbar-right">
+            <button
+              type="button"
+              className="sort-btn"
+              aria-label="Change task order"
+              onClick={() => {
+                haptic("light");
+                onCycleSort();
+              }}
+            >
+              <span>Order:</span>
+              <strong>
+                {sort === "due"
+                  ? "Time"
+                  : sort === "priority"
+                    ? "Priority"
+                    : "Newest"}
+              </strong>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <section className="today-scroll-list" aria-label="Tasks">
+        <div id="task-panel" role="region" aria-label="Tasks">
+          {activeTodayTasks.length ? (
+            <div className="task-time-groups">
+              {todayGroups.map((group) => (
+                <div className="task-time-group" key={group.key}>
+                  {group.label && (
+                    <div
+                      className={`task-time-heading ${group.overdue ? "is-overdue" : ""}`}
+                    >
+                      {group.label}
+                    </div>
+                  )}
+                  <div className="task-surface">
+                    {group.items.map((task) => (
+                      <SwipeableTaskRow
+                        key={task.id}
+                        done={!!task.done}
+                        disabled={busyIds.has(task.id)}
+                        onSwipeComplete={() => onToggleTask(task)}
+                        onSwipeSnooze={() => onSnoozeTask(task)}
+                      >
+                        <TaskRow
+                          task={task}
+                          tags={tags}
+                          timezone={tz}
+                          busy={busyIds.has(task.id)}
+                          hideTime={sort === "due"}
+                          onToggle={() => onToggleTask(task)}
+                          onEdit={() => onEditTask(task)}
+                        />
+                      </SwipeableTaskRow>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="task-surface">
+              <Empty
+                icon={<Sun size={25} strokeWidth={1.4} />}
+                heading={tag ? "No matching tasks" : "All clear for today"}
+              >
+                {tag
+                  ? "Try another search or clear your filter."
+                  : "Tap + above to capture what needs doing."}
+              </Empty>
+            </div>
+          )}
+        </div>
+
+        {completedTodayTasks.length > 0 && (
+          <div className="completed-group">
+            <div className="completed-toggle">
+              <span>Completed today ({completedTodayTasks.length})</span>
+            </div>
+            <div className="completed-surface">
+              {completedTodayTasks.map((task) => (
+                <SwipeableTaskRow
+                  key={task.id}
+                  done={!!task.done}
+                  disabled={busyIds.has(task.id)}
+                  onSwipeComplete={() => onToggleTask(task)}
+                  onSwipeSnooze={() => onSnoozeTask(task)}
+                >
+                  <TaskRow
+                    task={task}
+                    tags={tags}
+                    timezone={tz}
+                    busy={busyIds.has(task.id)}
+                    onToggle={() => onToggleTask(task)}
+                    onEdit={() => onEditTask(task)}
+                  />
+                </SwipeableTaskRow>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    </>
+  );
+});
 
 export default function Workspace() {
   const [data, setData] = useState<AppData | null>(null);
@@ -176,13 +1506,14 @@ export default function Workspace() {
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<View>("today");
   const [tag, setTag] = useState("");
-  const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [editing, setEditing] = useState<Task | null | undefined>(undefined);
   const [settings, setSettings] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
     "memories" | "automations" | "profile" | "model" | "app"
   >("memories");
+  const [tourOpen, setTourOpen] = useState(false);
+  const tourCheckedRef = useRef(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiClosing, setAiClosing] = useState(false);
   const [prompt, setPrompt] = useState("");
@@ -200,21 +1531,14 @@ export default function Workspace() {
   const [thinkingByMessageId, setThinkingByMessageId] = useState<Record<string, string>>({});
   const [streamChannel] = useState(() => new StreamChannel());
   const [aiBusy, setAiBusy] = useState(false);
-  const [voiceState, setVoiceState] = useState<"idle" | "listening" | "permission_needed">("idle");
-  const [voiceTranscript, setVoiceTranscript] = useState("");
-  const [voiceSurface, setVoiceSurface] = useState<"orb" | "inline" | null>(null);
-  const [voiceMode, setVoiceMode] = useState<"listening" | "processing">("listening");
-  const [voiceRms, setVoiceRms] = useState(0);
   const [pendingChat, setPendingChat] = useState<Message[]>([]);
   const aiRequest = useRef(false);
   const aiAbortRef = useRef<AbortController | null>(null);
   const aiCancelledRef = useRef(false);
+  const aiBusyRef = useRef(false);
+  const clearingAiRef = useRef(false);
+  const aiConfiguredRef = useRef(false);
   const lastSentPromptRef = useRef("");
-  const voiceActionRef = useRef<"edit" | "cancel">("edit");
-  const voiceCommittedRef = useRef("");
-  const voiceTranscriptRef = useRef("");
-  const orbPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const orbLongPressedRef = useRef(false);
   const [beginWorkspaceLoad] = useState(createLatestRequest);
   const [busyLock] = useState(createBusyLock);
   const [workspaceLoaded] = useState(createLoadedTracker);
@@ -224,9 +1548,7 @@ export default function Workspace() {
   const regenSpinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aiCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const catCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const streamRafRef = useRef<number | null>(null);
   const scrollRafRef = useRef<number | null>(null);
-  const pendingStreamTextRef = useRef("");
   const sendPromptTextRef = useRef<(rawText: string) => Promise<void>>(
     async () => {},
   );
@@ -254,64 +1576,41 @@ export default function Workspace() {
   const [clearingAi, setClearingAi] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [busyIds, setBusyIds] = useState<Set<string>>(new Set());
+  const busyIdsRef = useRef<Set<string>>(busyIds);
   const [aiProgress, setAiProgress] = useState(false);
-  const [journalDraft, setJournalDraft] = useState("");
-  const [journalMood, setJournalMood] = useState<JournalMood | null>(null);
-  const [journalBusy, setJournalBusy] = useState(false);
   const [sort, setSort] = useState("due");
   const [now, setNow] = useState(new Date());
   const bottom = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [journalEditing, setJournalEditing] = useState<Journal | null>(null);
-  const [journalFilter, setJournalFilter] = useState("");
-  const [horizon, setHorizon] = useState<"all" | "7days" | "unscheduled">("all");
+  const [horizon, setHorizon] = useState<Horizon>("all");
   const [horizonDir, setHorizonDir] = useState<"left" | "right">("right");
   const [catPickerClosing, setCatPickerClosing] = useState(false);
-  const [upTitle, setUpTitle] = useState("");
-  const [upDetailsOpen, setUpDetailsOpen] = useState(false);
-  const [upKind, setUpKind] = useState<"task" | "event">("task");
-  const [upTag, setUpTag] = useState("");
-  const [upDate, setUpDate] = useState("");
-  const [upTime, setUpTime] = useState("");
-  const [upPriority, setUpPriority] = useState<Task["priority"]>("normal");
-  const [upNotes, setUpNotes] = useState("");
-  const [upBusy, setUpBusy] = useState(false);
-  const [upCalOpen, setUpCalOpen] = useState(false);
-  const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
-  const upTagPopWrapRef = useRef<HTMLDivElement>(null);
   const [catPickerOpen, setCatPickerOpen] = useState(false);
-  const pendingLogMetricIdRef = useRef<string | null>(null);
-  const metricsRef = useRef<Metric[]>([]);
-  const startVoiceRef = useRef<(surface?: "orb" | "inline") => void>(() => {});
   const [newTrackerTrigger, setNewTrackerTrigger] = useState(0);
   const [logMetric, setLogMetric] = useState<Metric | null>(null);
   const [triagingOverdue, setTriagingOverdue] = useState(false);
+  const [dismissedRitualKeys, setDismissedRitualKeys] = useState<string[]>(() => []);
   const [recovery] = useState(
     () =>
       typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("recovery") === "1",
   );
-  useEffect(() => initGlobalHaptics(), []);
+
   useEffect(() => {
-    if (!upTagMenuOpen) return;
-    const onOutside = (e: PointerEvent) => {
-      if (
-        upTagPopWrapRef.current &&
-        !upTagPopWrapRef.current.contains(e.target as Node)
-      ) {
-        setUpTagMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setUpTagMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onOutside);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onOutside);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [upTagMenuOpen]);
+    aiBusyRef.current = aiBusy;
+  }, [aiBusy]);
+  useEffect(() => {
+    clearingAiRef.current = clearingAi;
+  }, [clearingAi]);
+  useEffect(() => {
+    aiConfiguredRef.current = !!data?.aiConfigured;
+  }, [data?.aiConfigured]);
+  useEffect(() => {
+    busyIdsRef.current = busyIds;
+  }, [busyIds]);
+
+  useEffect(() => initGlobalHaptics(), []);
   useEffect(() => {
     if (data) workspaceLoaded.mark();
   }, [data, workspaceLoaded]);
@@ -323,13 +1622,19 @@ export default function Workspace() {
       if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
       if (aiCloseTimer.current) clearTimeout(aiCloseTimer.current);
       if (catCloseTimer.current) clearTimeout(catCloseTimer.current);
-      if (orbPressTimerRef.current) clearTimeout(orbPressTimerRef.current);
-      if (streamRafRef.current !== null)
-        cancelAnimationFrame(streamRafRef.current);
       if (scrollRafRef.current !== null)
         cancelAnimationFrame(scrollRafRef.current);
     };
   }, []);
+
+  const focusPromptSoon = useCallback((delayMs: number) => {
+    if (promptFocusTimer.current) clearTimeout(promptFocusTimer.current);
+    promptFocusTimer.current = setTimeout(() => {
+      promptFocusTimer.current = null;
+      promptRef.current?.focus();
+    }, delayMs);
+  }, []);
+
   const closeAi = useCallback(() => {
     if (!aiOpen || aiClosing) return;
     setAiClosing(true);
@@ -340,6 +1645,7 @@ export default function Workspace() {
       setAiOpen(false);
     }, MOTION_DURATION.exit);
   }, [aiOpen, aiClosing]);
+
   const closeCatPicker = useCallback(() => {
     if (!catPickerOpen || catPickerClosing) return;
     setCatPickerClosing(true);
@@ -350,6 +1656,7 @@ export default function Workspace() {
       setCatPickerOpen(false);
     }, MOTION_DURATION.exit);
   }, [catPickerOpen, catPickerClosing]);
+
   const load = useCallback(async () => {
     const isCurrent = beginWorkspaceLoad();
     try {
@@ -371,11 +1678,38 @@ export default function Workspace() {
       if (isCurrent()) setLoading(false);
     }
   }, [recovery, beginWorkspaceLoad, workspaceLoaded]);
+
   useEffect(() => {
     void Promise.resolve().then(load);
     const timer = setInterval(() => setNow(new Date()), 60000);
     return () => clearInterval(timer);
   }, [load]);
+
+  const closeTour = useCallback(() => {
+    try {
+      window.localStorage.setItem("daydesk:tour-seen", "1");
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+    setTourOpen(false);
+  }, []);
+
+  useEffect(() => {
+    if (loading || !data || tourCheckedRef.current) return;
+    tourCheckedRef.current = true;
+    try {
+      if (
+        !window.localStorage.getItem("daydesk:tour-seen") &&
+        data.tasks.length === 0 &&
+        data.journal.length === 0
+      ) {
+        setTourOpen(true);
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [loading, data]);
+
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
       if (document.querySelector("[role=dialog]")) return;
@@ -398,6 +1732,7 @@ export default function Workspace() {
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
   }, [closeAi]);
+
   useEffect(() => {
     if (!followChat.current || !chatScroll.current) return;
     if (scrollRafRef.current !== null)
@@ -409,71 +1744,68 @@ export default function Workspace() {
       }
     });
   }, [data?.messages.length, pendingChat, aiBusy, aiOpen]);
+
   const tz = safeTimeZone(data?.profile?.timezone || "Asia/Kolkata");
   const today = dayKey(now, tz);
-  const tasks = data?.tasks || [];
-  const tags = useMemo(
-    () =>
-      Array.from(
-        new Set((data?.tasks || []).map((t) => t.tag).filter(Boolean)),
-      ).sort(),
-    [data?.tasks],
+  const tasks = data?.tasks ?? EMPTY_TASKS;
+  const metrics = data?.metrics ?? EMPTY_METRICS;
+  const journal = data?.journal ?? EMPTY_JOURNAL;
+
+  const { tags, tagColorMap, pendingTagCounts } = useMemo(
+    () => computeTagMeta(tasks),
+    [tasks],
   );
-  const tagColorMap = useMemo(
-    () => new Map(tags.map((t) => [t, tagColors(t, tags)])),
-    [tags],
+  const pinnedMetrics = useMemo(
+    () => metrics.filter(isMetricPinned),
+    [metrics],
   );
-  const pendingTagCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const task of data?.tasks || []) {
-      if (!task.done && task.tag) {
-        counts.set(task.tag, (counts.get(task.tag) || 0) + 1);
-      }
-    }
-    return counts;
-  }, [data?.tasks]);
-  const todayTasks = tasks.filter(
-    (t) => t.due_at && dayKey(t.due_at, tz) === today,
-  );
-  const completed = todayTasks.filter((t) => t.done).length;
-  const pending = todayTasks.filter((t) => !t.done).length;
-  const selected = tasks.filter((task) =>
-    taskVisibleOnView(
-      view,
-      task.due_at ? dayKey(task.due_at, tz) : "",
-      !!task.done,
-      today,
-      calendarDate,
-    ),
-  );
-  const filtered = selected
-    .filter(
-      (t) =>
-        (!tag || t.tag === tag) &&
-        (!query ||
-          `${t.title} ${t.tag} ${t.notes}`
-            .toLowerCase()
-            .includes(query.toLowerCase())),
-    )
-    .sort((a, b) =>
-      sort === "priority"
-        ? priorityRank(a.priority) - priorityRank(b.priority) ||
-          (a.due_at || "z").localeCompare(b.due_at || "z")
-        : sort === "newest"
-          ? b.created_at.localeCompare(a.created_at) ||
-            (a.due_at || "z").localeCompare(b.due_at || "z")
-          : (a.due_at || "z").localeCompare(b.due_at || "z") ||
-            priorityRank(a.priority) - priorityRank(b.priority),
-    );
-  const visibleTasks = filtered;
-  const overdueTasks = selected.filter(
-    (t) => !t.done && t.due_at && dayKey(t.due_at, tz) < today,
+  const {
+    todayTasks,
+    completed,
+    pending,
+    progress,
+    selected,
+    filtered,
+    overdueTasks,
+  } = useMemo(
+    () => filterAndSortTasks({ tasks, view, tag, sort, tz, today, calendarDate }),
+    [tasks, view, tag, sort, tz, today, calendarDate],
   );
   const overdueCount = overdueTasks.length;
+
+  const activeTodayTasks = useMemo(
+    () => filtered.filter((t) => !t.done),
+    [filtered],
+  );
+  const completedTodayTasks = useMemo(
+    () => filtered.filter((t) => !!t.done),
+    [filtered],
+  );
+  const todayGroups = useMemo(
+    () => groupTodayTasks({ tasks: activeTodayTasks, sort, tz, today, now }),
+    [activeTodayTasks, sort, tz, today, now],
+  );
+  const upcomingVisibleTasks = useMemo(
+    () => filterUpcomingTasks({ tasks: filtered, view, calendarDate, horizon, tz, now }),
+    [filtered, view, calendarDate, horizon, tz, now],
+  );
+  const upcomingGroups = useMemo(
+    () => groupUpcomingTasks({ tasks: upcomingVisibleTasks, tz, today }),
+    [upcomingVisibleTasks, tz, today],
+  );
+  const searchTagItems = useMemo(
+    () =>
+      tags.map((name) => ({
+        id: name,
+        name,
+        count: tasks.filter((t) => t.tag === name).length,
+      })),
+    [tags, tasks],
+  );
+
   const ritualMode = getDailyRitualMode(now, tz);
   const ritualDismissKey = `daydesk_ritual_dismissed_${today}_${ritualMode}`;
-  const [dismissedRitualKeys, setDismissedRitualKeys] = useState<string[]>(() => []);
-  const ritualDismissed = (() => {
+  const ritualDismissed = useMemo(() => {
     if (dismissedRitualKeys.includes(ritualDismissKey)) return true;
     if (typeof window === "undefined") return false;
     try {
@@ -481,7 +1813,8 @@ export default function Workspace() {
     } catch {
       return false;
     }
-  })();
+  }, [dismissedRitualKeys, ritualDismissKey]);
+
   const dismissRitual = useCallback(() => {
     haptic("light");
     try {
@@ -493,6 +1826,35 @@ export default function Workspace() {
       prev.includes(ritualDismissKey) ? prev : [...prev, ritualDismissKey],
     );
   }, [ritualDismissKey]);
+
+  const startPrompt = useCallback(
+    (value: string) => {
+      setPrompt(value);
+      setAiOpen(true);
+      focusPromptSoon(50);
+    },
+    [focusPromptSoon],
+  );
+
+  const sendPromptImmediately = useCallback(
+    (value: string) => {
+      setAiOpen(true);
+      if (
+        !aiConfiguredRef.current ||
+        aiRequest.current ||
+        clearingAiRef.current ||
+        aiBusyRef.current
+      ) {
+        startPrompt(value);
+        return;
+      }
+      setTimeout(() => {
+        void sendPromptTextRef.current(value);
+      }, 0);
+    },
+    [startPrompt],
+  );
+
   const triggerRitualBrief = useCallback(() => {
     haptic("light");
     const openTodayList = todayTasks.filter((t) => !t.done);
@@ -502,114 +1864,14 @@ export default function Workspace() {
       openToday: openTodayList,
       completedToday: completedTodayList,
       overdue: overdueTasks,
-      metrics: data?.metrics || [],
+      metrics,
       entries: data?.metricEntries || [],
       timezone: tz,
       now,
     });
     sendPromptImmediately(promptText);
-  }, [data?.metricEntries, data?.metrics, now, overdueTasks, ritualMode, today, todayTasks, tz]);
-  const activeTodayTasks = visibleTasks.filter((t) => !t.done);
-  const completedTodayTasks = visibleTasks.filter((t) => !!t.done);
-  const todayGroups = (() => {
-    const map = new Map<
-      string,
-      { key: string; label: string; overdue: boolean; items: Task[] }
-    >();
-    if (sort === "newest") {
-      return activeTodayTasks.length
-        ? [{ key: "__newest__", label: "Newest first", overdue: false, items: activeTodayTasks }]
-        : [];
-    }
-    if (sort === "priority") {
-      const labels: Record<Task["priority"], string> = {
-        high: "High priority",
-        normal: "Medium priority",
-        low: "Low priority",
-      };
-      for (const task of activeTodayTasks) {
-        const key = task.priority;
-        const existing = map.get(key);
-        if (existing) existing.items.push(task);
-        else map.set(key, { key, label: labels[key], overdue: false, items: [task] });
-      }
-      return [...map.values()];
-    }
-    for (const task of activeTodayTasks) {
-      const overdue = !!(
-        task.due_at &&
-        !task.done &&
-        dayKey(task.due_at, tz) < today
-      );
-      const label = task.due_at
-        ? `${overdue ? "Overdue · " : ""}${relativeTaskDate(task.due_at, tz, false, now)}`
-        : "";
-      const key = label || "__anytime__";
-      const existing = map.get(key);
-      if (existing) {
-        existing.items.push(task);
-      } else {
-        map.set(key, { key, label, overdue, items: [task] });
-      }
-    }
-    return [...map.values()];
-  })();
-  const upcomingVisibleTasks =
-    view !== "upcoming" || calendarDate
-      ? visibleTasks
-      : horizon === "unscheduled"
-        ? visibleTasks.filter((t) => !t.due_at)
-        : horizon === "7days"
-          ? (() => {
-              const limitDate = new Date(now.getTime() + 7 * 86400000);
-              const limitKey = dayKey(limitDate, tz);
-              return visibleTasks.filter(
-                (t) => t.due_at && dayKey(t.due_at, tz) <= limitKey,
-              );
-            })()
-          : visibleTasks;
-  const upcomingGroups = (() => {
-    const map = new Map<string, { label: string; relative: string; items: Task[] }>();
-    const todayMs = Date.parse(`${today}T00:00:00Z`);
-    for (const task of upcomingVisibleTasks) {
-      const dateStr = task.due_at ? dayKey(task.due_at, tz) : "";
-      const label = task.due_at
-        ? new Intl.DateTimeFormat("en", {
-            timeZone: tz,
-            weekday: "long",
-            month: "long",
-            day: "numeric",
-          }).format(new Date(task.due_at))
-        : "No date";
-      let relative = "";
-      if (dateStr) {
-        const diff = Math.round(
-          (Date.parse(`${dateStr}T00:00:00Z`) - todayMs) / 86400000,
-        );
-        if (diff === 0) relative = "Today";
-        else if (diff === 1) relative = "Tomorrow";
-        else if (diff === -1) relative = "Yesterday";
-        else if (diff > 1 && diff <= 14) relative = `In ${diff} days`;
-      }
-      const existing = map.get(label);
-      if (existing) existing.items.push(task);
-      else map.set(label, { label, relative, items: [task] });
-    }
-    return Array.from(map.values());
-  })();
-  const filteredJournal = (() => {
-    const q = journalFilter.trim().toLowerCase();
-    const list = data?.journal || [];
-    if (!q) return list;
-    return list.filter(
-      (entry) =>
-        entry.body.toLowerCase().includes(q) ||
-        (entry.summary || "").toLowerCase().includes(q),
-    );
-  })();
-  const progress = todayTasks.length
-    ? Math.round((completed / todayTasks.length) * 100)
-    : 0;
+  }, [data?.metricEntries, metrics, now, overdueTasks, ritualMode, sendPromptImmediately, today, todayTasks, tz]);
+
   const chatMessages = useMemo(
     () => [...(data?.messages || []), ...pendingChat],
     [data?.messages, pendingChat],
@@ -621,6 +1883,7 @@ export default function Workspace() {
     return null;
   }, [chatMessages]);
   const streamingReplyId = pendingChat[1]?.id ?? null;
+
   const startBusy = useCallback(
     (id: string) => {
       if (!busyLock.acquire(id)) return false;
@@ -647,9 +1910,10 @@ export default function Workspace() {
     },
     [load],
   );
+
   const toggle = useCallback(
     async (task: Task) => {
-      if (busyIds.has(task.id) || !startBusy(task.id)) return;
+      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
       try {
         await api(`tasks/${task.id}`, "PATCH", { done: !task.done });
         const completing = !task.done;
@@ -657,7 +1921,7 @@ export default function Workspace() {
         await load();
         const linkedMetricId = completing ? getLinkedTrackerId(task.id) : "";
         const linkedMetric = linkedMetricId
-          ? data?.metrics?.find((m) => m.id === linkedMetricId) || null
+          ? metrics.find((m) => m.id === linkedMetricId) || null
           : null;
         const undoAction = {
           label: "Undo",
@@ -690,51 +1954,27 @@ export default function Workspace() {
         stopBusy(task.id);
       }
     },
-    [busyIds, data?.metrics, load, startBusy, stopBusy],
+    [load, metrics, startBusy, stopBusy],
   );
+
   const snoozeToTomorrow = useCallback(
     async (task: Task) => {
-      if (busyIds.has(task.id) || !startBusy(task.id)) return;
+      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
       const previousDue = task.due_at;
       const wasDone = !!task.done;
-      const [y, m, d] = today.split("-").map(Number);
-      const tmr = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));
-      const tmrYmd = `${String(tmr.getUTCFullYear()).padStart(4, "0")}-${String(tmr.getUTCMonth() + 1).padStart(2, "0")}-${String(tmr.getUTCDate()).padStart(2, "0")}`;
-      const existingLocal = task.due_at ? zonedInput(task.due_at, tz) : "";
-      const existingDay = existingLocal.length >= 10 ? existingLocal.slice(0, 10) : "";
-      const hhmm =
-        existingLocal.length >= 16 ? existingLocal.slice(11, 16) : "09:00";
-
-      let targetYmd = tmrYmd;
-      let pushedForward = false;
-      if (existingDay && existingDay >= tmrYmd) {
-        const [ey, em, ed] = existingDay.split("-").map(Number);
-        const plusOne = new Date(Date.UTC(ey, (em || 1) - 1, (ed || 1) + 1));
-        targetYmd = `${String(plusOne.getUTCFullYear()).padStart(4, "0")}-${String(plusOne.getUTCMonth() + 1).padStart(2, "0")}-${String(plusOne.getUTCDate()).padStart(2, "0")}`;
-        pushedForward = true;
-      }
-
-      const nextDueAt = fromZonedInput(`${targetYmd}T${hhmm}`, tz);
-      if (!nextDueAt) {
+      const target = computeSnoozeTarget(task, today, tz);
+      if (!target) {
         stopBusy(task.id);
         return;
       }
 
-      const formattedTarget = new Date(`${targetYmd}T12:00:00Z`).toLocaleDateString(
-        "en-US",
-        { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" },
-      );
-      const toastLabel = pushedForward
-        ? `Moved to ${formattedTarget}`
-        : "Moved to Tomorrow";
-
       try {
         await api(`tasks/${task.id}`, "PATCH", {
-          due_at: nextDueAt,
+          due_at: target.nextDueAt,
           ...(wasDone ? { done: false } : {}),
         });
         await load();
-        toast.success(toastLabel, {
+        toast.success(target.toastLabel, {
           action: {
             label: "Undo",
             onClick: () => {
@@ -755,21 +1995,18 @@ export default function Workspace() {
         stopBusy(task.id);
       }
     },
-    [busyIds, load, startBusy, stopBusy, today, tz],
+    [load, startBusy, stopBusy, today, tz],
   );
+
   const triageOverdueToToday = useCallback(async () => {
     if (triagingOverdue || !overdueTasks.length) return;
     setTriagingOverdue(true);
     try {
-      const updates = overdueTasks
-        .map((task) => {
-          const existingLocal = task.due_at ? zonedInput(task.due_at, tz) : "";
-          const hhmm =
-            existingLocal.length >= 16 ? existingLocal.slice(11, 16) : "09:00";
-          const nextDueAt = fromZonedInput(`${today}T${hhmm}`, tz);
-          return nextDueAt ? { id: task.id, due_at: nextDueAt } : null;
-        })
-        .filter((item): item is { id: string; due_at: string } => item !== null);
+      const previousDueById = overdueTasks.map((t) => ({
+        id: t.id,
+        due_at: t.due_at,
+      }));
+      const updates = computeOverdueTriageUpdates(overdueTasks, today, tz);
       await Promise.all(
         updates.map((u) => api(`tasks/${u.id}`, "PATCH", { due_at: u.due_at })),
       );
@@ -777,6 +2014,21 @@ export default function Workspace() {
       await load();
       toast.success(
         `Moved ${updates.length} overdue ${updates.length === 1 ? "task" : "tasks"} to Today`,
+        {
+          duration: 5000,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void Promise.all(
+                previousDueById.map((p) =>
+                  api(`tasks/${p.id}`, "PATCH", { due_at: p.due_at }),
+                ),
+              )
+                .then(load)
+                .catch((e) => toast.error((e as Error).message));
+            },
+          },
+        },
       );
     } catch (e) {
       toast.error((e as Error).message);
@@ -784,32 +2036,48 @@ export default function Workspace() {
       setTriagingOverdue(false);
     }
   }, [load, overdueTasks, today, triagingOverdue, tz]);
-  function changeView(v: View) {
+
+  const changeView = useCallback((v: View) => {
     haptic("light");
     setView(v);
     setCalendarDate("");
     setTag("");
-    setQuery("");
-  }
-  function startPrompt(value: string) {
-    setPrompt(value);
-    setAiOpen(true);
-    if (promptFocusTimer.current) clearTimeout(promptFocusTimer.current);
-    promptFocusTimer.current = setTimeout(() => {
-      promptFocusTimer.current = null;
-      promptRef.current?.focus();
-    }, 50);
-  }
-  function sendPromptImmediately(value: string) {
-    setAiOpen(true);
-    if (!data?.aiConfigured || aiRequest.current || clearingAi || aiBusy) {
-      startPrompt(value);
-      return;
-    }
-    setTimeout(() => {
-      void sendPromptTextRef.current(value);
-    }, 0);
-  }
+  }, []);
+
+  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const openSettings = useCallback(() => setSettings(true), []);
+  const openAi = useCallback(() => setAiOpen(true), []);
+  const openNewTask = useCallback(() => setEditing(null), []);
+  const openCatPicker = useCallback(() => setCatPickerOpen(true), []);
+  const clearTag = useCallback(() => setTag(""), []);
+  const cycleSort = useCallback(
+    () =>
+      setSort((s) =>
+        s === "due" ? "priority" : s === "priority" ? "newest" : "due",
+      ),
+    [],
+  );
+  const handleSelectSidebarTag = useCallback((t: string) => {
+    setTag((current) => (current === t ? "" : t));
+    setView((currentView) => {
+      if (currentView !== "today" && currentView !== "upcoming") {
+        setCalendarDate("");
+        return "upcoming";
+      }
+      return currentView;
+    });
+  }, []);
+  const handleSelectHorizon = useCallback((id: Horizon) => {
+    setHorizon((current) => {
+      if (id !== current) {
+        setHorizonDir(
+          HORIZONS.indexOf(id) > HORIZONS.indexOf(current) ? "right" : "left",
+        );
+      }
+      return id;
+    });
+  }, []);
+
   useEffect(() => {
     if (!aiOpen || !data?.aiConfigured) return;
     let cancelled = false;
@@ -929,182 +2197,108 @@ export default function Workspace() {
     }
   }, [recovery, clearingAi, aiBusy, beginWorkspaceLoad]);
 
-  useEffect(() => {
-    const openSharedText = (raw: string | null | undefined) => {
-      const sharedText = raw?.trim();
-      if (!sharedText) return;
-      const prefill = `Turn this shared note into a task, journal entry, or tracker log:\n\n${sharedText}`;
-      setPrompt(prefill);
+  const handleInsertVoiceTranscript = useCallback(
+    (text: string) => {
+      setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
       setAiOpen(true);
-      if (promptFocusTimer.current) clearTimeout(promptFocusTimer.current);
-      promptFocusTimer.current = setTimeout(() => {
-        promptFocusTimer.current = null;
-        promptRef.current?.focus();
-      }, 60);
-    };
+      focusPromptSoon(80);
+    },
+    [focusPromptSoon],
+  );
 
-    const handleWidgetAction = (raw: string | null | undefined) => {
-      const trimmed = raw?.trim();
-      if (!trimmed) return;
-      let action = trimmed;
-      let metricId = "";
-      if (trimmed.startsWith("{")) {
-        try {
-          const parsed = JSON.parse(trimmed) as {
-            action?: unknown;
-            metricId?: unknown;
-          };
-          if (typeof parsed.action === "string") action = parsed.action;
-          if (typeof parsed.metricId === "string") metricId = parsed.metricId;
-        } catch {
-          // Treat as raw action name
-        }
-      }
-      if (action === "open_today") {
-        setView("today");
-      } else if (action === "open_tracker") {
-        setView("tracker");
-      } else if (action === "new_task") {
-        setView("today");
-        setEditing(null);
-      } else if (action === "new_tracker") {
-        setView("tracker");
-        setNewTrackerTrigger((n) => n + 1);
-      } else if (action === "open_ai") {
-        void load();
-        setAiOpen(true);
-        if (promptFocusTimer.current) clearTimeout(promptFocusTimer.current);
-        promptFocusTimer.current = setTimeout(() => {
-          promptFocusTimer.current = null;
-          promptRef.current?.focus();
-        }, 60);
-      } else if (action === "voice_orb") {
-        startVoiceRef.current("orb");
-      } else if (action === "log_metric" && metricId) {
-        setView("tracker");
-        const match = metricsRef.current.find((m) => m.id === metricId);
-        if (match) {
-          pendingLogMetricIdRef.current = null;
-          setLogMetric(match);
-        } else {
-          pendingLogMetricIdRef.current = metricId;
-        }
-      }
-    };
-
-    if (typeof window !== "undefined") {
-      const pendingShared = window.AndroidBridge?.consumePendingShare?.();
-      if (pendingShared) openSharedText(pendingShared);
-      const pendingWidgetAction =
-        window.AndroidBridge?.consumePendingWidgetAction?.();
-      if (pendingWidgetAction) handleWidgetAction(pendingWidgetAction);
+  const handleSendVoiceTranscript = useCallback((text: string) => {
+    setAiOpen(true);
+    if (
+      !aiRequest.current &&
+      !clearingAiRef.current &&
+      !aiBusyRef.current &&
+      aiConfiguredRef.current
+    ) {
+      void sendPromptTextRef.current(text);
+    } else {
+      setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
     }
+  }, []);
 
-    const onShare = (event: Event) => {
-      const detail = (event as CustomEvent<{ text?: string }>).detail;
-      openSharedText(detail?.text);
-    };
-    const onWidgetAction = (event: Event) => {
-      const action = (event as CustomEvent<string>).detail;
-      handleWidgetAction(action);
-    };
-    const onRefresh = () => {
-      void load();
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") {
-        void load();
-      }
-    };
-    const syncVoiceTranscript = (committed: string, partial: string) => {
-      const combined = [committed.trim(), partial.trim()].filter(Boolean).join(" ");
-      voiceTranscriptRef.current = combined;
-      setVoiceTranscript(combined);
-    };
-    const onVoice = (event: Event) => {
-      const detail = (event as CustomEvent<{ state?: string; text?: string }>).detail;
-      const state = detail?.state || "";
-      const text = (detail?.text || "").trim();
-      if (state === "listening") {
-        setVoiceState("listening");
-        setVoiceMode("listening");
-        setVoiceRms(0);
-      } else if (state === "partial") {
-        setVoiceState("listening");
-        setVoiceMode("listening");
-        syncVoiceTranscript(voiceCommittedRef.current, text);
-      } else if (state === "segment") {
-        setVoiceState("listening");
-        setVoiceMode("listening");
-        if (text) {
-          voiceCommittedRef.current = voiceCommittedRef.current.trim()
-            ? `${voiceCommittedRef.current.trim()} ${text}`
-            : text;
-          syncVoiceTranscript(voiceCommittedRef.current, "");
-        }
-      } else if (state === "final") {
-        if (voiceActionRef.current === "cancel") {
-          voiceActionRef.current = "edit";
-          setVoiceState("idle");
-          setVoiceSurface(null);
-          setVoiceRms(0);
-          voiceCommittedRef.current = "";
-          voiceTranscriptRef.current = "";
-          setVoiceTranscript("");
-        } else if (text) {
-          voiceCommittedRef.current = voiceCommittedRef.current.trim()
-            ? `${voiceCommittedRef.current.trim()} ${text}`
-            : text;
-          syncVoiceTranscript(voiceCommittedRef.current, "");
-        }
-      } else if (state === "permission_needed") {
-        voiceActionRef.current = "edit";
-        setVoiceState("idle");
-        setVoiceSurface(null);
-        setVoiceRms(0);
-        voiceCommittedRef.current = "";
-        voiceTranscriptRef.current = "";
-        setVoiceTranscript("");
-        toast.info("Allow microphone permission to use voice input.");
-      } else if (state === "error") {
-        voiceActionRef.current = "edit";
-        setVoiceState("idle");
-        setVoiceSurface(null);
-        setVoiceRms(0);
-        voiceCommittedRef.current = "";
-        voiceTranscriptRef.current = "";
-        setVoiceTranscript("");
-        if (text) toast.error(text);
-      } else if (state === "ended") {
-        setVoiceState("idle");
-        setVoiceRms(0);
-        setVoiceMode((prev) => (prev === "listening" ? "processing" : prev));
-      }
-    };
-    const onVoiceRms = (event: Event) => {
-      const level = (event as CustomEvent<{ level?: number }>).detail?.level;
-      const next =
-        typeof level === "number" && Number.isFinite(level)
-          ? Math.max(0, Math.min(1, level))
-          : 0;
-      setVoiceRms(next);
-    };
+  const voice = useVoiceSession({
+    onInsertTranscript: handleInsertVoiceTranscript,
+    onSendTranscript: handleSendVoiceTranscript,
+  });
 
-    window.addEventListener("daydesk:share", onShare);
-    window.addEventListener("daydesk:widget-action", onWidgetAction);
-    window.addEventListener("daydesk:refresh", onRefresh);
-    window.addEventListener("daydesk:voice", onVoice);
-    window.addEventListener("daydesk:voice-rms", onVoiceRms);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+  useEffect(() => {
+    window.__daydeskHandleBack = () => {
+      if (voice.voiceSurface === "orb") {
+        voice.stopVoice();
+        return true;
+      }
+      if (editing !== undefined) {
+        setEditing(undefined);
+        return true;
+      }
+      if (journalEditing) {
+        setJournalEditing(null);
+        return true;
+      }
+      if (logMetric) {
+        setLogMetric(null);
+        return true;
+      }
+      if (searchOpen) {
+        setSearchOpen(false);
+        return true;
+      }
+      if (tourOpen) {
+        closeTour();
+        return true;
+      }
+      if (settings) {
+        setSettings(false);
+        setSettingsInitialTab("memories");
+        return true;
+      }
+      if (aiOpen) {
+        closeAi();
+        return true;
+      }
+      if (catPickerOpen) {
+        closeCatPicker();
+        return true;
+      }
+      if (window.__daydeskCloseTrackerDetail?.()) {
+        return true;
+      }
+      return false;
+    };
     return () => {
-      window.removeEventListener("daydesk:share", onShare);
-      window.removeEventListener("daydesk:widget-action", onWidgetAction);
-      window.removeEventListener("daydesk:refresh", onRefresh);
-      window.removeEventListener("daydesk:voice", onVoice);
-      window.removeEventListener("daydesk:voice-rms", onVoiceRms);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      delete window.__daydeskHandleBack;
     };
-  }, [load]);
+  }, [
+    aiOpen,
+    catPickerOpen,
+    closeAi,
+    closeCatPicker,
+    editing,
+    journalEditing,
+    logMetric,
+    searchOpen,
+    settings,
+    tourOpen,
+    closeTour,
+    voice,
+  ]);
+
+  useNativeEvents({
+    load,
+    metrics,
+    startVoice: voice.startVoice,
+    setView,
+    setEditing,
+    setNewTrackerTrigger,
+    setLogMetric,
+    setPrompt,
+    setAiOpen,
+    focusPromptSoon,
+  });
 
   const stopPrompt = useCallback(() => {
     const wasBusy = aiRequest.current;
@@ -1114,12 +2308,7 @@ export default function Workspace() {
     aiAbortRef.current?.abort();
     aiAbortRef.current = null;
     cancelActiveAssistant();
-    if (streamRafRef.current !== null) {
-      cancelAnimationFrame(streamRafRef.current);
-      streamRafRef.current = null;
-    }
     streamChannel.finish();
-    pendingStreamTextRef.current = "";
     setPendingChat([]);
     setAiError("");
     setAiProgress(false);
@@ -1129,89 +2318,6 @@ export default function Workspace() {
       setPrompt((prev) => (prev.trim() ? prev : cancelledText));
     }
   }, [streamChannel]);
-
-  const startVoice = useCallback((surface: "orb" | "inline" = "orb") => {
-    if (!window.AndroidBridge?.startVoiceInput) {
-      toast.info("Voice input is available in the Android app.");
-      return;
-    }
-    voiceActionRef.current = "edit";
-    voiceCommittedRef.current = "";
-    voiceTranscriptRef.current = "";
-    setVoiceTranscript("");
-    setVoiceRms(0);
-    setVoiceMode("listening");
-    setVoiceState("listening");
-    setVoiceSurface(surface);
-    window.AndroidBridge.startVoiceInput();
-  }, []);
-
-  useEffect(() => {
-    startVoiceRef.current = startVoice;
-  }, [startVoice]);
-
-  useEffect(() => {
-    const metrics = data?.metrics || [];
-    metricsRef.current = metrics;
-    const pendingId = pendingLogMetricIdRef.current;
-    if (!pendingId || !metrics.length) return;
-    const match = metrics.find((m) => m.id === pendingId);
-    if (match) {
-      pendingLogMetricIdRef.current = null;
-      setLogMetric(match);
-    }
-  }, [data?.metrics]);
-
-  const stopVoice = useCallback(() => {
-    voiceActionRef.current = "cancel";
-    window.AndroidBridge?.stopVoiceInput?.();
-    setVoiceSurface(null);
-    setVoiceState("idle");
-    setVoiceRms(0);
-    voiceCommittedRef.current = "";
-    voiceTranscriptRef.current = "";
-    setVoiceTranscript("");
-  }, []);
-
-  const handleVoiceDone = useCallback(() => {
-    const text = voiceTranscriptRef.current.trim();
-    voiceActionRef.current = "cancel";
-    window.AndroidBridge?.stopVoiceInput?.();
-    setVoiceSurface(null);
-    setVoiceState("idle");
-    setVoiceRms(0);
-    voiceCommittedRef.current = "";
-    voiceTranscriptRef.current = "";
-    setVoiceTranscript("");
-    if (text) {
-      setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
-      setAiOpen(true);
-      if (promptFocusTimer.current) clearTimeout(promptFocusTimer.current);
-      promptFocusTimer.current = setTimeout(() => {
-        promptFocusTimer.current = null;
-        promptRef.current?.focus();
-      }, 80);
-    }
-  }, []);
-
-  const handleVoiceSend = useCallback(() => {
-    const text = voiceTranscriptRef.current.trim();
-    voiceActionRef.current = "cancel";
-    window.AndroidBridge?.stopVoiceInput?.();
-    setVoiceSurface(null);
-    setVoiceState("idle");
-    setVoiceRms(0);
-    voiceCommittedRef.current = "";
-    voiceTranscriptRef.current = "";
-    setVoiceTranscript("");
-    if (!text) return;
-    setAiOpen(true);
-    if (!aiRequest.current && !clearingAi && !aiBusy && data?.aiConfigured) {
-      void sendPromptTextRef.current(text);
-    } else {
-      setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
-    }
-  }, [aiBusy, clearingAi, data?.aiConfigured]);
 
   async function sendPromptText(rawText: string) {
     const trimmed = rawText.trim();
@@ -1227,7 +2333,9 @@ export default function Workspace() {
       !data?.aiConfigured
     )
       return;
-    const displayText = trimmed || `Attached ${imagesToSend.length} photo${imagesToSend.length === 1 ? "" : "s"}`;
+    const displayText =
+      trimmed ||
+      `Attached ${imagesToSend.length} photo${imagesToSend.length === 1 ? "" : "s"}`;
 
     aiCancelledRef.current = false;
     lastSentPromptRef.current = trimmed;
@@ -1239,7 +2347,6 @@ export default function Workspace() {
     setAiError("");
     setPrompt("");
     followChat.current = true;
-    pendingStreamTextRef.current = "";
     const validMemoryIds = attachedMemories
       .filter((id) => data.memories?.some((m) => m.id === id))
       .slice(0, MAX_ATTACHED_MEMORIES);
@@ -1272,7 +2379,6 @@ export default function Workspace() {
       const result = await streamAssistant(
         displayText,
         (content) => {
-          pendingStreamTextRef.current = content;
           streamChannel.setReply(content);
         },
         {
@@ -1311,11 +2417,10 @@ export default function Workspace() {
       if (aiCancelledRef.current) return;
       streamChannel.finish();
       if (streamedThinking.trim()) {
-        setThinkingByMessageId((prev) => ({ ...prev, [result.id]: streamedThinking }));
-      }
-      if (streamRafRef.current !== null) {
-        cancelAnimationFrame(streamRafRef.current);
-        streamRafRef.current = null;
+        setThinkingByMessageId((prev) => ({
+          ...prev,
+          [result.id]: streamedThinking,
+        }));
       }
       const actions = result.actions || result.proposal || [];
       if (actions.length) {
@@ -1351,10 +2456,6 @@ export default function Workspace() {
         return [];
       });
     } catch (e) {
-      if (streamRafRef.current !== null) {
-        cancelAnimationFrame(streamRafRef.current);
-        streamRafRef.current = null;
-      }
       setPendingChat([]);
       if (!aiCancelledRef.current && (e as Error)?.name !== "AbortError") {
         setAiError((e as Error).message);
@@ -1366,7 +2467,6 @@ export default function Workspace() {
         lastSentPromptRef.current = "";
       }
       streamChannel.finish();
-      pendingStreamTextRef.current = "";
       aiRequest.current = false;
       setAiBusy(false);
     }
@@ -1374,10 +2474,12 @@ export default function Workspace() {
   useEffect(() => {
     sendPromptTextRef.current = sendPromptText;
   });
-  function sendPrompt(e?: React.FormEvent) {
+
+  function sendPrompt(e?: FormEvent) {
     e?.preventDefault();
     void sendPromptText(prompt);
   }
+
   const handleCopyReply = useCallback(async (id: string, text: string) => {
     const ok = await copyTextToClipboard(text);
     if (!ok) {
@@ -1391,19 +2493,18 @@ export default function Workspace() {
       setCopiedId((current) => (current === id ? null : current));
     }, MOTION_DURATION.copyReset);
   }, []);
-  const handleRegenerateReply = useCallback(
-    (id: string, userText: string) => {
-      if (aiRequest.current) return;
-      setRegenId(id);
-      if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
-      regenSpinTimer.current = setTimeout(() => {
-        regenSpinTimer.current = null;
-        setRegenId((current) => (current === id ? null : current));
-      }, MOTION_DURATION.regenerateSpin);
-      void sendPromptTextRef.current(userText);
-    },
-    [],
-  );
+
+  const handleRegenerateReply = useCallback((id: string, userText: string) => {
+    if (aiRequest.current) return;
+    setRegenId(id);
+    if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
+    regenSpinTimer.current = setTimeout(() => {
+      regenSpinTimer.current = null;
+      setRegenId((current) => (current === id ? null : current));
+    }, MOTION_DURATION.regenerateSpin);
+    void sendPromptTextRef.current(userText);
+  }, []);
+
   const handleToggleDismissProposal = useCallback((id: string) => {
     setDismissedProposals((prev) => {
       const next = new Set(prev);
@@ -1412,6 +2513,7 @@ export default function Workspace() {
       return next;
     });
   }, []);
+
   const handleToggleActionIndex = useCallback(
     (messageId: string, idx: number) => {
       setDeselectedActions((prev) => {
@@ -1423,9 +2525,10 @@ export default function Workspace() {
     },
     [],
   );
+
   const applyProposal = useCallback(
     async (id: string, selectedIndices?: number[]) => {
-      if (busyIds.has(id) || !startBusy(id)) return;
+      if (busyIdsRef.current.has(id) || !startBusy(id)) return;
       try {
         const message = data?.messages.find((m) => m.id === id);
         const proposal = message?.proposal || [];
@@ -1463,58 +2566,14 @@ export default function Workspace() {
         stopBusy(id);
       }
     },
-    [busyIds, data, saved, startBusy, stopBusy, today, tz],
+    [data, saved, startBusy, stopBusy, today, tz],
   );
-  async function saveJournal(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = journalDraft.trim();
-    if (!trimmed || journalBusy) return;
-    setJournalBusy(true);
-    try {
-      const payload = attachJournalMood(trimmed, journalMood);
-      await api("journal", "POST", { body: payload });
-      setJournalDraft("");
-      setJournalMood(null);
-      await saved("Thought saved");
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setJournalBusy(false);
-    }
-  }
-  async function addUpcomingTask(e: React.FormEvent) {
-    e.preventDefault();
-    const title = upTitle.trim();
-    if (!title || upBusy) return;
-    setUpBusy(true);
-    try {
-      let dueAt: string | null = null;
-      if (upDate) {
-        const localStr = `${upDate}T${upTime || "09:00"}`;
-        dueAt = fromZonedInput(localStr, tz);
-      }
-      await api("tasks", "POST", {
-        title,
-        notes: upNotes.trim(),
-        tag: upTag.trim(),
-        kind: upKind,
-        priority: upPriority,
-        due_at: dueAt,
-      });
-      setUpTitle("");
-      setUpNotes("");
-      setUpDetailsOpen(false);
-      await saved("Task added");
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setUpBusy(false);
-    }
-  }
+
   const isScrollLocked =
     !loading &&
     !error &&
     (view === "today" || view === "upcoming" || view === "tracker");
+
   return (
     <div className={`app-layout ${isScrollLocked ? "is-scroll-locked" : ""}`}>
       <Toaster position="bottom-center" richColors swipeDirections={["right"]} />
@@ -1522,118 +2581,24 @@ export default function Workspace() {
       <a href="#main-content" className="skip-link">
         Skip to tasks
       </a>
-      <aside className="sidebar" aria-label="Workspace navigation">
-        <button
-          type="button"
-          className="sb-search"
-          onClick={() => setSearchOpen(true)}
-        >
-          <Search size={15} />
-          <span className="sb-search-text">Find or jump...</span>
-          <kbd className="sb-kbd">Ctrl K</kbd>
-        </button>
-
-        <nav className="sb-section" aria-label="Workspace">
-          <div className="sb-heading">
-            <span>Workspace</span>
-          </div>
-          {nav.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`sb-item ${view === item.id ? "is-active" : ""}`}
-              aria-current={view === item.id ? "page" : undefined}
-              onClick={() => changeView(item.id)}
-            >
-              <item.icon size={16} />
-              <span className="sb-item-label">{item.label}</span>
-              {item.id === "today" && pending > 0 && (
-                <span className="sb-badge">{pending}</span>
-              )}
-              {item.id === "tracker" && (
-                <span className="sb-count">{data?.metrics?.length || 0}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-
-        <nav className="sb-section" aria-label="Tags">
-          <div className="sb-heading">
-            <span>Tags</span>
-            <span>#</span>
-          </div>
-          {tags.length ? (
-            tags.map((t) => {
-              const colors = tagColorMap.get(t);
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  className={`sb-item ${tag === t ? "is-active" : ""}`}
-                  onClick={() => {
-                    setTag((current) => (current === t ? "" : t));
-                    if (view !== "today" && view !== "upcoming") {
-                      setCalendarDate("");
-                      setView("upcoming");
-                    }
-                  }}
-                >
-                  <span
-                    className="sb-dot"
-                    style={{
-                      background: colors?.["--tag-color"] || "#0d9488",
-                    }}
-                    aria-hidden="true"
-                  />
-                  <span className="sb-item-label">{t}</span>
-                  <span className="sb-count">
-                    {pendingTagCounts.get(t) || 0}
-                  </span>
-                </button>
-              );
-            })
-          ) : (
-            <p className="sb-empty-tags">Make your own as you go.</p>
-          )}
-        </nav>
-
-        <div className="sb-footer">
-          <button
-            type="button"
-            className="sb-ai-btn"
-            data-ai-open={aiOpen ? "true" : undefined}
-            data-ai-busy={aiBusy ? "true" : undefined}
-            onClick={() => {
-              setAiOpen(true);
-            }}
-          >
-            <Sparkles size={16} />
-            <span>AI companion</span>
-          </button>
-
-          <button
-            type="button"
-            className="sb-profile-btn"
-            aria-label="Open Workspace & Memories settings"
-            onClick={() => setSettings(true)}
-          >
-            <span className="sb-avatar">
-              {data?.profile.name?.slice(0, 1).toUpperCase() || "S"}
-            </span>
-            <span className="sb-profile-meta">
-              <span className="sb-profile-name">
-                {data?.profile.name || "Your workspace"}
-              </span>
-              <span className="sb-profile-sub">
-                {data?.memories?.length || 0}{" "}
-                {(data?.memories?.length || 0) === 1 ? "memory" : "memories"} ·
-                Settings
-              </span>
-            </span>
-            <Settings className="sb-gear" size={16} />
-          </button>
-        </div>
-      </aside>
+      <WorkspaceSidebar
+        view={view}
+        pending={pending}
+        metricsCount={metrics.length}
+        tags={tags}
+        tag={tag}
+        tagColorMap={tagColorMap}
+        pendingTagCounts={pendingTagCounts}
+        aiOpen={aiOpen}
+        aiBusy={aiBusy}
+        profileName={data?.profile.name || ""}
+        memoriesCount={data?.memories?.length || 0}
+        onOpenSearch={openSearch}
+        onChangeView={changeView}
+        onSelectTag={handleSelectSidebarTag}
+        onOpenAi={openAi}
+        onOpenSettings={openSettings}
+      />
 
       {loading ? (
         <main id="main-content" className="app-shell">
@@ -1666,515 +2631,34 @@ export default function Workspace() {
           </div>
         </main>
       ) : view === "upcoming" ? (
-        <section id="upcomingView" key="upcoming" className="view-enter">
-          <div className="up-shell up-shell--locked">
-            <div className="up-fixed-top">
-            {recovery && (
-              <p className="form-error" role="status" style={{ marginBottom: "14px" }}>
-                Chat history is temporarily hidden. Your saved data is intact.
-              </p>
-            )}
-            <header className="up-top-bar">
-              <div className="up-title-group">
-                <h1 className="up-page-title">Upcoming horizon</h1>
-                <span
-                  className="up-count-badge"
-                  aria-label="Remaining upcoming items"
-                >
-                  {upcomingVisibleTasks.length}
-                </span>
-              </div>
-
-              <div className="top-header-actions">
-                <button
-                  type="button"
-                  className="top-mobile-btn"
-                  aria-label="Search tasks"
-                  onClick={() => {
-                    haptic("light");
-                    setSearchOpen(true);
-                  }}
-                >
-                  <Search size={17} />
-                </button>
-                <button
-                  type="button"
-                  className="top-mobile-btn"
-                  aria-label="Settings"
-                  onClick={() => {
-                    haptic("light");
-                    setSettings(true);
-                  }}
-                >
-                  <Settings size={17} />
-                </button>
-              </div>
-            </header>
-
-            <div className="up-segmented" role="tablist" aria-label="Time horizon">
-              <span
-                className="up-seg-thumb"
-                aria-hidden="true"
-                style={{
-                  width: `calc((100% - 6px) / ${HORIZONS.length})`,
-                  transform: `translate3d(${HORIZONS.indexOf(horizon) * 100}%, 0, 0)`,
-                }}
-              />
-              {(
-                [
-                  ["all", "All upcoming"],
-                  ["7days", "Next 7 days"],
-                  ["unscheduled", "Unscheduled"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  role="tab"
-                  type="button"
-                  className="up-seg-btn"
-                  aria-selected={horizon === id}
-                  aria-pressed={horizon === id}
-                  onClick={() => {
-                    if (id !== horizon) {
-                      setHorizonDir(
-                        HORIZONS.indexOf(id) > HORIZONS.indexOf(horizon)
-                          ? "right"
-                          : "left",
-                      );
-                      setHorizon(id);
-                    }
-                    if (id === "unscheduled") {
-                      setUpCalOpen(false);
-                      setCalendarDate("");
-                    }
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="up-utility-row">
-              <div className="up-utility-left">
-                {horizon !== "unscheduled" && (
-                  <div className="up-split-pill">
-                    <button
-                      type="button"
-                      className={`up-util-btn up-util-icon-btn ${calendarDate ? "is-active-blue" : ""} ${upCalOpen ? "is-open" : ""}`}
-                      aria-label="Toggle calendar"
-                      title={
-                        calendarDate
-                          ? new Date(`${calendarDate}T12:00:00Z`).toLocaleDateString("en-US", {
-                              month: "short",
-                              day: "numeric",
-                              timeZone: "UTC",
-                            })
-                          : new Intl.DateTimeFormat("en-US", {
-                              timeZone: tz,
-                              month: "short",
-                              year: "numeric",
-                            }).format(now)
-                      }
-                      aria-expanded={upCalOpen}
-                      onClick={() => {
-                        setUpCalOpen((v) => !v);
-                        setUpTagMenuOpen(false);
-                      }}
-                    >
-                      <CalendarDays size={15} />
-                    </button>
-                    {calendarDate && (
-                      <button
-                        type="button"
-                        className="up-util-clear is-active-blue"
-                        aria-label="Clear selected date"
-                        onClick={() => setCalendarDate("")}
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {tags.length > 0 && (
-                  <div className="up-tag-pop-wrap" ref={upTagPopWrapRef}>
-                    <div className="up-split-pill">
-                      <button
-                        type="button"
-                        className={`up-util-btn ${tag ? "is-tagged" : ""} ${upTagMenuOpen ? "is-open" : ""}`}
-                        aria-expanded={upTagMenuOpen}
-                        aria-label="Filter by tag"
-                        style={
-                          tag
-                            ? {
-                                backgroundColor: tagColorMap.get(tag)?.["--tag-bg"],
-                                color: tagColorMap.get(tag)?.["--tag-color"],
-                                borderColor: tagColorMap.get(tag)?.["--tag-border"],
-                              }
-                            : undefined
-                        }
-                        onClick={() => {
-                          setUpTagMenuOpen((v) => !v);
-                        }}
-                      >
-                        {tag ? (
-                          <>
-                            <span
-                              className="up-tag-dot"
-                              style={{
-                                background:
-                                  tagColorMap.get(tag)?.["--tag-color"] || "#0d9488",
-                              }}
-                            />
-                            <span>{tag}</span>
-                          </>
-                        ) : (
-                          <>
-                            <span className="up-tag-cluster" aria-hidden="true">
-                              <span style={{ background: "#2E7D32" }} />
-                              <span style={{ background: "#B5382B" }} />
-                              <span style={{ background: "#2055A8" }} />
-                            </span>
-                            <span>Tags</span>
-                          </>
-                        )}
-                      </button>
-                      {tag && (
-                        <button
-                          type="button"
-                          className="up-util-clear"
-                          aria-label={`Clear ${tag} filter`}
-                          style={{
-                            backgroundColor: tagColorMap.get(tag)?.["--tag-bg"],
-                            color: tagColorMap.get(tag)?.["--tag-color"],
-                            borderColor: tagColorMap.get(tag)?.["--tag-border"],
-                          }}
-                          onClick={() => setTag("")}
-                        >
-                          <X size={12} />
-                        </button>
-                      )}
-                    </div>
-
-                    {upTagMenuOpen && (
-                      <div
-                        className="up-tag-popover"
-                        role="dialog"
-                        aria-label="Filter by tag"
-                      >
-                        <div className="up-tag-pop-head">
-                          <span>Tags ({tags.length})</span>
-                          {tag && (
-                            <button
-                              type="button"
-                              className="up-clear-link"
-                              onClick={() => {
-                                setTag("");
-                                setUpTagMenuOpen(false);
-                              }}
-                            >
-                              Clear filter
-                            </button>
-                          )}
-                        </div>
-                        <div className="up-tag-pop-list">
-                          {tags.map((t) => {
-                            const colors = tagColorMap.get(t);
-                            const active = tag === t;
-                            const count = pendingTagCounts.get(t) || 0;
-                            return (
-                              <button
-                                key={t}
-                                type="button"
-                                className={`up-tag-pop-chip ${active ? "is-active" : ""}`}
-                                aria-pressed={active}
-                                style={
-                                  active
-                                    ? {
-                                        backgroundColor: colors?.["--tag-bg"],
-                                        color: colors?.["--tag-color"],
-                                        borderColor: colors?.["--tag-border"],
-                                      }
-                                    : undefined
-                                }
-                                onClick={() => {
-                                  setTag(active ? "" : t);
-                                  setUpTagMenuOpen(false);
-                                }}
-                              >
-                                <span
-                                  className="up-tag-dot"
-                                  style={{
-                                    background:
-                                      colors?.["--tag-color"] || "#0d9488",
-                                  }}
-                                />
-                                <span>{t}</span>
-                                {count > 0 && (
-                                  <span className="up-tag-pop-count">{count}</span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                className="up-util-btn"
-                aria-label="Switch sort order"
-                onClick={() =>
-                  setSort((s) =>
-                    s === "due" ? "priority" : s === "priority" ? "newest" : "due",
-                  )
-                }
-              >
-                <SlidersHorizontal size={13} />
-                <span>
-                  {sort === "due"
-                    ? "By date"
-                    : sort === "priority"
-                      ? "By priority"
-                      : "Newest"}
-                </span>
-              </button>
-            </div>
-
-            <form
-                className="up-composer"
-                autoComplete="off"
-                onSubmit={addUpcomingTask}
-              >
-                <div className="up-composer-main">
-                  <span className="up-composer-plus" aria-hidden="true">
-                    <Plus size={18} />
-                  </span>
-                  <input
-                    className="up-composer-input"
-                    type="text"
-                    value={upTitle}
-                    onChange={(e) => setUpTitle(e.target.value)}
-                    placeholder="Add a task or event…"
-                    aria-label="New task or event title"
-                  />
-                  <div className="up-composer-actions">
-                    <button
-                      type="button"
-                      className="up-btn-ghost"
-                      aria-expanded={upDetailsOpen}
-                      onClick={() => setUpDetailsOpen((o) => !o)}
-                    >
-                      Details
-                    </button>
-                    {(upTitle.trim().length > 0 || upDetailsOpen) && (
-                      <button
-                        type="submit"
-                        className="up-btn-primary"
-                        disabled={!upTitle.trim() || upBusy}
-                      >
-                        {upBusy ? "Adding…" : "Add"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {upDetailsOpen && (
-                  <div className="up-composer-details">
-                    <div className="up-field-group">
-                      <label className="up-field-label" htmlFor="up-draft-type">
-                        Type
-                      </label>
-                      <select
-                        id="up-draft-type"
-                        className="up-field-input"
-                        value={upKind}
-                        onChange={(e) =>
-                          setUpKind(e.target.value as "task" | "event")
-                        }
-                      >
-                        <option value="task">Task</option>
-                        <option value="event">Event</option>
-                      </select>
-                    </div>
-                    <div className="up-field-group">
-                      <label className="up-field-label" htmlFor="up-draft-tag">
-                        Tag
-                      </label>
-                      <input
-                        id="up-draft-tag"
-                        className="up-field-input"
-                        type="text"
-                        list="up-tag-list"
-                        placeholder="e.g. college"
-                        value={upTag}
-                        onChange={(e) => setUpTag(e.target.value)}
-                      />
-                      <datalist id="up-tag-list">
-                        {tags.map((t) => (
-                          <option key={t} value={t} />
-                        ))}
-                      </datalist>
-                    </div>
-                    <div className="up-field-group">
-                      <label className="up-field-label" htmlFor="up-draft-date">
-                        Date
-                      </label>
-                      <input
-                        id="up-draft-date"
-                        className="up-field-input"
-                        type="date"
-                        value={upDate}
-                        onChange={(e) => setUpDate(e.target.value)}
-                      />
-                    </div>
-                    <div className="up-field-group">
-                      <label className="up-field-label" htmlFor="up-draft-time">
-                        Time
-                      </label>
-                      <input
-                        id="up-draft-time"
-                        className="up-field-input"
-                        type="time"
-                        value={upTime}
-                        onChange={(e) => setUpTime(e.target.value)}
-                      />
-                    </div>
-                    <div className="up-field-group">
-                      <label
-                        className="up-field-label"
-                        htmlFor="up-draft-priority"
-                      >
-                        Priority
-                      </label>
-                      <select
-                        id="up-draft-priority"
-                        className="up-field-input"
-                        value={upPriority}
-                        onChange={(e) =>
-                          setUpPriority(e.target.value as Task["priority"])
-                        }
-                      >
-                        <option value="low">Low</option>
-                        <option value="normal">Medium</option>
-                        <option value="high">High</option>
-                      </select>
-                    </div>
-                    <div className="up-field-group span-2">
-                      <label
-                        className="up-field-label"
-                        htmlFor="up-draft-notes"
-                      >
-                        Notes
-                      </label>
-                      <input
-                        id="up-draft-notes"
-                        className="up-field-input"
-                        type="text"
-                        placeholder="Optional context or location"
-                        value={upNotes}
-                        onChange={(e) => setUpNotes(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                )}
-              </form>
-            </div>
-
-            <div className="up-scroll-list">
-              {upCalOpen && horizon !== "unscheduled" && (
-                <div className="up-calendar-card" style={{ marginBottom: "14px" }}>
-                  <UpcomingCalendar
-                    tasks={tasks.filter((task) => !tag || task.tag === tag)}
-                    timezone={tz}
-                    today={today}
-                    selected={calendarDate}
-                    onSelect={(d) => {
-                      setCalendarDate(d);
-                      setUpTagMenuOpen(false);
-                    }}
-                  />
-                </div>
-              )}
-
-              <div
-                key={horizon}
-                className={`up-agenda-stream up-stream-enter-${horizonDir}`}
-                aria-live="polite"
-              >
-                {upcomingVisibleTasks.length ? (
-                  upcomingGroups.map((group) => (
-                    <section className="up-day-section" key={group.label}>
-                      <div className="up-day-header">
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "baseline",
-                            gap: "8px",
-                          }}
-                        >
-                          <h2 className="up-day-heading">{group.label}</h2>
-                          {group.relative && (
-                            <span
-                              style={{
-                                fontSize: "12px",
-                                fontWeight: 500,
-                                color: "#94948e",
-                              }}
-                            >
-                              · {group.relative}
-                            </span>
-                          )}
-                        </div>
-                        <span className="up-day-count">
-                          {group.items.length}
-                        </span>
-                      </div>
-                      <div className="up-day-list">
-                        {group.items.map((task) => (
-                          <SwipeableTaskRow
-                            key={task.id}
-                            done={!!task.done}
-                            disabled={busyIds.has(task.id)}
-                            onSwipeComplete={() => toggle(task)}
-                            onSwipeSnooze={() => snoozeToTomorrow(task)}
-                          >
-                            <TaskRow
-                              task={task}
-                              tags={tags}
-                              timezone={tz}
-                              busy={busyIds.has(task.id)}
-                              onToggle={() => toggle(task)}
-                              onEdit={() => setEditing(task)}
-                            />
-                          </SwipeableTaskRow>
-                        ))}
-                      </div>
-                    </section>
-                  ))
-                ) : (
-                  <Empty
-                    icon={<CalendarDays size={24} />}
-                    heading={
-                      query || tag
-                        ? "No matching tasks"
-                        : calendarDate
-                          ? "No tasks on this date"
-                          : "No upcoming tasks"
-                    }
-                  >
-                    {query || tag
-                      ? "Try another search or clear your filter."
-                      : "Add a task above or choose another date."}
-                  </Empty>
-                )}
-              </div>
-            </div>
-          </div>
-        </section>
+        <UpcomingView
+          recovery={recovery}
+          tasks={tasks}
+          upcomingVisibleTasks={upcomingVisibleTasks}
+          upcomingGroups={upcomingGroups}
+          horizon={horizon}
+          horizonDir={horizonDir}
+          calendarDate={calendarDate}
+          tag={tag}
+          tags={tags}
+          tagColorMap={tagColorMap}
+          pendingTagCounts={pendingTagCounts}
+          sort={sort}
+          tz={tz}
+          today={today}
+          now={now}
+          busyIds={busyIds}
+          onOpenSearch={openSearch}
+          onOpenSettings={openSettings}
+          onSelectHorizon={handleSelectHorizon}
+          onSetCalendarDate={setCalendarDate}
+          onSetTag={setTag}
+          onCycleSort={cycleSort}
+          onToggleTask={toggle}
+          onSnoozeTask={snoozeToTomorrow}
+          onEditTask={setEditing}
+          onSaved={saved}
+        />
       ) : (
         <main
           id="main-content"
@@ -2211,7 +2695,7 @@ export default function Workspace() {
                 }
               >
                 <TrackerPanel
-                  metrics={data?.metrics || []}
+                  metrics={metrics}
                   entries={data?.metricEntries || []}
                   tasks={tasks}
                   timezone={tz}
@@ -2222,612 +2706,160 @@ export default function Workspace() {
                 />
               </Suspense>
             ) : view === "journal" ? (
-              <>
-                <header className="top-header">
-                  <h1 className="top-date">Journal</h1>
-                  <div className="top-header-actions">
-                    <button
-                      type="button"
-                      className="top-mobile-btn"
-                      aria-label="Search tasks"
-                      onClick={() => {
-                        haptic("light");
-                        setSearchOpen(true);
-                      }}
-                    >
-                      <Search size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      className="top-mobile-btn"
-                      aria-label="Settings"
-                      onClick={() => {
-                        haptic("light");
-                        setSettings(true);
-                      }}
-                    >
-                      <Settings size={17} />
-                    </button>
-                  </div>
-                </header>
-                <div className="journal-view">
-                  <form className="journal-composer" onSubmit={saveJournal}>
-                    <div
-                      className="flex flex-wrap items-center gap-1.5 pb-2"
-                      role="group"
-                      aria-label="Mood or context tag"
-                    >
-                      {JOURNAL_MOODS.map((mood) => {
-                        const active = journalMood === mood;
-                        return (
-                          <button
-                            key={mood}
-                            type="button"
-                            aria-pressed={active}
-                            onClick={() =>
-                              setJournalMood((cur) => (cur === mood ? null : mood))
-                            }
-                            className={`rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer ${
-                              active
-                                ? "bg-[#111827] text-white border-[#111827]"
-                                : "bg-[#f8fafc] text-[#475569] border-[#e2e8f0] hover:bg-[#f1f5f9]"
-                            }`}
-                          >
-                            {mood}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    <textarea
-                      aria-label="Journal entry"
-                      placeholder="What’s taking up space in your head?"
-                      value={journalDraft}
-                      onChange={(e) => setJournalDraft(e.target.value)}
-                      maxLength={12000}
-                      rows={4}
-                    />
-                    <div>
-                      <span>Just for you. No perfect words needed.</span>
-                      <button
-                        className="wm-btn-dark"
-                        disabled={!journalDraft.trim() || journalBusy}
-                      >
-                        {journalBusy ? "Saving…" : "Save thought"}
-                        <ArrowUpRight size={15} />
-                      </button>
-                    </div>
-                  </form>
-                  <div
-                    className="section-title"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "12px",
-                      flexWrap: "wrap",
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                      }}
-                    >
-                      <h2>Your thoughts</h2>
-                      <span>({filteredJournal.length})</span>
-                    </div>
-                    <input
-                      type="text"
-                      value={journalFilter}
-                      onChange={(e) => setJournalFilter(e.target.value)}
-                      placeholder="Filter thoughts..."
-                      aria-label="Filter thoughts"
-                      style={{
-                        height: "32px",
-                        padding: "0 11px",
-                        borderRadius: "8px",
-                        border: "1px solid #e2e8f0",
-                        background: "#ffffff",
-                        fontSize: "13px",
-                        minWidth: "180px",
-                      }}
-                    />
-                  </div>
-                  {filteredJournal.length ? (
-                    filteredJournal.map((entry) => (
-                      <article className="journal-entry" key={entry.id}>
-                        <time>{formatDue(entry.created_at, tz)}</time>
-                        <JournalEntryBody body={entry.body} />
-                        {entry.summary && (
-                          <div className="journal-summary">
-                            <Sparkles size={15} />
-                            <p>{entry.summary}</p>
-                          </div>
-                        )}
-                        <div className="journal-actions">
-                          <button
-                            className="text-button ai-trigger-inline"
-                            onClick={() =>
-                              startPrompt(
-                                `Help me reflect on this journal entry and suggest a small next step. Do not save a duplicate entry.\n\n${entry.body.slice(0, 5000)}`,
-                              )
-                            }
-                          >
-                            Reflect in AI
-                            <ArrowUpRight size={14} />
-                          </button>
-                          <button
-                            className="text-button ai-trigger-inline"
-                            onClick={() =>
-                              sendPromptImmediately(
-                                `Extract any concrete follow-up tasks (reminders/next steps mentioned) and/or tracker log entries (matching my existing trackers) from this journal entry as reviewable Proposal Cards. Do NOT create a duplicate journal entry.\n\n${entry.body.slice(0, 5000)}`,
-                              )
-                            }
-                          >
-                            Extract actions
-                            <Sparkles size={13} />
-                          </button>
-                          <button
-                            className="text-button"
-                            onClick={() => setJournalEditing(entry)}
-                          >
-                            Edit thought
-                          </button>
-                        </div>
-                      </article>
-                    ))
-                  ) : (
-                    <Empty
-                      icon={<BookOpen size={24} />}
-                      heading={
-                        journalFilter
-                          ? "No matching thoughts"
-                          : "A blank page, without the pressure."
-                      }
-                    >
-                      {journalFilter
-                        ? "Try a different search word."
-                        : "A thought, a good moment, a messy brain dump. Start anywhere."}
-                    </Empty>
-                  )}
-                </div>
-              </>
+              <JournalView
+                journal={journal}
+                tz={tz}
+                onOpenSearch={openSearch}
+                onOpenSettings={openSettings}
+                onReflect={startPrompt}
+                onExtractActions={sendPromptImmediately}
+                onEditEntry={setJournalEditing}
+                onSaved={saved}
+              />
             ) : (
-              <>
-                <div className="today-fixed-top">
-                <header className="top-header">
-                  <h1 className="date-title">
-                    <span className="weekday">
-                      {new Intl.DateTimeFormat("en-GB", {
-                        timeZone: tz,
-                        weekday: "long",
-                      }).format(now)}
-                    </span>
-                    <span className="day-month">
-                      {new Intl.DateTimeFormat("en-GB", {
-                        timeZone: tz,
-                        day: "numeric",
-                        month: "short",
-                      }).format(now)}
-                    </span>
-                  </h1>
-                  <div className="top-header-actions">
-                    <button
-                      type="button"
-                      className="top-mobile-btn"
-                      aria-label="Search tasks"
-                      onClick={() => {
-                        haptic("light");
-                        setSearchOpen(true);
-                      }}
-                    >
-                      <Search size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      className="top-mobile-btn"
-                      aria-label="Settings"
-                      onClick={() => {
-                        haptic("light");
-                        setSettings(true);
-                      }}
-                    >
-                      <Settings size={17} />
-                    </button>
-                    <button
-                      type="button"
-                      className="new-task-btn"
-                      aria-label="Add task"
-                      onClick={() => {
-                        haptic("light");
-                        setEditing(null);
-                      }}
-                    >
-                      <Plus size={18} strokeWidth={2.3} />
-                    </button>
-                  </div>
-                </header>
-
-                <section
-                  className="summary-card"
-                  aria-label="Today's momentum and quick habits"
-                >
-                  <div className="momentum-block">
-                    <div className="momentum-top">
-                      <span className="momentum-label">Today’s momentum</span>
-                      <span className="momentum-meta tabular">
-                        {pending} left · {overdueCount} overdue
-                      </span>
-                    </div>
-                    <div className="momentum-stat-row">
-                      <span className="momentum-pct tabular">
-                        <AnimatedNumber value={progress} decimals={0} />%
-                      </span>
-                      <span className="momentum-frac tabular">
-                        (<AnimatedNumber value={completed} decimals={0} />/
-                        {todayTasks.length})
-                      </span>
-                    </div>
-                    <div
-                      className="progress-track"
-                      role="progressbar"
-                      aria-label="Today’s task progress"
-                      aria-valuemin={0}
-                      aria-valuemax={100}
-                      aria-valuenow={progress}
-                    >
-                      <div
-                        className={`progress-fill ${progress === 100 && todayTasks.length > 0 ? "complete" : ""}`}
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <QuickHabitsStrip
-                    metrics={(data?.metrics || []).filter(isMetricPinned)}
-                    onLog={(m) => setLogMetric(m)}
-                  />
-
-                  {!ritualDismissed && (
-                    <div className="ritual-pill-row">
-                      <button
-                        type="button"
-                        className="ritual-pill-main"
-                        onClick={triggerRitualBrief}
-                      >
-                        <span className="ritual-pill-icon" aria-hidden="true">
-                          {ritualMode === "morning" ? (
-                            <Sun size={14} strokeWidth={2.2} />
-                          ) : (
-                            <Moon size={14} strokeWidth={2.2} />
-                          )}
-                        </span>
-                        <span className="ritual-pill-copy">
-                          <strong>
-                            {ritualMode === "morning"
-                              ? "Morning brief"
-                              : "Evening wind-down"}
-                          </strong>
-                          <span className="ritual-pill-sep" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="ritual-pill-sub tabular">
-                            {ritualMode === "morning"
-                              ? `${pending + overdueCount} open · Plan today`
-                              : "Wrap up & roll over"}
-                          </span>
-                        </span>
-                        <Sparkles
-                          size={13}
-                          strokeWidth={2.2}
-                          className="ritual-pill-sparkle"
-                          aria-hidden="true"
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        className="ritual-pill-dismiss"
-                        aria-label={`Dismiss ${ritualMode === "morning" ? "morning brief" : "evening wind-down"} for today`}
-                        onClick={dismissRitual}
-                      >
-                        <X size={13} strokeWidth={2.2} aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
-                </section>
-
-                {overdueCount > 0 && (
-                  <div className="mt-2.5 flex items-center">
-                    <button
-                      type="button"
-                      disabled={triagingOverdue}
-                      onClick={() => void triageOverdueToToday()}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#fef3c7]/75 border border-[#f59e0b]/25 px-3 py-1.5 text-[12px] font-medium text-[#92400e] hover:bg-[#fef3c7] active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
-                    >
-                      <CalendarDays size={13} strokeWidth={2.2} aria-hidden="true" />
-                      <span>
-                        {triagingOverdue
-                          ? "Moving…"
-                          : `Move ${overdueCount} overdue to Today`}
-                      </span>
-                    </button>
-                  </div>
-                )}
-
-                  <div className="list-toolbar">
-                    <div
-                      className={`filter-control-group ${tag ? "is-filtered" : ""}`}
-                    >
-                      <button
-                        type="button"
-                        className="filter-trigger-btn"
-                        aria-haspopup="dialog"
-                        aria-expanded={catPickerOpen}
-                        onClick={() => {
-                          haptic("light");
-                          setCatPickerOpen(true);
-                        }}
-                      >
-                        {tag ? (
-                          <>
-                            <span
-                              className="cat-dot"
-                              style={{
-                                background:
-                                  tagColorMap.get(tag)?.["--tag-color"] ||
-                                  "#22c55e",
-                              }}
-                            />
-                            <strong>{tag}</strong>
-                          </>
-                        ) : (
-                          <>
-                            <span className="muted-label">Category:</span>
-                            <strong>All</strong>
-                          </>
-                        )}
-                        <ChevronRight
-                          size={13}
-                          style={{ transform: "rotate(90deg)" }}
-                        />
-                      </button>
-                      {tag && (
-                        <button
-                          type="button"
-                          className="filter-clear-btn"
-                          aria-label="Clear category filter"
-                          onClick={() => setTag("")}
-                        >
-                          <X size={13} />
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="today-toolbar-right">
-                      <button
-                        type="button"
-                        className="sort-btn"
-                        aria-label="Change task order"
-                        onClick={() => {
-                          haptic("light");
-                          setSort((s) =>
-                            s === "due"
-                              ? "priority"
-                              : s === "priority"
-                                ? "newest"
-                                : "due",
-                          );
-                        }}
-                      >
-                        <span>Order:</span>
-                        <strong>
-                          {sort === "due"
-                            ? "Time"
-                            : sort === "priority"
-                              ? "Priority"
-                              : "Newest"}
-                        </strong>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <section
-                  className="today-scroll-list"
-                  aria-label="Tasks"
-                >
-                  <div id="task-panel" role="region" aria-label="Tasks">
-                    {activeTodayTasks.length ? (
-                      <div className="task-time-groups">
-                        {todayGroups.map((group) => (
-                          <div className="task-time-group" key={group.key}>
-                            {group.label && (
-                              <div
-                                className={`task-time-heading ${group.overdue ? "is-overdue" : ""}`}
-                              >
-                                {group.label}
-                              </div>
-                            )}
-                            <div className="task-surface">
-                              {group.items.map((task) => (
-                                <SwipeableTaskRow
-                                  key={task.id}
-                                  done={!!task.done}
-                                  disabled={busyIds.has(task.id)}
-                                  onSwipeComplete={() => toggle(task)}
-                                  onSwipeSnooze={() => snoozeToTomorrow(task)}
-                                >
-                                  <TaskRow
-                                    task={task}
-                                    tags={tags}
-                                    timezone={tz}
-                                    busy={busyIds.has(task.id)}
-                                    hideTime={sort === "due"}
-                                    onToggle={() => toggle(task)}
-                                    onEdit={() => setEditing(task)}
-                                  />
-                                </SwipeableTaskRow>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="task-surface">
-                        <Empty
-                          icon={<Sun size={25} strokeWidth={1.4} />}
-                          heading={
-                            query || tag
-                              ? "No matching tasks"
-                              : "All clear for today"
-                          }
-                        >
-                          {query || tag
-                            ? "Try another search or clear your filter."
-                            : "Tap + above to capture what needs doing."}
-                        </Empty>
-                      </div>
-                    )}
-                  </div>
-
-                  {completedTodayTasks.length > 0 && (
-                    <div className="completed-group">
-                      <div className="completed-toggle">
-                        <span>
-                          Completed today ({completedTodayTasks.length})
-                        </span>
-                      </div>
-                      <div className="completed-surface">
-                        {completedTodayTasks.map((task) => (
-                          <SwipeableTaskRow
-                            key={task.id}
-                            done={!!task.done}
-                            disabled={busyIds.has(task.id)}
-                            onSwipeComplete={() => toggle(task)}
-                            onSwipeSnooze={() => snoozeToTomorrow(task)}
-                          >
-                            <TaskRow
-                              task={task}
-                              tags={tags}
-                              timezone={tz}
-                              busy={busyIds.has(task.id)}
-                              onToggle={() => toggle(task)}
-                              onEdit={() => setEditing(task)}
-                            />
-                          </SwipeableTaskRow>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </section>
-              </>
+              <TodayView
+                now={now}
+                tz={tz}
+                pending={pending}
+                completed={completed}
+                todayTasksCount={todayTasks.length}
+                overdueCount={overdueCount}
+                progress={progress}
+                pinnedMetrics={pinnedMetrics}
+                ritualMode={ritualMode}
+                ritualDismissed={ritualDismissed}
+                triagingOverdue={triagingOverdue}
+                tag={tag}
+                tags={tags}
+                tagColorMap={tagColorMap}
+                catPickerOpen={catPickerOpen}
+                sort={sort}
+                activeTodayTasks={activeTodayTasks}
+                completedTodayTasks={completedTodayTasks}
+                todayGroups={todayGroups}
+                busyIds={busyIds}
+                onOpenSearch={openSearch}
+                onOpenSettings={openSettings}
+                onNewTask={openNewTask}
+                onLogMetric={setLogMetric}
+                onTriggerRitual={triggerRitualBrief}
+                onDismissRitual={dismissRitual}
+                onTriageOverdue={() => void triageOverdueToToday()}
+                onOpenCatPicker={openCatPicker}
+                onClearTag={clearTag}
+                onCycleSort={cycleSort}
+                onToggleTask={toggle}
+                onSnoozeTask={snoozeToTomorrow}
+                onEditTask={setEditing}
+              />
             )}
           </Reveal>
         </main>
       )}
 
       {aiOpen && (
-        <ChatDrawer
-          closing={aiClosing}
-          data={data}
-          view={view}
-          tag={tag}
-          calendarDate={calendarDate}
-          pending={pending}
-          tagColorMap={tagColorMap}
-          tz={tz}
-          now={now}
-          recovery={recovery}
-          chatMessages={chatMessages}
-          pendingChat={pendingChat}
-          lastAssistantId={lastAssistantId}
-          streamingReplyId={streamingReplyId}
-          aiBusy={aiBusy}
-          aiProgress={aiProgress}
-          aiError={aiError}
-          clearingAi={clearingAi}
-          confirmClear={confirmClear}
-          prompt={prompt}
-          attachedMemories={attachedMemories}
-          attachedImages={attachedImages}
-          models={aiModels}
-          selectedModel={selectedModel}
-          thinkingEnabled={thinkingEnabled}
-          thinkingByMessageId={thinkingByMessageId}
-          streamChannel={streamChannel}
-          busyIds={busyIds}
-          liveMessageIds={liveMessageIds}
-          liveProposalIds={liveProposalIds}
-          copiedId={copiedId}
-          regenId={regenId}
-          dismissedProposals={dismissedProposals}
-          deselectedActions={deselectedActions}
-          appliedSnapshots={appliedSnapshots}
-          followChatRef={followChat}
-          chatScrollRef={chatScroll}
-          promptRef={promptRef}
-          bottomRef={bottom}
-          onClose={closeAi}
-          onOpenSettings={(tab = "model") => {
-            setSettingsInitialTab(tab);
-            setSettings(true);
-          }}
-          onPromptChange={setPrompt}
-          onSendPrompt={sendPrompt}
-          onStopPrompt={stopPrompt}
-          voiceState={voiceState}
-          voiceSurface={voiceSurface}
-          voiceTranscript={voiceTranscript}
-          voiceRms={voiceRms}
-          onStartVoice={() => startVoice("inline")}
-          onStopVoice={stopVoice}
-          onVoiceDone={handleVoiceDone}
-          onVoiceSend={handleVoiceSend}
-          onRetryPrompt={() => void sendPromptText(prompt)}
-          onStartPrompt={startPrompt}
-          onClearAsk={() => {
-            setConfirmClear(true);
-            if (confirmClearTimer.current) {
-              clearTimeout(confirmClearTimer.current);
-            }
-            confirmClearTimer.current = setTimeout(() => {
-              confirmClearTimer.current = null;
-              setConfirmClear(false);
-            }, 3500);
-          }}
-          onClearCancel={() => {
-            if (confirmClearTimer.current) {
-              clearTimeout(confirmClearTimer.current);
-              confirmClearTimer.current = null;
-            }
-            setConfirmClear(false);
-          }}
-          onClearConfirm={() => void clearChat()}
-          onToggleMemory={(memoryId) =>
-            setAttachedMemories((current) => {
-              if (current.includes(memoryId)) {
-                return current.filter((id) => id !== memoryId);
+        <Suspense fallback={null}>
+          <ChatDrawer
+            closing={aiClosing}
+            data={data}
+            view={view}
+            tag={tag}
+            calendarDate={calendarDate}
+            pending={pending}
+            tagColorMap={tagColorMap}
+            tz={tz}
+            now={now}
+            recovery={recovery}
+            chatMessages={chatMessages}
+            pendingChat={pendingChat}
+            lastAssistantId={lastAssistantId}
+            streamingReplyId={streamingReplyId}
+            aiBusy={aiBusy}
+            aiProgress={aiProgress}
+            aiError={aiError}
+            clearingAi={clearingAi}
+            confirmClear={confirmClear}
+            prompt={prompt}
+            attachedMemories={attachedMemories}
+            attachedImages={attachedImages}
+            models={aiModels}
+            selectedModel={selectedModel}
+            thinkingEnabled={thinkingEnabled}
+            thinkingByMessageId={thinkingByMessageId}
+            streamChannel={streamChannel}
+            busyIds={busyIds}
+            liveMessageIds={liveMessageIds}
+            liveProposalIds={liveProposalIds}
+            copiedId={copiedId}
+            regenId={regenId}
+            dismissedProposals={dismissedProposals}
+            deselectedActions={deselectedActions}
+            appliedSnapshots={appliedSnapshots}
+            followChatRef={followChat}
+            chatScrollRef={chatScroll}
+            promptRef={promptRef}
+            bottomRef={bottom}
+            onClose={closeAi}
+            onOpenSettings={(tab = "model") => {
+              setSettingsInitialTab(tab);
+              setSettings(true);
+            }}
+            onPromptChange={setPrompt}
+            onSendPrompt={sendPrompt}
+            onStopPrompt={stopPrompt}
+            voiceState={voice.voiceState}
+            voiceSurface={voice.voiceSurface}
+            voiceTranscript={voice.voiceTranscript}
+            voiceRms={voice.voiceRms}
+            onStartVoice={voice.startVoiceInline}
+            onStopVoice={voice.stopVoice}
+            onVoiceDone={voice.handleVoiceDone}
+            onVoiceSend={voice.handleVoiceSend}
+            onRetryPrompt={() => void sendPromptText(prompt)}
+            onStartPrompt={startPrompt}
+            onClearAsk={() => {
+              setConfirmClear(true);
+              if (confirmClearTimer.current) {
+                clearTimeout(confirmClearTimer.current);
               }
-              if (current.length >= MAX_ATTACHED_MEMORIES) return current;
-              return [...current, memoryId];
-            })
-          }
-          onDetachMemory={(memoryId) =>
-            setAttachedMemories((current) =>
-              current.filter((id) => id !== memoryId),
-            )
-          }
-          onAddImages={handleAddImages}
-          onDetachImage={handleDetachImage}
-          onSelectModel={handleSelectModel}
-          onToggleThinking={handleToggleThinking}
-          onCopy={handleCopyReply}
-          onRegenerate={handleRegenerateReply}
-          onApplyProposal={applyProposal}
-          onToggleActionIndex={handleToggleActionIndex}
-          onToggleDismissProposal={handleToggleDismissProposal}
-        />
+              confirmClearTimer.current = setTimeout(() => {
+                confirmClearTimer.current = null;
+                setConfirmClear(false);
+              }, 3500);
+            }}
+            onClearCancel={() => {
+              if (confirmClearTimer.current) {
+                clearTimeout(confirmClearTimer.current);
+                confirmClearTimer.current = null;
+              }
+              setConfirmClear(false);
+            }}
+            onClearConfirm={() => void clearChat()}
+            onToggleMemory={(memoryId) =>
+              setAttachedMemories((current) => {
+                if (current.includes(memoryId)) {
+                  return current.filter((id) => id !== memoryId);
+                }
+                if (current.length >= MAX_ATTACHED_MEMORIES) return current;
+                return [...current, memoryId];
+              })
+            }
+            onDetachMemory={(memoryId) =>
+              setAttachedMemories((current) =>
+                current.filter((id) => id !== memoryId),
+              )
+            }
+            onAddImages={handleAddImages}
+            onDetachImage={handleDetachImage}
+            onSelectModel={handleSelectModel}
+            onToggleThinking={handleToggleThinking}
+            onCopy={handleCopyReply}
+            onRegenerate={handleRegenerateReply}
+            onApplyProposal={applyProposal}
+            onToggleActionIndex={handleToggleActionIndex}
+            onToggleDismissProposal={handleToggleDismissProposal}
+          />
+        </Suspense>
       )}
 
       {catPickerOpen && (
@@ -2895,8 +2927,7 @@ export default function Workspace() {
                         <span
                           className="cat-dot"
                           style={{
-                            background:
-                              colors?.["--tag-color"] || "#0d9488",
+                            background: colors?.["--tag-color"] || "#0d9488",
                           }}
                         />
                         <span>{t}</span>
@@ -2928,39 +2959,12 @@ export default function Workspace() {
           data-ai-busy={aiBusy ? "true" : undefined}
           aria-label="Open AI companion (hold to talk)"
           aria-pressed={aiOpen}
-          onPointerDown={() => {
-            orbLongPressedRef.current = false;
-            if (orbPressTimerRef.current) clearTimeout(orbPressTimerRef.current);
-            orbPressTimerRef.current = setTimeout(() => {
-              orbPressTimerRef.current = null;
-              orbLongPressedRef.current = true;
-              haptic("medium");
-              startVoice("orb");
-            }, 350);
-          }}
-          onPointerUp={() => {
-            if (orbPressTimerRef.current) {
-              clearTimeout(orbPressTimerRef.current);
-              orbPressTimerRef.current = null;
-            }
-          }}
-          onPointerLeave={() => {
-            if (orbPressTimerRef.current) {
-              clearTimeout(orbPressTimerRef.current);
-              orbPressTimerRef.current = null;
-            }
-          }}
-          onPointerCancel={() => {
-            if (orbPressTimerRef.current) {
-              clearTimeout(orbPressTimerRef.current);
-              orbPressTimerRef.current = null;
-            }
-          }}
+          onPointerDown={voice.handleOrbPointerDown}
+          onPointerUp={voice.clearOrbPressTimer}
+          onPointerLeave={voice.clearOrbPressTimer}
+          onPointerCancel={voice.clearOrbPressTimer}
           onClick={() => {
-            if (orbLongPressedRef.current) {
-              orbLongPressedRef.current = false;
-              return;
-            }
+            if (voice.consumeOrbLongPress()) return;
             haptic("light");
             setAiOpen(true);
           }}
@@ -2980,44 +2984,45 @@ export default function Workspace() {
         ))}
       </nav>
       {editing !== undefined && (
-        <TaskEditor
-          key={editing?.id ?? "new"}
-          task={editing}
-          tags={tags}
-          metrics={data?.metrics || []}
-          timezone={tz}
-          defaultDate={view === "today" ? new Date().toISOString() : ""}
-          onClose={() => setEditing(undefined)}
-          onSaved={saved}
-        />
+        <Suspense fallback={null}>
+          <TaskEditor
+            key={editing?.id ?? "new"}
+            task={editing}
+            tags={tags}
+            metrics={metrics}
+            timezone={tz}
+            defaultDate={view === "today" ? new Date().toISOString() : ""}
+            onClose={() => setEditing(undefined)}
+            onSaved={saved}
+          />
+        </Suspense>
       )}
-      <SearchSheet
-        open={searchOpen}
-        tasks={tasks}
-        journal={data?.journal || []}
-        tags={tags}
-        tagItems={tags.map((name) => ({
-          id: name,
-          name,
-          count: tasks.filter((t) => t.tag === name).length,
-        }))}
-        timezone={tz}
-        now={now}
-        onClose={() => setSearchOpen(false)}
-        onSelectTask={(t) => setEditing(t)}
-        onSelectNote={(note) => {
-          setView("journal");
-          setJournalEditing(note);
-        }}
-        onSelectTag={(selectedTag) => {
-          setTag(selectedTag);
-          if (view === "journal" || view === "tracker") setView("today");
-        }}
-      />
+      {searchOpen && (
+        <Suspense fallback={null}>
+          <SearchSheet
+            open={searchOpen}
+            tasks={tasks}
+            journal={journal}
+            tags={tags}
+            tagItems={searchTagItems}
+            timezone={tz}
+            now={now}
+            onClose={() => setSearchOpen(false)}
+            onSelectTask={(t) => setEditing(t)}
+            onSelectNote={(note) => {
+              setView("journal");
+              setJournalEditing(note);
+            }}
+            onSelectTag={(selectedTag) => {
+              setTag(selectedTag);
+              if (view === "journal" || view === "tracker") setView("today");
+            }}
+          />
+        </Suspense>
+      )}
       {logMetric && (() => {
         const liveMetric =
-          data?.metrics.find((m) => m.id === logMetric.id) ||
-          logMetric;
+          data?.metrics.find((m) => m.id === logMetric.id) || logMetric;
         const liveEntries = data?.metricEntries || [];
         const todayRange = trackingRange("day", today);
         const liveStats = metricStats(liveMetric, liveEntries, todayRange, tz, now);
@@ -3044,37 +3049,58 @@ export default function Workspace() {
         );
       })()}
       {journalEditing && (
-        <JournalEditor
-          key={journalEditing.id}
-          entry={journalEditing}
-          onClose={() => setJournalEditing(null)}
-          onSaved={saved}
-        />
+        <Suspense fallback={null}>
+          <JournalEditor
+            key={journalEditing.id}
+            entry={journalEditing}
+            onClose={() => setJournalEditing(null)}
+            onSaved={saved}
+          />
+        </Suspense>
       )}
       {settings && data && (
-        <SettingsSheet
-          data={data}
-          models={aiModels}
-          selectedModel={selectedModel}
-          onSelectModel={handleSelectModel}
-          initialTab={settingsInitialTab}
-          onClose={() => {
-            setSettings(false);
-            setSettingsInitialTab("memories");
-          }}
-          onSaved={saved}
-          onChange={load}
-        />
+        <Suspense fallback={null}>
+          <SettingsSheet
+            data={data}
+            models={aiModels}
+            selectedModel={selectedModel}
+            onSelectModel={handleSelectModel}
+            initialTab={settingsInitialTab}
+            onClose={() => {
+              setSettings(false);
+              setSettingsInitialTab("memories");
+            }}
+            onOpenTour={() => setTourOpen(true)}
+            onSaved={saved}
+            onChange={load}
+          />
+        </Suspense>
       )}
-      <VoiceOrbOverlay
-        open={voiceSurface === "orb"}
-        mode={voiceMode}
-        transcript={voiceTranscript}
-        rms={voiceRms}
-        onCancel={stopVoice}
-        onDone={handleVoiceDone}
-        onSend={handleVoiceSend}
-      />
+      {tourOpen && (
+        <Suspense fallback={null}>
+          <AppTourSheet
+            onClose={closeTour}
+            onSetupApiKey={() => {
+              closeTour();
+              setSettingsInitialTab("model");
+              setSettings(true);
+            }}
+          />
+        </Suspense>
+      )}
+      {voice.voiceSurface === "orb" && (
+        <Suspense fallback={null}>
+          <VoiceOrbOverlay
+            open={voice.voiceSurface === "orb"}
+            mode={voice.voiceMode}
+            transcript={voice.voiceTranscript}
+            rms={voice.voiceRms}
+            onCancel={voice.stopVoice}
+            onDone={voice.handleVoiceDone}
+            onSend={voice.handleVoiceSend}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

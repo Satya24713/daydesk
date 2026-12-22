@@ -35,6 +35,8 @@ export function cancelActiveAssistant() {
 
 declare global {
   interface Window {
+    __daydeskHandleBack?: () => boolean;
+    __daydeskCloseTrackerDetail?: () => boolean;
     AndroidBridge?: {
       exportMemoryFile?: (filename: string, content: string) => void;
       exportBackupFile?: () => void;

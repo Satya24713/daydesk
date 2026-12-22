@@ -43,6 +43,36 @@ type ResultAction =
   | { kind: "note"; note: Journal }
   | { kind: "tag"; tag: string };
 
+const RECENT_SEARCHES_KEY = "daydesk:recent-searches";
+const MAX_RECENT_SEARCHES = 5;
+
+function loadRecentSearches(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      .slice(0, MAX_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearches(items: string[]) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      RECENT_SEARCHES_KEY,
+      JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)),
+    );
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
 export function SearchSheet({
   open,
   tasks,
@@ -73,6 +103,7 @@ export function SearchSheet({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [closing, setClosing] = useState(false);
   const [typingTick, setTypingTick] = useState(0);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -143,6 +174,7 @@ export function SearchSheet({
       setActiveIndex(-1);
       return;
     }
+    setRecentSearches(loadRecentSearches());
     const id = window.setTimeout(() => inputRef.current?.focus(), 40);
     return () => window.clearTimeout(id);
   }, [open]);
@@ -160,7 +192,31 @@ export function SearchSheet({
 
   if (!open) return null;
 
+  function recordRecentSearch(raw: string) {
+    const clean = raw.trim();
+    if (!clean) return;
+    setRecentSearches((prev) => {
+      const next = [
+        clean,
+        ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase()),
+      ].slice(0, MAX_RECENT_SEARCHES);
+      saveRecentSearches(next);
+      return next;
+    });
+  }
+
+  function clearRecentSearches() {
+    setRecentSearches([]);
+    saveRecentSearches([]);
+    inputRef.current?.focus();
+  }
+
   function triggerAction(action: ResultAction) {
+    if (query.trim()) {
+      recordRecentSearch(query);
+    } else if (action.kind === "tag") {
+      recordRecentSearch(action.tag);
+    }
     requestClose();
     if (action.kind === "task") onSelectTask(action.task);
     else if (action.kind === "note") onSelectNote(action.note);
@@ -178,13 +234,13 @@ export function SearchSheet({
       setActiveIndex((idx) =>
         idx <= 0 ? flatActions.length - 1 : idx - 1,
       );
-    } else if (
-      e.key === "Enter" &&
-      activeIndex >= 0 &&
-      flatActions[activeIndex]
-    ) {
-      e.preventDefault();
-      triggerAction(flatActions[activeIndex]);
+    } else if (e.key === "Enter") {
+      if (activeIndex >= 0 && flatActions[activeIndex]) {
+        e.preventDefault();
+        triggerAction(flatActions[activeIndex]);
+      } else if (query.trim()) {
+        recordRecentSearch(query);
+      }
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (query) {
@@ -310,6 +366,37 @@ export function SearchSheet({
         <div className="ss-body" ref={bodyRef} tabIndex={-1}>
           {showCalmState ? (
             <div className="ss-calm">
+              {recentSearches.length > 0 && (
+                <div className="ss-group">
+                  <div className="ss-recent-head">
+                    <p className="ss-section-label">Recent</p>
+                    <button
+                      type="button"
+                      className="ss-recent-clear"
+                      onClick={clearRecentSearches}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                  <div className="ss-quick-tags">
+                    {recentSearches.map((term) => (
+                      <button
+                        key={term}
+                        type="button"
+                        className="ss-quick-tag-chip"
+                        onClick={() => {
+                          setQuery(term);
+                          recordRecentSearch(term);
+                          inputRef.current?.focus();
+                        }}
+                      >
+                        <span>{term}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {tagItems.length > 0 && (
                 <div className="ss-group">
                   <p className="ss-section-label">Categories</p>

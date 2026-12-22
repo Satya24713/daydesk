@@ -2169,3 +2169,33 @@
     transition: none !important;
   }
 }
+
+/* Fitts's Law invisible hit-targets (zero visual shift) */
+.ai-drawer .check-btn::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+
+.ai-drawer .header-btn.is-icon,
+.ai-drawer .attach-btn,
+.ai-drawer .send-btn,
+.ai-drawer .think-toggle-btn,
+.ai-drawer .voice-inline-btn {
+  position: relative;
+}
+
+.ai-drawer .header-btn.is-icon::after,
+.ai-drawer .attach-btn::after,
+.ai-drawer .send-btn::after,
+.ai-drawer .think-toggle-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.ai-drawer .voice-inline-btn::after {
+  content: "";
+  position: absolute;
+  inset: -5px -3px;
+}

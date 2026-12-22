@@ -171,6 +171,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
         if (!db.isReadOnly()) {
+            createIndexes(db);
             createAutomationsTable(db);
             seedDefaultAutomationsIfEmpty(db);
         }
@@ -278,9 +279,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     private void createIndexes(SQLiteDatabase db) {
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_user_due ON tasks(user_id, due_at)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_user_created ON tasks(user_id, created_at)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_user_done ON tasks(user_id, done)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_tasks_user_done_due ON tasks(user_id, done, due_at)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_journal_user_created ON journal(user_id, created_at)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_messages_user_created ON messages(user_id, created_at)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_metrics_user ON metrics(user_id)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_metrics_user_created ON metrics(user_id, created_at)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_metric_entries_user_time ON metric_entries(user_id, metric_id, recorded_at)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_metric_entries_user_recorded ON metric_entries(user_id, recorded_at)");
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_user_filename ON memories(user_id, filename)");

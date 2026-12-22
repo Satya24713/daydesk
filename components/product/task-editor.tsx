@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/client";
+import { toast } from "sonner";
 import {
   DateTimeSheetPicker,
   SheetSelect,
@@ -19,41 +20,19 @@ import { fromZonedInput, zonedInput } from "@/lib/dates";
 import { tagColors } from "@/lib/task-display";
 import type { Metric } from "@/lib/tracking";
 import type { Task } from "@/lib/types";
+import {
+  TASK_TRACKER_LINKS_KEY,
+  loadTaskTrackerLinks,
+  getLinkedTrackerId,
+  setLinkedTrackerId,
+} from "@/lib/task-tracker-links";
 
-export const TASK_TRACKER_LINKS_KEY = "daydesk_task_tracker_links";
-
-export function loadTaskTrackerLinks(): Record<string, string> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(TASK_TRACKER_LINKS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-export function getLinkedTrackerId(taskId: string): string {
-  return loadTaskTrackerLinks()[taskId] || "";
-}
-
-export function setLinkedTrackerId(taskId: string, metricId: string): void {
-  if (typeof window === "undefined" || !taskId) return;
-  try {
-    const map = loadTaskTrackerLinks();
-    if (metricId) {
-      map[taskId] = metricId;
-    } else {
-      delete map[taskId];
-    }
-    window.localStorage.setItem(TASK_TRACKER_LINKS_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota or restriction errors.
-  }
-}
+export {
+  TASK_TRACKER_LINKS_KEY,
+  loadTaskTrackerLinks,
+  getLinkedTrackerId,
+  setLinkedTrackerId,
+};
 
 export function TaskEditor({
   task,
@@ -161,6 +140,9 @@ export function TaskEditor({
         setLinkedTrackerId(savedId, linkedMetricId);
       }
       await onSaved(task ? "Changes saved" : "Task added");
+      if (dueAt && Date.parse(dueAt) <= Date.now()) {
+        toast.info("Saved — past due time won't trigger a reminder");
+      }
       requestClose();
     } catch (e) {
       setError((e as Error).message);

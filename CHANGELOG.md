@@ -5,6 +5,26 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-22
+
+### Added
+- Lazy-loaded 5-card Interactive App Tour (`Settings → App` + auto-open once on fresh empty installs).
+- Collapsible Gemini & NVIDIA NIM API key setup guides with official docs links & quick NVIDIA URL preset.
+- Recent 5 searches in SearchSheet.
+- 5s Undo toast for bulk overdue triage.
+
+### Performance
+- Vite vendor chunk splitting, lazy-loaded overlays/sheets, and frame-1 static shell.
+- SQLite composite indexes (`tasks(user_id, done)`, `tasks(user_id, done, due_at)`, `metrics(user_id, created_at)`).
+- `React.memo` view isolation, O(N²) → O(N) chat thread scan fix, cached `Intl` formatters, and hoisted Recharts configs.
+
+### UX & Fixes
+- Android Back gesture now dismisses open sheets/drawers/tour cleanly.
+- Confirmation guard before Android ZIP backup restore.
+- Duplicate tracker name guard & past-due reminder notice.
+- Collapsible Model provider cards and zero-shift ~44×44px invisible Fitts touch targets.
+- Fixed `SpeechRecognizer` infinite error-restart loop, stuck `"processing"` voice cancel state, and `AlarmScheduler` PendingIntent hash collisions.
+
 ## [2.0.0] - 2026-12-22
 
 ### Changed

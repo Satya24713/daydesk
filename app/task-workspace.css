@@ -5742,3 +5742,90 @@ button.st-select {
 .auto-save-btn:active:not(:disabled) {
   transform: scale(0.97);
 }
+
+/* Recent searches header */
+.ss-recent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ss-recent-clear {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ss-recent-clear:hover {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+
+/* Collapsible model tab cards */
+.st-accordion-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+
+.st-accordion-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.st-accordion-chevron {
+  color: var(--text-muted);
+  transition: transform 160ms ease;
+}
+
+.st-accordion-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+/* Fitts's Law invisible hit-targets (zero visual shift) */
+.cm-tag-chevron,
+.cm-close-btn,
+.st-close-btn {
+  position: relative;
+}
+
+.cm-tag-chevron::after {
+  content: "";
+  position: absolute;
+  inset: -11px;
+}
+
+.ss-clear-btn::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
+.cm-close-btn::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.st-close-btn::after,
+.st-eye-btn::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}

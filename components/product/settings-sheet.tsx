@@ -1,8 +1,11 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  ChevronDown,
+  Compass,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   HardDriveDownload,
@@ -16,8 +19,13 @@ import { MOTION_DURATION } from "@/lib/motion";
 import { useSheetDrag } from "@/lib/use-sheet-drag";
 import type { AppData, Memory, Profile } from "@/lib/types";
 import { MemoryManager } from "./memory-manager";
-import { AutomationsSettings } from "./automations-settings";
 import { SheetSelect } from "@/components/ui/native-pickers";
+
+const AutomationsSettings = lazy(() =>
+  import("./automations-settings").then((m) => ({
+    default: m.AutomationsSettings,
+  })),
+);
 
 const SETTINGS_TABS = ["memories", "automations", "profile", "model", "app"] as const;
 const DEFAULT_AI_BASE_URL = "https://integrate.api.nvidia.com/v1";
@@ -43,6 +51,7 @@ export function SettingsSheet({
   onClose,
   onSaved,
   onChange,
+  onOpenTour,
 }: {
   data: AppData;
   models?: AiModelOption[];
@@ -52,6 +61,7 @@ export function SettingsSheet({
   onClose: () => void;
   onSaved: (m: string) => Promise<void>;
   onChange: () => Promise<void>;
+  onOpenTour?: () => void;
 }) {
   const [draftProfile, setDraftProfile] = useState<Profile | null>(null);
   const profile = draftProfile ?? data.profile;
@@ -75,7 +85,26 @@ export function SettingsSheet({
   } | null>(null);
   const [tab, setTab] = useState<(typeof SETTINGS_TABS)[number]>(initialTab);
   const [closing, setClosing] = useState(false);
-  const [confirmImport, setConfirmImport] = useState<File | null>(null);
+  const [confirmImport, setConfirmImport] = useState<File | "native" | null>(null);
+  const [guideOpen, setGuideOpen] = useState<{ gemini: boolean; nvidia: boolean }>({
+    gemini: false,
+    nvidia: false,
+  });
+  const [expandedModelCard, setExpandedModelCard] = useState<
+    Record<"gemini" | "openai" | "advanced", boolean>
+  >(() => {
+    const initialGemini = data.geminiConfigured ?? false;
+    const initialOpenAi = data.openAiConfigured ?? data.aiConfigured;
+    const activeProvider = initialOpenAi && !initialGemini ? "openai" : "gemini";
+    return {
+      gemini: activeProvider === "gemini",
+      openai: activeProvider === "openai",
+      advanced: false,
+    };
+  });
+  function toggleModelCard(id: "gemini" | "openai" | "advanced") {
+    setExpandedModelCard((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
@@ -242,7 +271,7 @@ export function SettingsSheet({
   function triggerImportPicker() {
     setError("");
     if (typeof window !== "undefined" && window.AndroidBridge?.importBackupFile) {
-      window.AndroidBridge.importBackupFile();
+      setConfirmImport("native");
       return;
     }
     importInputRef.current?.click();
@@ -389,7 +418,9 @@ export function SettingsSheet({
 
           {tab === "automations" && (
             <div role="tabpanel" key="automations" className="st-tabpanel-enter">
-              <AutomationsSettings memories={data.memories || []} />
+              <Suspense fallback={null}>
+                <AutomationsSettings memories={data.memories || []} />
+              </Suspense>
             </div>
           )}
 
@@ -497,7 +528,12 @@ export function SettingsSheet({
           {tab === "model" && (
             <div role="tabpanel" key="model" className="st-pref-stack st-tabpanel-enter">
               <div className="st-gemini-card">
-                <div className="st-gemini-head">
+                <button
+                  type="button"
+                  className="st-accordion-head"
+                  aria-expanded={expandedModelCard.gemini}
+                  onClick={() => toggleModelCard("gemini")}
+                >
                   <div className="st-gemini-identity">
                     <span className="st-gemini-icon" aria-hidden="true">
                       <Sparkles size={18} />
@@ -509,14 +545,23 @@ export function SettingsSheet({
                       </p>
                     </div>
                   </div>
-                  <span
-                    className={`st-status-pill ${geminiConnected ? "connected" : "disconnected"}`}
-                  >
-                    {geminiConnected && <Check size={12} strokeWidth={2.6} />}
-                    {geminiConnected ? "Connected" : "Off"}
-                  </span>
-                </div>
+                  <div className="st-accordion-right">
+                    <span
+                      className={`st-status-pill ${geminiConnected ? "connected" : "disconnected"}`}
+                    >
+                      {geminiConnected && <Check size={12} strokeWidth={2.6} />}
+                      {geminiConnected ? "Configured" : "Off"}
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={`st-accordion-chevron ${expandedModelCard.gemini ? "is-open" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </button>
 
+                {expandedModelCard.gemini && (
+                  <>
                 <p className="st-gemini-privacy">
                   Your key is encrypted locally and safe.
                 </p>
@@ -566,6 +611,53 @@ export function SettingsSheet({
                   </button>
                 </div>
 
+                <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--muted)]/60">
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] font-medium text-[var(--foreground)]"
+                    aria-expanded={guideOpen.gemini}
+                    onClick={() =>
+                      setGuideOpen((prev) => ({ ...prev, gemini: !prev.gemini }))
+                    }
+                  >
+                    <span>How to get a free Gemini API key</span>
+                    <ChevronDown
+                      size={14}
+                      className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${guideOpen.gemini ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {guideOpen.gemini && (
+                    <div className="border-t border-[var(--border)] px-3 py-2.5 text-[12px] text-[var(--muted-foreground)]">
+                      <ol className="list-decimal space-y-1 pl-4">
+                        <li>Sign in with Google</li>
+                        <li>Click &ldquo;Create API key&rdquo;</li>
+                        <li>Copy &amp; paste above</li>
+                      </ol>
+                      <div className="mt-2.5 flex flex-wrap gap-3">
+                        <a
+                          href="https://aistudio.google.com/apikey"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
+                        >
+                          Get API Key
+                          <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                        <a
+                          href="https://aistudio.google.com/docs/api-key"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
+                        >
+                          Official Docs
+                          <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {geminiConnected && (
                   <div className="st-disconnect-row">
                     {!confirmGeminiDisconnect ? (
@@ -605,10 +697,17 @@ export function SettingsSheet({
                     )}
                   </div>
                 )}
+                  </>
+                )}
               </div>
 
               <div className="st-gemini-card">
-                <div className="st-gemini-head">
+                <button
+                  type="button"
+                  className="st-accordion-head"
+                  aria-expanded={expandedModelCard.openai}
+                  onClick={() => toggleModelCard("openai")}
+                >
                   <div className="st-gemini-identity">
                     <span className="st-gemini-icon" aria-hidden="true">
                       <Sparkles size={18} />
@@ -620,14 +719,23 @@ export function SettingsSheet({
                       </p>
                     </div>
                   </div>
-                  <span
-                    className={`st-status-pill ${connected ? "connected" : "disconnected"}`}
-                  >
-                    {connected && <Check size={12} strokeWidth={2.6} />}
-                    {connected ? "Connected" : "Off"}
-                  </span>
-                </div>
+                  <div className="st-accordion-right">
+                    <span
+                      className={`st-status-pill ${connected ? "connected" : "disconnected"}`}
+                    >
+                      {connected && <Check size={12} strokeWidth={2.6} />}
+                      {connected ? "Configured" : "Off"}
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={`st-accordion-chevron ${expandedModelCard.openai ? "is-open" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </button>
 
+                {expandedModelCard.openai && (
+                  <>
                 <p className="st-gemini-privacy">
                   Your key is encrypted locally and safe.
                 </p>
@@ -698,6 +806,62 @@ export function SettingsSheet({
                   </button>
                 </div>
 
+                <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--muted)]/60">
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] font-medium text-[var(--foreground)]"
+                    aria-expanded={guideOpen.nvidia}
+                    onClick={() =>
+                      setGuideOpen((prev) => ({ ...prev, nvidia: !prev.nvidia }))
+                    }
+                  >
+                    <span>How to get an NVIDIA NIM API key</span>
+                    <ChevronDown
+                      size={14}
+                      className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${guideOpen.nvidia ? "rotate-180" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {guideOpen.nvidia && (
+                    <div className="border-t border-[var(--border)] px-3 py-2.5 text-[12px] text-[var(--muted-foreground)]">
+                      <ol className="list-decimal space-y-1 pl-4">
+                        <li>Create/verify free NVIDIA account</li>
+                        <li>
+                          Click &ldquo;Generate API Key&rdquo; (<code>nvapi-...</code>)
+                        </li>
+                        <li>Select NVIDIA preset &amp; paste above</li>
+                      </ol>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-3">
+                        <a
+                          href="https://build.nvidia.com/settings/api-keys"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
+                        >
+                          Get NVIDIA Key
+                          <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                        <a
+                          href="https://docs.api.nvidia.com/nim/docs/api-quickstart"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
+                        >
+                          Official Docs
+                          <ExternalLink size={12} aria-hidden="true" />
+                        </a>
+                        <button
+                          type="button"
+                          className="ml-auto rounded-md border border-[var(--border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--foreground)]"
+                          onClick={() => setDraftBaseUrl(DEFAULT_AI_BASE_URL)}
+                        >
+                          Use NVIDIA URL
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 {connected && (
                   <div className="st-disconnect-row">
                     {!confirmDisconnect ? (
@@ -737,10 +901,17 @@ export function SettingsSheet({
                     )}
                   </div>
                 )}
+                  </>
+                )}
               </div>
 
               <div className="st-gemini-card">
-                <div className="st-gemini-head">
+                <button
+                  type="button"
+                  className="st-accordion-head"
+                  aria-expanded={expandedModelCard.advanced}
+                  onClick={() => toggleModelCard("advanced")}
+                >
                   <div className="st-gemini-identity">
                     <span className="st-gemini-icon" aria-hidden="true">
                       <Sparkles size={18} />
@@ -752,7 +923,20 @@ export function SettingsSheet({
                       </p>
                     </div>
                   </div>
-                </div>
+                  <div className="st-accordion-right">
+                    <span
+                      className={`st-status-pill ${selectedModel !== "auto" ? "connected" : "disconnected"}`}
+                    >
+                      {selectedModel !== "auto" ? "Configured" : "Off"}
+                    </span>
+                    <ChevronDown
+                      size={16}
+                      className={`st-accordion-chevron ${expandedModelCard.advanced ? "is-open" : ""}`}
+                      aria-hidden="true"
+                    />
+                  </div>
+                </button>
+                {expandedModelCard.advanced && (
                 <div className="st-field">
                   <label className="st-label" htmlFor="stAiModelSelect">
                     AI Model
@@ -784,6 +968,7 @@ export function SettingsSheet({
                     ]}
                   />
                 </div>
+                )}
               </div>
 
               {!data.keyStorageReady && (
@@ -858,7 +1043,14 @@ export function SettingsSheet({
                 {confirmImport ? (
                   <div className="st-backup-confirm">
                     <p className="st-backup-confirm-text">
-                      Replace current data with <strong>{confirmImport.name}</strong>?
+                      {confirmImport === "native" ? (
+                        <>Restoring a backup replaces all current Daydesk data. Continue?</>
+                      ) : (
+                        <>
+                          Restoring replaces all current Daydesk data with{" "}
+                          <strong>{confirmImport.name}</strong>. Continue?
+                        </>
+                      )}
                     </p>
                     <div className="st-backup-actions">
                       <button
@@ -876,7 +1068,14 @@ export function SettingsSheet({
                         type="button"
                         className="st-btn st-btn-danger st-backup-btn"
                         disabled={!!busy}
-                        onClick={() => void runImport(confirmImport)}
+                        onClick={() => {
+                          if (confirmImport === "native") {
+                            setConfirmImport(null);
+                            window.AndroidBridge?.importBackupFile?.();
+                            return;
+                          }
+                          void runImport(confirmImport);
+                        }}
                       >
                         {busy === "import" ? "Restoring…" : "Restore backup"}
                       </button>
@@ -912,6 +1111,33 @@ export function SettingsSheet({
                     : "Downloads workspace.json, manifest.json, and all Markdown memories in a single .zip file. Never includes your API key."}
                 </p>
               </div>
+
+              {onOpenTour && (
+                <div className="st-pref-card">
+                  <div className="st-pref-head">
+                    <span className="st-pref-icon" aria-hidden="true">
+                      <Compass size={17} />
+                    </span>
+                    <div>
+                      <h3 className="st-pref-title">Interactive App Tour</h3>
+                      <p className="st-pref-sub">
+                        Take a quick 5-card walkthrough of tasks, journal, trackers, AI, and widgets.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="st-btn st-btn-secondary w-full"
+                    onClick={() => {
+                      onClose();
+                      onOpenTour();
+                    }}
+                  >
+                    <Compass size={15} aria-hidden="true" />
+                    <span>Launch Interactive App Tour</span>
+                  </button>
+                </div>
+              )}
 
               {error && (
                 <p role="alert" className="st-feedback error">

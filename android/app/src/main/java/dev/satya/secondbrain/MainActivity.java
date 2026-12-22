@@ -71,6 +71,8 @@ public class MainActivity extends AppCompatActivity {
     private SpeechRecognizer speechRecognizer;
     private boolean pendingVoiceStart = false;
     private boolean voiceActive = false;
+    private int voiceConsecutiveErrors = 0;
+    private static final int MAX_CONSECUTIVE_VOICE_ERRORS = 3;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable voiceRestartRunnable;
     private Intent voiceRecognizerIntent;
@@ -182,11 +184,23 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack();
-                } else {
-                    finish();
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "(window.__daydeskHandleBack && window.__daydeskHandleBack()) ? '1' : '0'",
+                            value -> {
+                                String normalized = value == null ? "" : value.replace("\"", "").trim();
+                                if (!"1".equals(normalized)) {
+                                    if (webView.canGoBack()) {
+                                        webView.goBack();
+                                    } else {
+                                        finish();
+                                    }
+                                }
+                            }
+                    );
+                    return;
                 }
+                finish();
             }
         });
 
@@ -321,6 +335,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             voiceActive = true;
+            voiceConsecutiveErrors = 0;
             cancelVoiceRestart();
             if (speechRecognizer == null) {
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
@@ -349,8 +364,8 @@ public class MainActivity extends AppCompatActivity {
                     @Override
                     public void onError(int error) {
                         if (!voiceActive) return;
-                        if (voiceActive && (error == SpeechRecognizer.ERROR_NO_MATCH
-                                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                        if (error == SpeechRecognizer.ERROR_NO_MATCH
+                                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                             scheduleVoiceRestart(180L);
                             return;
                         }
@@ -358,6 +373,7 @@ public class MainActivity extends AppCompatActivity {
                                 || error == SpeechRecognizer.ERROR_NETWORK
                                 || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                             voiceActive = false;
+                            voiceConsecutiveErrors = 0;
                             cancelVoiceRestart();
                             String msg = error == SpeechRecognizer.ERROR_AUDIO
                                     ? "Audio recording error."
@@ -367,17 +383,19 @@ public class MainActivity extends AppCompatActivity {
                             if (bridge != null) bridge.emitVoiceEvent("error", msg);
                             return;
                         }
-                        if (voiceActive) {
-                            scheduleVoiceRestart(180L);
+                        voiceConsecutiveErrors++;
+                        if (voiceConsecutiveErrors >= MAX_CONSECUTIVE_VOICE_ERRORS) {
+                            voiceActive = false;
+                            voiceConsecutiveErrors = 0;
+                            cancelVoiceRestart();
+                            if (bridge != null) bridge.emitVoiceEvent("error", "Voice input stopped. Try again.");
                             return;
                         }
-                        String msg = error == SpeechRecognizer.ERROR_NO_MATCH
-                                ? "Didn't catch that. Try again."
-                                : "Voice input stopped.";
-                        if (bridge != null) bridge.emitVoiceEvent("error", msg);
+                        scheduleVoiceRestart(180L);
                     }
                     @Override
                     public void onResults(Bundle results) {
+                        voiceConsecutiveErrors = 0;
                         String text = extractTopTranscript(results);
                         if (voiceActive) {
                             if (!text.isEmpty() && bridge != null) bridge.emitVoiceEvent("segment", text);
@@ -388,6 +406,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                     @Override
                     public void onPartialResults(Bundle partialResults) {
+                        voiceConsecutiveErrors = 0;
                         String text = extractTopTranscript(partialResults);
                         if (!text.isEmpty() && bridge != null) bridge.emitVoiceEvent("partial", text);
                     }
@@ -418,13 +437,14 @@ public class MainActivity extends AppCompatActivity {
         runOnUiThread(() -> {
             pendingVoiceStart = false;
             voiceActive = false;
+            voiceConsecutiveErrors = 0;
             cancelVoiceRestart();
             lastVoiceRmsAt = 0L;
             if (speechRecognizer != null) {
                 try { speechRecognizer.stopListening(); } catch (Exception ignored) { }
                 try { speechRecognizer.cancel(); } catch (Exception ignored) { }
             }
-            if (bridge != null) bridge.emitVoiceEvent("ended", "");
+            if (bridge != null) bridge.emitVoiceEvent("cancelled", "");
         });
     }
 

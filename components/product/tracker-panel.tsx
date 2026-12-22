@@ -1,6 +1,15 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
@@ -34,7 +43,7 @@ import {
 import { api } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 import { SheetSelect } from "@/components/ui/native-pickers";
-import { dayKey, fromZonedInput, safeTimeZone } from "@/lib/dates";
+import { dayKey, fromZonedInput } from "@/lib/dates";
 import {
   changeMetricType,
   resolveMetricUnitEdit,
@@ -70,209 +79,69 @@ import { TrackerIcon, TrackerIconPicker } from "./tracker-icon-picker";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
 import { MOTION_DURATION, staggerStyle } from "@/lib/motion";
 import { toast } from "sonner";
+import {
+  CHART_ACCENT,
+  CHART_ACCENT_SOFT,
+  CHART_DIST_X_TICK_STYLE,
+  CHART_GRID_STROKE,
+  CHART_MARGIN,
+  CHART_TICK_STYLE,
+  GROUPING_OPTIONS,
+  PERIODS,
+  PERIOD_STORAGE_KEY,
+  aggregationLabels,
+  buildDistribution,
+  buildHeatmapMonths,
+  buildScatterData,
+  computeChartGoal,
+  computeChartYDomain,
+  dateLabel,
+  defaultGroupingForRange,
+  defaultMetric,
+  entryTime,
+  formatChartYTick,
+  formatGoalLabel,
+  formatScatterHour,
+  frequencyLabels,
+  loadSavedPeriod,
+  number,
+  presets,
+  scatterXAxisTickFormatter,
+  seriesBucketLabel,
+  typeLabels,
+  type SeriesPoint,
+} from "@/lib/tracker-helpers";
 import "@/app/tracker.css";
 
-const PERIODS: TrackerRange[] = ["day", "week", "month", "year", "custom"];
-const PERIOD_STORAGE_KEY = "daydesk_tracker_period";
-
-function loadSavedPeriod(): TrackerRange {
-  if (typeof window === "undefined") return "week";
-  try {
-    const saved = window.localStorage.getItem(PERIOD_STORAGE_KEY);
-    if (saved && PERIODS.includes(saved as TrackerRange)) {
-      return saved as TrackerRange;
-    }
-  } catch {
-    // Ignore storage restriction.
-  }
-  return "week";
-}
-
-const typeLabels: Record<Metric["type"], string> = {
-  quantity: "Quantity",
-  duration: "Duration",
-  count: "Count",
-  score: "Score",
-  event: "Event",
-  yes_no: "Yes / no",
-  time_interval: "Time interval",
+const LINE_CURSOR_STYLE = {
+  stroke: "rgba(31, 30, 28, 0.22)",
+  strokeWidth: 1,
+  strokeDasharray: "3 3",
 };
-const aggregationLabels: Record<Metric["aggregation"], string> = {
-  sum: "Total",
-  average: "Average",
-  count: "Entry count",
-  latest: "Latest",
-  max: "Highest",
-  streak: "Longest daily streak",
-  percentage: "Yes / positive percentage",
+const BAR_CURSOR_STYLE = { fill: "rgba(31, 30, 28, 0.05)" };
+const SCATTER_CURSOR_STYLE = {
+  stroke: "rgba(31, 30, 28, 0.22)",
+  strokeDasharray: "3 3",
 };
-const frequencyLabels = { daily: "day", weekly: "week", monthly: "month" };
-const defaultMetric: MetricInput = {
-  title: "",
-  type: "quantity",
-  unit: "",
-  goal: null,
-  frequency: "daily",
-  aggregation: "sum",
-  category: "",
-  tags: "",
-  notes: "",
-  icon: "",
-  pinned: false,
+const AREA_DOT_STYLE = {
+  r: 4,
+  fill: CHART_ACCENT,
+  stroke: "#FAF8F3",
+  strokeWidth: 2,
 };
-const presets: (MetricInput & { emoji: string })[] = [
-  {
-    ...defaultMetric,
-    title: "Water",
-    unit: "ml",
-    goal: 2000,
-    category: "Health",
-    icon: "droplets",
-    emoji: "💧",
+const AREA_ACTIVE_DOT_STYLE = {
+  r: 6.5,
+  fill: CHART_ACCENT,
+  stroke: "#FAF8F3",
+  strokeWidth: 2.5,
+  style: {
+    filter: "drop-shadow(0 0 6px rgba(37, 99, 235, 0.45))",
   },
-  {
-    ...defaultMetric,
-    title: "Study",
-    type: "duration",
-    unit: "min",
-    goal: 120,
-    category: "Learning",
-    icon: "book-open",
-    emoji: "📚",
-  },
-  {
-    ...defaultMetric,
-    title: "Questions solved",
-    type: "count",
-    unit: "questions",
-    goal: 40,
-    category: "Learning",
-    icon: "calculator",
-    emoji: "✏️",
-  },
-  {
-    ...defaultMetric,
-    title: "Sleep",
-    type: "time_interval",
-    unit: "hours",
-    goal: 8,
-    category: "Health",
-    icon: "moon",
-    emoji: "🌙",
-  },
-  {
-    ...defaultMetric,
-    title: "Daily habit",
-    type: "yes_no",
-    goal: 100,
-    aggregation: "percentage",
-    category: "Habits",
-    icon: "sprout",
-    emoji: "🌱",
-  },
-  {
-    ...defaultMetric,
-    title: "Weight",
-    unit: "kg",
-    aggregation: "latest",
-    category: "Health",
-    icon: "scale",
-    emoji: "⚖️",
-  },
-];
-function number(value: number | null) {
-  return value === null
-    ? "—"
-    : new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(
-        value,
-      );
-}
-function dateLabel(value: string, includeYear = false) {
-  if (/^\d{4}-\d{2}$/.test(value)) {
-    const d = new Date(`${value}-01T12:00:00Z`);
-    if (!Number.isFinite(d.getTime())) return value;
-    return d.toLocaleDateString(undefined, {
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-  }
-  const d = new Date(`${value}T12:00:00Z`);
-  if (!Number.isFinite(d.getTime())) return value;
-  return d.toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    ...(includeYear ? { year: "numeric" } : {}),
-    timeZone: "UTC",
-  });
-}
-function seriesBucketLabel(
-  value: string,
-  grouping: Metric["frequency"],
-  includeYear: boolean,
-) {
-  if (grouping === "weekly" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
-    const week = trackingRange("week", value);
-    const sameYear = week.start.slice(0, 4) === week.end.slice(0, 4);
-    const startText = dateLabel(week.start, includeYear || !sameYear);
-    const endText = dateLabel(week.end, includeYear || !sameYear);
-    return `${startText} – ${endText}`;
-  }
-  return dateLabel(value, includeYear);
-}
-function defaultGroupingForRange(
-  period: TrackerRange,
-  dayCount: number,
-): Metric["frequency"] {
-  if (period === "year") return "monthly";
-  if (period === "custom") {
-    if (dayCount > 90) return "monthly";
-    if (dayCount > 45) return "weekly";
-  }
-  return "daily";
-}
-function entryTime(value: string, timezone: string) {
-  return new Date(value).toLocaleString(undefined, {
-    timeZone: safeTimeZone(timezone),
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-const scatterFormatters = new Map<string, Intl.DateTimeFormat>();
-function getScatterFormatter(timezone: string) {
-  const tz = safeTimeZone(timezone);
-  let formatter = scatterFormatters.get(tz);
-  if (!formatter) {
-    if (scatterFormatters.size > 100) scatterFormatters.clear();
-    formatter = new Intl.DateTimeFormat("en-GB", {
-      timeZone: tz,
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    });
-    scatterFormatters.set(tz, formatter);
-  }
-  return formatter;
-}
-function formatScatterHour(value: number) {
-  if (!Number.isFinite(value)) return "—";
-  const totalMinutes = Math.max(0, Math.round(value * 60));
-  const hours = Math.floor(totalMinutes / 60) % 24;
-  const minutes = totalMinutes % 60;
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
-}
-
-const CHART_ACCENT = "#2563EB";
-const CHART_ACCENT_SOFT = "rgba(37, 99, 235, 0.36)";
-const CHART_GRID_STROKE = "rgba(31, 30, 28, 0.08)";
-const CHART_TICK_STYLE = { fontSize: 11, fill: "#78736A" };
-const GROUPING_OPTIONS: { value: Metric["frequency"]; label: string }[] = [
-  { value: "daily", label: "Daily" },
-  { value: "weekly", label: "Weekly" },
-  { value: "monthly", label: "Monthly" },
-];
+};
+const BAR_RADIUS: [number, number, number, number] = [8, 8, 2, 2];
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const GOAL_LINE_STROKE = "rgba(31, 30, 28, 0.34)";
+const RING_CIRCUMFERENCE = 47.12;
 
 type TooltipPayloadItem = {
   value?: number | string | null;
@@ -280,7 +149,7 @@ type TooltipPayloadItem = {
   name?: string;
 };
 
-function TrackerChartTooltip({
+const TrackerChartTooltip = memo(function TrackerChartTooltip({
   active,
   payload,
   label,
@@ -343,9 +212,9 @@ function TrackerChartTooltip({
       </div>
     </div>
   );
-}
+});
 
-function TrackerSimpleTooltip({
+const TrackerSimpleTooltip = memo(function TrackerSimpleTooltip({
   active,
   payload,
   label,
@@ -394,7 +263,549 @@ function TrackerSimpleTooltip({
       </div>
     </div>
   );
-}
+});
+
+type MetricStatsResult = ReturnType<typeof metricStats>;
+
+const TrackerMetricRow = memo(function TrackerMetricRow({
+  metric: m,
+  stats: s,
+  rowIdx,
+  isSelected,
+  isFutureRange,
+  onSelect,
+  onLog,
+}: {
+  metric: Metric;
+  stats: MetricStatsResult;
+  rowIdx: number;
+  isSelected: boolean;
+  isFutureRange: boolean;
+  onSelect: (id: string) => void;
+  onLog: (metric: Metric) => void;
+}) {
+  const unit = metricUnit(m);
+  const usesPeriodGoal =
+    m.frequency !== "daily" && s.goalValue !== null && s.goalValue !== s.value;
+  const displayValue =
+    m.aggregation === "streak"
+      ? s.value
+      : usesPeriodGoal
+        ? s.goalValue
+        : s.value;
+  const pct =
+    s.progress !== null
+      ? Math.min(100, Math.max(0, Math.round(s.progress)))
+      : (s.value ?? 0) > 0
+        ? 100
+        : 0;
+  const goalMet = s.goalMet;
+  const isProrated =
+    s.isPartialPeriod &&
+    s.fullTarget !== null &&
+    s.target !== null &&
+    s.fullTarget !== s.target;
+  const periodStatus = isFutureRange
+    ? "Upcoming"
+    : isProrated
+      ? `Day ${s.elapsedDays}/${s.totalDays} · ${number(s.fullTarget)} ${unit} full`
+      : s.isPartialPeriod
+        ? m.aggregation === "streak" && s.totalPeriods > s.periods
+          ? `Day ${s.elapsedDays}/${s.totalDays} · ${s.totalPeriods} ${frequencyLabels[m.frequency]}s full`
+          : `Day ${s.elapsedDays}/${s.totalDays}`
+        : s.totalDays > 1 && s.target !== null
+          ? "Full period"
+          : "";
+  const subtitle = [
+    m.category || typeLabels[m.type],
+    m.aggregation !== "sum" ? aggregationLabels[m.aggregation] : "",
+    usesPeriodGoal ? `${frequencyLabels[m.frequency]} goal` : "",
+    periodStatus,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const isStreakSegmented = m.aggregation === "streak" && s.periods > 1;
+  const metCount = Math.round((s.goalCompletion / 100) * s.periods);
+  const segCount = Math.min(7, s.periods);
+  const segFilled = Math.round((s.goalCompletion / 100) * segCount);
+  const pinned = isMetricPinned(m);
+
+  return (
+    <div
+      role="listitem"
+      style={staggerStyle(rowIdx)}
+      className={`tk-row tk-row-stagger ${goalMet ? "is-reached" : ""} ${pinned ? "is-featured" : ""} ${isSelected ? "is-selected" : ""}`}
+    >
+      <button
+        type="button"
+        className="tk-row-trigger"
+        onClick={() => onSelect(m.id)}
+        aria-pressed={isSelected}
+      >
+        <span className="tk-glyph" aria-hidden="true">
+          <TrackerIcon icon={m.icon} metric={m} size={16} />
+        </span>
+        <div className="tk-row-main">
+          <div className="tk-row-top">
+            <div className="tk-identity">
+              <h3 className="tk-name">
+                {m.title}
+                {pinned && (
+                  <Pin
+                    size={11}
+                    className="ledger-pin-icon"
+                    aria-label="Pinned to Today"
+                  />
+                )}
+              </h3>
+              {subtitle && <span className="tk-meta">{subtitle}</span>}
+            </div>
+            <div className="tk-value tabular tabular-nums">
+              {isStreakSegmented ? (
+                <>
+                  <strong>
+                    <AnimatedNumber value={metCount} decimals={0} />
+                  </strong>
+                  <span>
+                    {" "}
+                    / {s.periods} {frequencyLabels[m.frequency]}s
+                  </span>
+                </>
+              ) : (
+                <>
+                  <strong>
+                    <AnimatedNumber value={displayValue} />
+                  </strong>
+                  <span>
+                    {s.target !== null ? (
+                      <>
+                        {" / "}
+                        <AnimatedNumber value={s.target} />
+                      </>
+                    ) : (
+                      ""
+                    )}{" "}
+                    {unit}
+                  </span>
+                </>
+              )}
+              {isProrated && <span className="tk-value-note">to date</span>}
+            </div>
+          </div>
+          {isStreakSegmented ? (
+            <div
+              className="tk-streak-track"
+              style={{
+                gridTemplateColumns: `repeat(${segCount}, 1fr)`,
+              }}
+              role="progressbar"
+              aria-label={`${m.title} progress`}
+              aria-valuenow={pct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              {Array.from({ length: segCount }, (_, i) => (
+                <span
+                  key={i}
+                  className={`tk-streak-seg ${i < segFilled ? "is-filled" : ""}`}
+                />
+              ))}
+            </div>
+          ) : (
+            <div
+              className="tk-progress-track"
+              role="progressbar"
+              aria-label={`${m.title} progress`}
+              aria-valuenow={pct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="tk-progress-fill"
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+          )}
+        </div>
+      </button>
+      <button
+        type="button"
+        className="tk-btn-log"
+        aria-label={`Log ${m.title}`}
+        onClick={() => onLog(m)}
+      >
+        <Plus size={17} strokeWidth={2.1} />
+      </button>
+    </div>
+  );
+});
+
+const TrackerHeatmap = memo(function TrackerHeatmap({
+  heatmapMonths,
+  maxValue,
+  chartUnit,
+  showYear,
+}: {
+  heatmapMonths: { month: string; pad: number; days: SeriesPoint[] }[];
+  maxValue: number;
+  chartUnit: string;
+  showYear: boolean;
+}) {
+  return (
+    <>
+      <div
+        className="tracker-heatmap-months"
+        role="img"
+        aria-label="Daily activity heatmap"
+      >
+        {heatmapMonths.map((group) => (
+          <div className="tracker-heatmap-month" key={group.month}>
+            {heatmapMonths.length > 1 && (
+              <div className="tracker-heatmap-month-title">
+                {dateLabel(group.month)}
+              </div>
+            )}
+            <div className="tracker-heatmap">
+              {WEEKDAYS.map((day) => (
+                <span className="tracker-weekday" key={day}>
+                  {day}
+                </span>
+              ))}
+              {Array.from({ length: group.pad }, (_, i) => (
+                <span aria-hidden="true" key={`pad-${i}`} />
+              ))}
+              {group.days.map((p) => (
+                <div
+                  key={p.date}
+                  title={`${dateLabel(p.date, showYear)}: ${number(p.value)} ${chartUnit}`}
+                  style={{
+                    background:
+                      p.value === null
+                        ? "#eff1f5"
+                        : `rgba(78, 102, 224, ${0.18 + (Math.max(0, p.value) / maxValue) * 0.82})`,
+                  }}
+                >
+                  <span>{Number(p.date.slice(-2))}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p className="tracker-chart-note">
+        Each square is a day. Darker squares indicate higher values; gray means
+        no entry.
+      </p>
+    </>
+  );
+});
+
+const TrackerTimeline = memo(function TrackerTimeline({
+  metric,
+  entries,
+  timezone,
+  onEditEntry,
+}: {
+  metric: Metric;
+  entries: MetricEntry[];
+  timezone: string;
+  onEditEntry: (metric: Metric, entry: MetricEntry) => void;
+}) {
+  return (
+    <div className="tracker-timeline">
+      {entries.map((e) => (
+        <button key={e.id} onClick={() => onEditEntry(metric, e)}>
+          <span className="tracker-timeline-dot" />
+          <time>{entryTime(entryTimestamp(e), timezone)}</time>
+          {e.end_at && (
+            <small>Started {entryTime(e.recorded_at, timezone)}</small>
+          )}
+          <strong>
+            {metric.type === "yes_no"
+              ? e.value
+                ? "Yes"
+                : "No"
+              : `${number(e.value)} ${metric.unit}`}
+          </strong>
+          {e.notes && <small>{e.notes}</small>}
+        </button>
+      ))}
+    </div>
+  );
+});
+
+const TrackerChart = memo(function TrackerChart({
+  chart,
+  areaGradId,
+  metricTitle,
+  metricUnitValue,
+  chartUnit,
+  series,
+  scatterData,
+  distribution,
+  grouping,
+  showYear,
+  chartGoal,
+  chartYDomain,
+  chartYTicks,
+  isYesNo,
+  isYesNoPercent,
+  isYesNoBinary,
+  goalLabelText,
+}: {
+  chart: string;
+  areaGradId: string;
+  metricTitle: string;
+  metricUnitValue: string;
+  chartUnit: string;
+  series: SeriesPoint[];
+  scatterData: { hour: number; value: number }[];
+  distribution: { name: string; count: number }[];
+  grouping: Metric["frequency"];
+  showYear: boolean;
+  chartGoal: number | null;
+  chartYDomain: [number, number];
+  chartYTicks: number[] | undefined;
+  isYesNo: boolean;
+  isYesNoPercent: boolean;
+  isYesNoBinary: boolean;
+  goalLabelText: string;
+}) {
+  const xTickFormatter = useCallback(
+    (v: string | number) => seriesBucketLabel(String(v), grouping, showYear),
+    [grouping, showYear],
+  );
+  const yTickFormatter = useCallback(
+    (v: number) => formatChartYTick(v, isYesNoPercent, isYesNoBinary),
+    [isYesNoPercent, isYesNoBinary],
+  );
+  const goalLabelConfig = useMemo(
+    () => ({
+      value: goalLabelText,
+      position: "insideTopRight" as const,
+      fill: "#78736A",
+      fontSize: 10.5,
+      fontWeight: 600,
+    }),
+    [goalLabelText],
+  );
+  const seriesTooltipContent = useMemo(
+    () => (
+      <TrackerChartTooltip
+        unit={chartUnit}
+        goal={chartGoal}
+        isYesNo={isYesNo}
+        isYesNoPercent={isYesNoPercent}
+        grouping={grouping}
+        includeYear={showYear}
+      />
+    ),
+    [chartUnit, chartGoal, isYesNo, isYesNoPercent, grouping, showYear],
+  );
+  const scatterTooltipContent = useMemo(
+    () => (
+      <TrackerSimpleTooltip
+        mode="scatter"
+        unit={chartUnit}
+        isYesNo={isYesNo}
+      />
+    ),
+    [chartUnit, isYesNo],
+  );
+  const distributionTooltipContent = useMemo(
+    () => (
+      <TrackerSimpleTooltip
+        mode="distribution"
+        unit={chartUnit}
+        isYesNo={isYesNo}
+      />
+    ),
+    [chartUnit, isYesNo],
+  );
+
+  return (
+    <div className="tracker-chart">
+      <ResponsiveContainer width="100%" height="100%">
+        {chart === "line" ? (
+          <AreaChart data={series} margin={CHART_MARGIN}>
+            <defs>
+              <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={CHART_ACCENT} stopOpacity={0.24} />
+                <stop offset="100%" stopColor={CHART_ACCENT} stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid
+              stroke={CHART_GRID_STROKE}
+              strokeDasharray="3 3"
+              vertical={false}
+            />
+            <XAxis
+              dataKey="date"
+              tickFormatter={xTickFormatter}
+              tick={CHART_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+              minTickGap={28}
+            />
+            <YAxis
+              width={46}
+              domain={chartYDomain}
+              ticks={chartYTicks}
+              tickFormatter={yTickFormatter}
+              tick={CHART_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+            />
+            {chartGoal !== null && (
+              <ReferenceLine
+                y={chartGoal}
+                stroke={GOAL_LINE_STROKE}
+                strokeDasharray="4 4"
+                label={goalLabelConfig}
+              />
+            )}
+            <Tooltip cursor={LINE_CURSOR_STYLE} content={seriesTooltipContent} />
+            <Area
+              dataKey="value"
+              name={metricTitle}
+              type="monotone"
+              stroke={CHART_ACCENT}
+              strokeWidth={2.5}
+              fill={`url(#${areaGradId})`}
+              dot={AREA_DOT_STYLE}
+              activeDot={AREA_ACTIVE_DOT_STYLE}
+              connectNulls={false}
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        ) : chart === "bar" ? (
+          <BarChart data={series} margin={CHART_MARGIN}>
+            <CartesianGrid
+              stroke={CHART_GRID_STROKE}
+              strokeDasharray="3 3"
+              vertical={false}
+            />
+            <XAxis
+              dataKey="date"
+              tickFormatter={xTickFormatter}
+              tick={CHART_TICK_STYLE}
+              minTickGap={28}
+              axisLine={false}
+              tickLine={false}
+            />
+            <YAxis
+              width={46}
+              domain={chartYDomain}
+              ticks={chartYTicks}
+              tickFormatter={yTickFormatter}
+              tick={CHART_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+            />
+            {chartGoal !== null && (
+              <ReferenceLine
+                y={chartGoal}
+                stroke={GOAL_LINE_STROKE}
+                strokeDasharray="4 4"
+                label={goalLabelConfig}
+              />
+            )}
+            <Tooltip cursor={BAR_CURSOR_STYLE} content={seriesTooltipContent} />
+            <Bar
+              dataKey="value"
+              radius={BAR_RADIUS}
+              maxBarSize={32}
+              isAnimationActive={false}
+            >
+              {series.map((point) => {
+                const met =
+                  chartGoal === null ||
+                  (point.value !== null && point.value >= chartGoal);
+                return (
+                  <Cell
+                    key={point.date}
+                    fill={met ? CHART_ACCENT : CHART_ACCENT_SOFT}
+                  />
+                );
+              })}
+            </Bar>
+          </BarChart>
+        ) : chart === "scatter" ? (
+          <ScatterChart margin={CHART_MARGIN}>
+            <CartesianGrid
+              stroke={CHART_GRID_STROKE}
+              strokeDasharray="3 3"
+              vertical={false}
+            />
+            <XAxis
+              dataKey="hour"
+              type="number"
+              domain={[0, 24]}
+              name="Hour of day"
+              tick={CHART_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={scatterXAxisTickFormatter}
+            />
+            <YAxis
+              dataKey="value"
+              type="number"
+              name={metricUnitValue || "Value"}
+              width={46}
+              ticks={chartYTicks}
+              tickFormatter={yTickFormatter}
+              tick={CHART_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+            />
+            <Tooltip
+              cursor={SCATTER_CURSOR_STYLE}
+              content={scatterTooltipContent}
+            />
+            <Scatter
+              data={scatterData}
+              fill={CHART_ACCENT}
+              isAnimationActive={false}
+            />
+          </ScatterChart>
+        ) : (
+          <BarChart data={distribution} margin={CHART_MARGIN}>
+            <CartesianGrid
+              stroke={CHART_GRID_STROKE}
+              strokeDasharray="3 3"
+              vertical={false}
+            />
+            <XAxis
+              dataKey="name"
+              tick={CHART_DIST_X_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+            />
+            <YAxis
+              allowDecimals={false}
+              width={34}
+              tick={CHART_TICK_STYLE}
+              axisLine={false}
+              tickLine={false}
+            />
+            <Tooltip
+              cursor={BAR_CURSOR_STYLE}
+              content={distributionTooltipContent}
+            />
+            <Bar
+              dataKey="count"
+              name="Entries"
+              fill={CHART_ACCENT}
+              radius={BAR_RADIUS}
+              maxBarSize={32}
+              isAnimationActive={false}
+            />
+          </BarChart>
+        )}
+      </ResponsiveContainer>
+    </div>
+  );
+});
 
 export function TrackerPanel({
   metrics = [],
@@ -434,16 +845,18 @@ export function TrackerPanel({
       if (detailCloseTimer.current) clearTimeout(detailCloseTimer.current);
     };
   }, []);
-  function closeDetail() {
-    if (detailClosing) return;
-    setDetailClosing(true);
-    if (detailCloseTimer.current) clearTimeout(detailCloseTimer.current);
-    detailCloseTimer.current = setTimeout(() => {
-      detailCloseTimer.current = null;
-      setDetailClosing(false);
-      setDetailOpen(false);
-    }, MOTION_DURATION.exit);
-  }
+  const closeDetail = useCallback(() => {
+    setDetailClosing((prev) => {
+      if (prev) return prev;
+      if (detailCloseTimer.current) clearTimeout(detailCloseTimer.current);
+      detailCloseTimer.current = setTimeout(() => {
+        detailCloseTimer.current = null;
+        setDetailClosing(false);
+        setDetailOpen(false);
+      }, MOTION_DURATION.exit);
+      return true;
+    });
+  }, []);
   const [editor, setEditor] = useState<{
     metric: Metric | null;
     preset?: MetricInput;
@@ -459,6 +872,26 @@ export function TrackerPanel({
     metric: Metric;
     entry: MetricEntry | null;
   } | null>(null);
+  useEffect(() => {
+    window.__daydeskCloseTrackerDetail = () => {
+      if (entryEditor) {
+        setEntryEditor(null);
+        return true;
+      }
+      if (editor) {
+        setEditor(null);
+        return true;
+      }
+      if (detailOpen && !detailClosing) {
+        closeDetail();
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__daydeskCloseTrackerDetail;
+    };
+  }, [closeDetail, detailClosing, detailOpen, editor, entryEditor]);
   const [chart, setChart] = useState("line");
   const areaGradId = `tk-area-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [grouping, setGrouping] = useState<Metric["frequency"]>(() =>
@@ -478,6 +911,18 @@ export function TrackerPanel({
       setPinBusyId(null);
     }
   }
+  const handleSelectMetric = useCallback((id: string) => {
+    setSelectedId(id);
+    setDetailOpen(true);
+  }, []);
+  const handleOpenEntryEditor = useCallback((metric: Metric) => {
+    setEntryEditor({ metric, entry: null });
+  }, []);
+  const handleEditEntry = useCallback((metric: Metric, entry: MetricEntry) => {
+    setEntryEditor({ metric, entry });
+  }, []);
+  const handleCloseEditor = useCallback(() => setEditor(null), []);
+  const handleCloseEntryEditor = useCallback(() => setEntryEditor(null), []);
   const range = useMemo(
     () => trackingRange(period, anchor, { start: customStart, end: customEnd }),
     [period, anchor, customStart, customEnd],
@@ -487,39 +932,38 @@ export function TrackerPanel({
     range.start.slice(0, 4) !== range.end.slice(0, 4) ||
     range.start.slice(0, 4) !== today.slice(0, 4);
   const isFutureRange = range.start > today;
-  const filteredEntries = entries;
-  const visible = metrics;
-  const selected = visible.find((m) => m.id === selectedId) || visible[0];
+  const selected = useMemo(
+    () => metrics.find((m) => m.id === selectedId) || metrics[0],
+    [metrics, selectedId],
+  );
   const statsByMetric = useMemo(
     () =>
       new Map(
         metrics.map((m) => [
           m.id,
-          metricStats(m, filteredEntries, range, timezone, statsDate),
+          metricStats(m, entries, range, timezone, statsDate),
         ]),
       ),
-    [metrics, filteredEntries, range, timezone, statsDate],
+    [metrics, entries, range, timezone, statsDate],
   );
   const selectedStats = selected ? statsByMetric.get(selected.id)! : null;
   const series = useMemo(
     () =>
       selected
-        ? metricSeries(selected, filteredEntries, range, timezone, grouping)
+        ? metricSeries(selected, entries, range, timezone, grouping)
         : [],
-    [selected, filteredEntries, range, timezone, grouping],
+    [selected, entries, range, timezone, grouping],
   );
   const dailySeries = useMemo(
     () =>
-      selected
-        ? metricSeries(selected, filteredEntries, range, timezone)
-        : [],
-    [selected, filteredEntries, range, timezone],
+      selected ? metricSeries(selected, entries, range, timezone) : [],
+    [selected, entries, range, timezone],
   );
   const selectedEntries = useMemo(
     () =>
       selected
         ? entriesInRange(
-            normalizeMetricEntries(selected, filteredEntries),
+            normalizeMetricEntries(selected, entries),
             range,
             timezone,
           ).sort(
@@ -527,10 +971,19 @@ export function TrackerPanel({
               Date.parse(entryTimestamp(b)) - Date.parse(entryTimestamp(a)),
           )
         : [],
-    [selected, filteredEntries, range, timezone],
+    [selected, entries, range, timezone],
   );
-  const maxValue = Math.max(1, ...dailySeries.map((p) => p.value || 0));
-  const chartUnit = selected ? metricUnit(selected) : "";
+  const maxValue = useMemo(() => {
+    let max = 1;
+    for (const p of dailySeries) {
+      if (p.value !== null && p.value > max) max = p.value;
+    }
+    return max;
+  }, [dailySeries]);
+  const chartUnit = useMemo(
+    () => (selected ? metricUnit(selected) : ""),
+    [selected],
+  );
   const isYesNo = selected?.type === "yes_no";
   const isYesNoPercent = Boolean(isYesNo && selected?.aggregation === "percentage");
   const isYesNoBinary = Boolean(
@@ -539,104 +992,67 @@ export function TrackerPanel({
       selected?.aggregation !== "sum" &&
       selected?.aggregation !== "count",
   );
-  const chartGoal = useMemo(() => {
-    if (!selected || selected.goal === null || selected.goal <= 0) return null;
-    const additive =
-      selected.aggregation === "sum" || selected.aggregation === "count";
-    if (!additive || grouping === selected.frequency) return selected.goal;
-    return null;
-  }, [selected, grouping]);
-  const chartYDomain = useMemo<[number, number]>(() => {
-    if (isYesNoPercent) return [0, 108];
-    if (isYesNoBinary) return [0, 1.15];
-    const dataMax = series.reduce(
-      (max, p) => (p.value !== null && p.value > max ? p.value : max),
-      0,
-    );
-    const upper = Math.max(dataMax, chartGoal ?? 0);
-    return [0, upper > 0 ? upper * 1.15 : 1];
-  }, [series, chartGoal, isYesNoPercent, isYesNoBinary]);
-  const chartYTicks = isYesNoPercent
-    ? [0, 100]
-    : isYesNoBinary
-      ? [0, 1]
-      : undefined;
-  const chartYTickFormatter = (v: number) => {
-    if (isYesNoPercent) {
-      if (v === 100) return "Yes";
-      if (v === 0) return "No";
-      return `${number(v)}%`;
-    }
-    if (isYesNoBinary) {
-      if (v === 1) return "Yes";
-      if (v === 0) return "No";
-      return number(v);
-    }
-    return number(v);
-  };
-  const goalLabelText =
-    chartGoal !== null
-      ? isYesNoPercent && chartGoal === 100
-        ? "Goal: Yes"
-        : `Goal: ${number(chartGoal)}${chartUnit ? ` ${chartUnit}` : ""}`
-      : "";
-  const heatmapMonths = useMemo(() => {
-    const groups: {
-      month: string;
-      pad: number;
-      days: typeof dailySeries;
-    }[] = [];
-    for (const point of dailySeries) {
-      const month = point.date.slice(0, 7);
-      let group = groups[groups.length - 1];
-      if (!group || group.month !== month) {
-        const pad =
-          (new Date(`${point.date}T12:00:00Z`).getUTCDay() + 6) % 7;
-        group = { month, pad, days: [] };
-        groups.push(group);
+  const chartGoal = useMemo(
+    () => computeChartGoal(selected, grouping),
+    [selected, grouping],
+  );
+  const chartYDomain = useMemo<[number, number]>(
+    () => computeChartYDomain(series, chartGoal, isYesNoPercent, isYesNoBinary),
+    [series, chartGoal, isYesNoPercent, isYesNoBinary],
+  );
+  const chartYTicks = useMemo(
+    () => (isYesNoPercent ? [0, 100] : isYesNoBinary ? [0, 1] : undefined),
+    [isYesNoPercent, isYesNoBinary],
+  );
+  const goalLabelText = useMemo(
+    () => formatGoalLabel(chartGoal, isYesNoPercent, chartUnit),
+    [chartGoal, isYesNoPercent, chartUnit],
+  );
+  const heatmapMonths = useMemo(
+    () => buildHeatmapMonths(dailySeries),
+    [dailySeries],
+  );
+  const scatterData = useMemo(
+    () => buildScatterData(selectedEntries, timezone),
+    [selectedEntries, timezone],
+  );
+  const distribution = useMemo(
+    () => buildDistribution(selectedEntries),
+    [selectedEntries],
+  );
+  const editorHasEntries = useMemo(
+    () =>
+      editor?.metric
+        ? entries.some((e) => e.metric_id === editor.metric?.id)
+        : false,
+    [editor, entries],
+  );
+  const entryEditorData = useMemo(() => {
+    if (!entryEditor) return null;
+    const liveMetric =
+      metrics.find((m) => m.id === entryEditor.metric.id) ||
+      entryEditor.metric;
+    const liveStats = statsByMetric.get(liveMetric.id);
+    const normalized = normalizeMetricEntries(liveMetric, entries);
+    let latestEntry: MetricEntry | undefined;
+    let latestTs = -Infinity;
+    for (const e of normalized) {
+      const ts = Date.parse(entryTimestamp(e));
+      if (ts > latestTs) {
+        latestTs = ts;
+        latestEntry = e;
       }
-      group.days.push(point);
     }
-    return groups;
-  }, [dailySeries]);
-  const scatterData = useMemo(() => {
-    const formatter = getScatterFormatter(timezone);
-    return selectedEntries.map((e) => {
-      const date = new Date(entryTimestamp(e));
-      if (!Number.isFinite(date.getTime())) {
-        return { hour: 0, value: e.value };
-      }
-      const parts = formatter.formatToParts(date);
-      const hourPart = Number(
-        parts.find((p) => p.type === "hour")?.value || 0,
-      );
-      const minutePart = Number(
-        parts.find((p) => p.type === "minute")?.value || 0,
-      );
-      return {
-        hour: hourPart + minutePart / 60,
-        value: e.value,
-      };
-    });
-  }, [selectedEntries, timezone]);
-  const distribution = useMemo(() => {
-    if (!selectedEntries.length) return [];
-    const values = selectedEntries.map((e) => e.value),
-      low = Math.min(...values),
-      high = Math.max(...values);
-    const step = (high - low) / 5 || 1;
-    return Array.from({ length: high === low ? 1 : 5 }, (_, i) => ({
-      name:
-        high === low
-          ? number(low)
-          : `${number(low + i * step)}–${number(low + (i + 1) * step)}`,
-      count: values.filter(
-        (v) =>
-          v >= low + i * step &&
-          (i === 4 || high === low ? v <= high : v < low + (i + 1) * step),
-      ).length,
-    }));
-  }, [selectedEntries]);
+    return {
+      liveMetric,
+      currentValue:
+        liveMetric.frequency !== "daily"
+          ? (liveStats?.goalValue ?? liveStats?.value ?? null)
+          : (liveStats?.value ?? null),
+      targetValue: liveStats?.target ?? liveMetric.goal ?? null,
+      lastValue: latestEntry ? latestEntry.value : null,
+    };
+  }, [entryEditor, metrics, entries, statsByMetric]);
   function move(direction: number) {
     const d = new Date(`${anchor}T12:00:00Z`);
     if (period === "month") {
@@ -680,16 +1096,21 @@ export function TrackerPanel({
       defaultGroupingForRange("custom", daysInRange({ start: nextStart, end: value }).length),
     );
   }
-  const reachedCount = visible.filter(
-    (m) => statsByMetric.get(m.id)?.goalMet,
-  ).length;
-  const ringRatio = visible.length ? reachedCount / visible.length : 0;
-  const ringCircumference = 47.12;
-  const ringOffset = ringCircumference * (1 - ringRatio);
-  const totalEntries = visible.reduce(
-    (sum, m) => sum + (statsByMetric.get(m.id)?.count || 0),
-    0,
-  );
+  const { reachedCount, ringOffset, totalEntries } = useMemo(() => {
+    let reached = 0;
+    let total = 0;
+    for (const m of metrics) {
+      const st = statsByMetric.get(m.id);
+      if (st?.goalMet) reached++;
+      total += st?.count || 0;
+    }
+    const ratio = metrics.length ? reached / metrics.length : 0;
+    return {
+      reachedCount: reached,
+      ringOffset: RING_CIRCUMFERENCE * (1 - ratio),
+      totalEntries: total,
+    };
+  }, [metrics, statsByMetric]);
   const insights = useMemo(
     () => computeTrackerInsights(metrics, entries, tasks, timezone, now),
     [metrics, entries, tasks, timezone, now],
@@ -808,7 +1229,7 @@ export function TrackerPanel({
           <div className="tk-summary-bar" aria-live="polite">
             <div className="tk-summary-left">
               <svg
-                className={`tk-summary-ring ${visible.length > 0 && reachedCount === visible.length ? "is-complete" : ""}`}
+                className={`tk-summary-ring ${metrics.length > 0 && reachedCount === metrics.length ? "is-complete" : ""}`}
                 viewBox="0 0 20 20"
                 fill="none"
                 aria-hidden="true"
@@ -827,7 +1248,7 @@ export function TrackerPanel({
                   r="7.5"
                   strokeWidth="2.5"
                   strokeLinecap="round"
-                  strokeDasharray={ringCircumference}
+                  strokeDasharray={RING_CIRCUMFERENCE}
                   strokeDashoffset={ringOffset}
                 />
               </svg>
@@ -839,7 +1260,7 @@ export function TrackerPanel({
                     <strong>
                       <AnimatedNumber value={reachedCount} decimals={0} />
                     </strong>{" "}
-                    of <strong>{visible.length}</strong> targets reached
+                    of <strong>{metrics.length}</strong> targets reached
                   </>
                 )}
               </span>
@@ -930,170 +1351,18 @@ export function TrackerPanel({
               </div>
             )}
             <div className="tk-card" role="list">
-            {visible.map((m, rowIdx) => {
-              const s = statsByMetric.get(m.id)!;
-              const usesPeriodGoal =
-                m.frequency !== "daily" &&
-                s.goalValue !== null &&
-                s.goalValue !== s.value;
-              const displayValue =
-                m.aggregation === "streak"
-                  ? s.value
-                  : usesPeriodGoal
-                    ? s.goalValue
-                    : s.value;
-              const pct =
-                s.progress !== null
-                  ? Math.min(100, Math.max(0, Math.round(s.progress)))
-                  : (s.value ?? 0) > 0
-                    ? 100
-                    : 0;
-              const goalMet = s.goalMet;
-              const isProrated =
-                s.isPartialPeriod &&
-                s.fullTarget !== null &&
-                s.target !== null &&
-                s.fullTarget !== s.target;
-              const periodStatus = isFutureRange
-                ? "Upcoming"
-                : isProrated
-                  ? `Day ${s.elapsedDays}/${s.totalDays} · ${number(s.fullTarget)} ${metricUnit(m)} full`
-                  : s.isPartialPeriod
-                    ? m.aggregation === "streak" && s.totalPeriods > s.periods
-                      ? `Day ${s.elapsedDays}/${s.totalDays} · ${s.totalPeriods} ${frequencyLabels[m.frequency]}s full`
-                      : `Day ${s.elapsedDays}/${s.totalDays}`
-                    : s.totalDays > 1 && s.target !== null
-                      ? "Full period"
-                      : "";
-              const subtitle = [
-                m.category || typeLabels[m.type],
-                m.aggregation !== "sum" ? aggregationLabels[m.aggregation] : "",
-                usesPeriodGoal
-                  ? `${frequencyLabels[m.frequency]} goal`
-                  : "",
-                periodStatus,
-              ]
-                .filter(Boolean)
-                .join(" · ");
-              const isStreakSegmented =
-                m.aggregation === "streak" && s.periods > 1;
-              const metCount = Math.round((s.goalCompletion / 100) * s.periods);
-              const segCount = Math.min(7, s.periods);
-              const segFilled = Math.round((s.goalCompletion / 100) * segCount);
-              return (
-                <div
-                  key={m.id}
-                  role="listitem"
-                  style={staggerStyle(rowIdx)}
-                  className={`tk-row tk-row-stagger ${goalMet ? "is-reached" : ""} ${isMetricPinned(m) ? "is-featured" : ""} ${selected?.id === m.id && detailOpen ? "is-selected" : ""}`}
-                >
-                  <button
-                    type="button"
-                    className="tk-row-trigger"
-                    onClick={() => {
-                      setSelectedId(m.id);
-                      setDetailOpen(true);
-                    }}
-                    aria-pressed={detailOpen && selected?.id === m.id}
-                  >
-                    <span className="tk-glyph" aria-hidden="true">
-                      <TrackerIcon icon={m.icon} metric={m} size={16} />
-                    </span>
-                    <div className="tk-row-main">
-                      <div className="tk-row-top">
-                        <div className="tk-identity">
-                          <h3 className="tk-name">
-                            {m.title}
-                            {isMetricPinned(m) && (
-                              <Pin
-                                size={11}
-                                className="ledger-pin-icon"
-                                aria-label="Pinned to Today"
-                              />
-                            )}
-                          </h3>
-                          {subtitle && (
-                            <span className="tk-meta">{subtitle}</span>
-                          )}
-                        </div>
-                        <div className="tk-value tabular tabular-nums">
-                          {isStreakSegmented ? (
-                            <>
-                              <strong>
-                                <AnimatedNumber value={metCount} decimals={0} />
-                              </strong>
-                              <span> / {s.periods} {frequencyLabels[m.frequency]}s</span>
-                            </>
-                          ) : (
-                            <>
-                              <strong>
-                                <AnimatedNumber value={displayValue} />
-                              </strong>
-                              <span>
-                                {s.target !== null ? (
-                                  <>
-                                    {" / "}
-                                    <AnimatedNumber value={s.target} />
-                                  </>
-                                ) : (
-                                  ""
-                                )}{" "}
-                                {metricUnit(m)}
-                              </span>
-                            </>
-                          )}
-                          {isProrated && (
-                            <span className="tk-value-note">to date</span>
-                          )}
-                        </div>
-                      </div>
-                      {isStreakSegmented ? (
-                        <div
-                          className="tk-streak-track"
-                          style={{
-                            gridTemplateColumns: `repeat(${segCount}, 1fr)`,
-                          }}
-                          role="progressbar"
-                          aria-label={`${m.title} progress`}
-                          aria-valuenow={pct}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                        >
-                          {Array.from({ length: segCount }, (_, i) => (
-                            <span
-                              key={i}
-                              className={`tk-streak-seg ${i < segFilled ? "is-filled" : ""}`}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <div
-                          className="tk-progress-track"
-                          role="progressbar"
-                          aria-label={`${m.title} progress`}
-                          aria-valuenow={pct}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                        >
-                          <div
-                            className="tk-progress-fill"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    className="tk-btn-log"
-                    aria-label={`Log ${m.title}`}
-                    onClick={() => setEntryEditor({ metric: m, entry: null })}
-                  >
-                    <Plus size={17} strokeWidth={2.1} />
-                  </button>
-                </div>
-              );
-            })}
+            {metrics.map((m, rowIdx) => (
+              <TrackerMetricRow
+                key={m.id}
+                metric={m}
+                stats={statsByMetric.get(m.id)!}
+                rowIdx={rowIdx}
+                isSelected={detailOpen && selected?.id === m.id}
+                isFutureRange={isFutureRange}
+                onSelect={handleSelectMetric}
+                onLog={handleOpenEntryEditor}
+              />
+            ))}
             </div>
           </div>
           {detailOpen && selected && selectedStats && typeof document !== "undefined" && createPortal(
@@ -1368,342 +1637,39 @@ export function TrackerPanel({
                   date.
                 </p>
               ) : chart === "heatmap" ? (
-                <>
-                  <div
-                    className="tracker-heatmap-months"
-                    role="img"
-                    aria-label="Daily activity heatmap"
-                  >
-                    {heatmapMonths.map((group) => (
-                      <div className="tracker-heatmap-month" key={group.month}>
-                        {heatmapMonths.length > 1 && (
-                          <div className="tracker-heatmap-month-title">
-                            {dateLabel(group.month)}
-                          </div>
-                        )}
-                        <div className="tracker-heatmap">
-                          {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(
-                            (day) => (
-                              <span className="tracker-weekday" key={day}>
-                                {day}
-                              </span>
-                            ),
-                          )}
-                          {Array.from({ length: group.pad }, (_, i) => (
-                            <span aria-hidden="true" key={`pad-${i}`} />
-                          ))}
-                          {group.days.map((p) => (
-                            <div
-                              key={p.date}
-                              title={`${dateLabel(p.date, showYear)}: ${number(p.value)} ${metricUnit(selected)}`}
-                              style={{
-                                background:
-                                  p.value === null
-                                    ? "#eff1f5"
-                                    : `rgba(78, 102, 224, ${0.18 + (Math.max(0, p.value) / maxValue) * 0.82})`,
-                              }}
-                            >
-                              <span>{Number(p.date.slice(-2))}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="tracker-chart-note">
-                    Each square is a day. Darker squares indicate higher values;
-                    gray means no entry.
-                  </p>
-                </>
+                <TrackerHeatmap
+                  heatmapMonths={heatmapMonths}
+                  maxValue={maxValue}
+                  chartUnit={chartUnit}
+                  showYear={showYear}
+                />
               ) : chart === "timeline" ? (
-                <div className="tracker-timeline">
-                  {selectedEntries.map((e) => (
-                    <button
-                      key={e.id}
-                      onClick={() =>
-                        setEntryEditor({ metric: selected, entry: e })
-                      }
-                    >
-                      <span className="tracker-timeline-dot" />
-                      <time>{entryTime(entryTimestamp(e), timezone)}</time>
-                      {e.end_at && (
-                        <small>
-                          Started {entryTime(e.recorded_at, timezone)}
-                        </small>
-                      )}
-                      <strong>
-                        {selected.type === "yes_no"
-                          ? e.value
-                            ? "Yes"
-                            : "No"
-                          : `${number(e.value)} ${selected.unit}`}
-                      </strong>
-                      {e.notes && <small>{e.notes}</small>}
-                    </button>
-                  ))}
-                </div>
+                <TrackerTimeline
+                  metric={selected}
+                  entries={selectedEntries}
+                  timezone={timezone}
+                  onEditEntry={handleEditEntry}
+                />
               ) : (
-                <div className="tracker-chart">
-                  <ResponsiveContainer width="100%" height="100%">
-                    {chart === "line" ? (
-                      <AreaChart
-                        data={series}
-                        margin={{ top: 12, right: 10, left: 0, bottom: 2 }}
-                      >
-                        <defs>
-                          <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor={CHART_ACCENT} stopOpacity={0.24} />
-                            <stop offset="100%" stopColor={CHART_ACCENT} stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid
-                          stroke={CHART_GRID_STROKE}
-                          strokeDasharray="3 3"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="date"
-                          tickFormatter={(v) =>
-                            seriesBucketLabel(String(v), grouping, showYear)
-                          }
-                          tick={CHART_TICK_STYLE}
-                          axisLine={false}
-                          tickLine={false}
-                          minTickGap={28}
-                        />
-                        <YAxis
-                          width={46}
-                          domain={chartYDomain}
-                          ticks={chartYTicks}
-                          tickFormatter={chartYTickFormatter}
-                          tick={CHART_TICK_STYLE}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        {chartGoal !== null && (
-                          <ReferenceLine
-                            y={chartGoal}
-                            stroke="rgba(31, 30, 28, 0.34)"
-                            strokeDasharray="4 4"
-                            label={{
-                              value: goalLabelText,
-                              position: "insideTopRight",
-                              fill: "#78736A",
-                              fontSize: 10.5,
-                              fontWeight: 600,
-                            }}
-                          />
-                        )}
-                        <Tooltip
-                          cursor={{
-                            stroke: "rgba(31, 30, 28, 0.22)",
-                            strokeWidth: 1,
-                            strokeDasharray: "3 3",
-                          }}
-                          content={
-                            <TrackerChartTooltip
-                              unit={chartUnit}
-                              goal={chartGoal}
-                              isYesNo={Boolean(isYesNo)}
-                              isYesNoPercent={isYesNoPercent}
-                              grouping={grouping}
-                              includeYear={showYear}
-                            />
-                          }
-                        />
-                        <Area
-                          dataKey="value"
-                          name={selected.title}
-                          type="monotone"
-                          stroke={CHART_ACCENT}
-                          strokeWidth={2.5}
-                          fill={`url(#${areaGradId})`}
-                          dot={{
-                            r: 4,
-                            fill: CHART_ACCENT,
-                            stroke: "#FAF8F3",
-                            strokeWidth: 2,
-                          }}
-                          activeDot={{
-                            r: 6.5,
-                            fill: CHART_ACCENT,
-                            stroke: "#FAF8F3",
-                            strokeWidth: 2.5,
-                            style: {
-                              filter: "drop-shadow(0 0 6px rgba(37, 99, 235, 0.45))",
-                            },
-                          }}
-                          connectNulls={false}
-                          isAnimationActive={false}
-                        />
-                      </AreaChart>
-                    ) : chart === "bar" ? (
-                      <BarChart
-                        data={series}
-                        margin={{ top: 12, right: 10, left: 0, bottom: 2 }}
-                      >
-                        <CartesianGrid
-                          stroke={CHART_GRID_STROKE}
-                          strokeDasharray="3 3"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="date"
-                          tickFormatter={(v) =>
-                            seriesBucketLabel(String(v), grouping, showYear)
-                          }
-                          tick={CHART_TICK_STYLE}
-                          minTickGap={28}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <YAxis
-                          width={46}
-                          domain={chartYDomain}
-                          ticks={chartYTicks}
-                          tickFormatter={chartYTickFormatter}
-                          tick={CHART_TICK_STYLE}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        {chartGoal !== null && (
-                          <ReferenceLine
-                            y={chartGoal}
-                            stroke="rgba(31, 30, 28, 0.34)"
-                            strokeDasharray="4 4"
-                            label={{
-                              value: goalLabelText,
-                              position: "insideTopRight",
-                              fill: "#78736A",
-                              fontSize: 10.5,
-                              fontWeight: 600,
-                            }}
-                          />
-                        )}
-                        <Tooltip
-                          cursor={{ fill: "rgba(31, 30, 28, 0.05)" }}
-                          content={
-                            <TrackerChartTooltip
-                              unit={chartUnit}
-                              goal={chartGoal}
-                              isYesNo={Boolean(isYesNo)}
-                              isYesNoPercent={isYesNoPercent}
-                              grouping={grouping}
-                              includeYear={showYear}
-                            />
-                          }
-                        />
-                        <Bar
-                          dataKey="value"
-                          radius={[8, 8, 2, 2]}
-                          maxBarSize={32}
-                          isAnimationActive={false}
-                        >
-                          {series.map((point) => {
-                            const met =
-                              chartGoal === null ||
-                              (point.value !== null && point.value >= chartGoal);
-                            return (
-                              <Cell
-                                key={point.date}
-                                fill={met ? CHART_ACCENT : CHART_ACCENT_SOFT}
-                              />
-                            );
-                          })}
-                        </Bar>
-                      </BarChart>
-                    ) : chart === "scatter" ? (
-                      <ScatterChart margin={{ top: 12, right: 10, left: 0, bottom: 2 }}>
-                        <CartesianGrid
-                          stroke={CHART_GRID_STROKE}
-                          strokeDasharray="3 3"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="hour"
-                          type="number"
-                          domain={[0, 24]}
-                          name="Hour of day"
-                          tick={CHART_TICK_STYLE}
-                          axisLine={false}
-                          tickLine={false}
-                          tickFormatter={(v) => `${v}:00`}
-                        />
-                        <YAxis
-                          dataKey="value"
-                          type="number"
-                          name={selected.unit || "Value"}
-                          width={46}
-                          ticks={chartYTicks}
-                          tickFormatter={chartYTickFormatter}
-                          tick={CHART_TICK_STYLE}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <Tooltip
-                          cursor={{
-                            stroke: "rgba(31, 30, 28, 0.22)",
-                            strokeDasharray: "3 3",
-                          }}
-                          content={
-                            <TrackerSimpleTooltip
-                              mode="scatter"
-                              unit={chartUnit}
-                              isYesNo={Boolean(isYesNo)}
-                            />
-                          }
-                        />
-                        <Scatter
-                          data={scatterData}
-                          fill={CHART_ACCENT}
-                          isAnimationActive={false}
-                        />
-                      </ScatterChart>
-                    ) : (
-                      <BarChart
-                        data={distribution}
-                        margin={{ top: 12, right: 10, left: 0, bottom: 2 }}
-                      >
-                        <CartesianGrid
-                          stroke={CHART_GRID_STROKE}
-                          strokeDasharray="3 3"
-                          vertical={false}
-                        />
-                        <XAxis
-                          dataKey="name"
-                          tick={{ fontSize: 10.5, fill: "#78736A" }}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <YAxis
-                          allowDecimals={false}
-                          width={34}
-                          tick={CHART_TICK_STYLE}
-                          axisLine={false}
-                          tickLine={false}
-                        />
-                        <Tooltip
-                          cursor={{ fill: "rgba(31, 30, 28, 0.05)" }}
-                          content={
-                            <TrackerSimpleTooltip
-                              mode="distribution"
-                              unit={chartUnit}
-                              isYesNo={Boolean(isYesNo)}
-                            />
-                          }
-                        />
-                        <Bar
-                          dataKey="count"
-                          name="Entries"
-                          fill={CHART_ACCENT}
-                          radius={[8, 8, 2, 2]}
-                          maxBarSize={32}
-                          isAnimationActive={false}
-                        />
-                      </BarChart>
-                    )}
-                  </ResponsiveContainer>
-                </div>
+                <TrackerChart
+                  chart={chart}
+                  areaGradId={areaGradId}
+                  metricTitle={selected.title}
+                  metricUnitValue={selected.unit}
+                  chartUnit={chartUnit}
+                  series={series}
+                  scatterData={scatterData}
+                  distribution={distribution}
+                  grouping={grouping}
+                  showYear={showYear}
+                  chartGoal={chartGoal}
+                  chartYDomain={chartYDomain}
+                  chartYTicks={chartYTicks}
+                  isYesNo={Boolean(isYesNo)}
+                  isYesNoPercent={isYesNoPercent}
+                  isYesNoBinary={isYesNoBinary}
+                  goalLabelText={goalLabelText}
+                />
               )}
                   </div>
 
@@ -1781,51 +1747,40 @@ export function TrackerPanel({
           metric={
             metrics.find((m) => m.id === editor.metric?.id) || editor.metric
           }
-          hasEntries={entries.some((e) => e.metric_id === editor.metric?.id)}
+          existingMetrics={metrics}
+          hasEntries={editorHasEntries}
           preset={editor.preset}
-          onClose={() => setEditor(null)}
+          onClose={handleCloseEditor}
           onSaved={onChange}
         />
       )}
-      {entryEditor && (() => {
-        const liveMetric =
-          metrics.find((m) => m.id === entryEditor.metric.id) ||
-          entryEditor.metric;
-        const liveStats = statsByMetric.get(liveMetric.id);
-        const latestEntry = normalizeMetricEntries(liveMetric, entries).sort(
-          (a, b) =>
-            Date.parse(entryTimestamp(b)) - Date.parse(entryTimestamp(a)),
-        )[0];
-        return (
-          <EntryEditor
-            key={`${liveMetric.id}-${entryEditor.entry?.id || "new"}`}
-            metric={liveMetric}
-            entry={entryEditor.entry}
-            timezone={timezone}
-            currentValue={
-              liveMetric.frequency !== "daily"
-                ? (liveStats?.goalValue ?? liveStats?.value ?? null)
-                : (liveStats?.value ?? null)
-            }
-            targetValue={liveStats?.target ?? liveMetric.goal ?? null}
-            lastValue={latestEntry ? latestEntry.value : null}
-            onClose={() => setEntryEditor(null)}
-            onSaved={onChange}
-          />
-        );
-      })()}
+      {entryEditor && entryEditorData && (
+        <EntryEditor
+          key={`${entryEditorData.liveMetric.id}-${entryEditor.entry?.id || "new"}`}
+          metric={entryEditorData.liveMetric}
+          entry={entryEditor.entry}
+          timezone={timezone}
+          currentValue={entryEditorData.currentValue}
+          targetValue={entryEditorData.targetValue}
+          lastValue={entryEditorData.lastValue}
+          onClose={handleCloseEntryEditor}
+          onSaved={onChange}
+        />
+      )}
     </section>
   );
 }
 
 function MetricEditor({
   metric,
+  existingMetrics = [],
   hasEntries,
   preset,
   onClose,
   onSaved,
 }: {
   metric: Metric | null;
+  existingMetrics?: Metric[];
   hasEntries: boolean;
   preset?: MetricInput;
   onClose: () => void;
@@ -1926,6 +1881,17 @@ function MetricEditor({
           goalEdited.current,
         ),
       );
+      const normalizedTitle = payload.title.trim().toLowerCase();
+      const duplicate = existingMetrics.find(
+        (m) =>
+          m.id !== metric?.id && m.title.trim().toLowerCase() === normalizedTitle,
+      );
+      if (duplicate) {
+        const msg = `A tracker named "${duplicate.title.trim()}" already exists.`;
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
       await api(
         metric ? `metrics/${metric.id}` : "metrics",
         metric ? "PATCH" : "POST",

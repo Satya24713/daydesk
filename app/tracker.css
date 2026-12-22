@@ -2903,3 +2903,21 @@
     white-space: normal;
   }
 }
+
+/* Fitts's Law invisible hit-targets (zero visual shift) */
+.ts-close-btn,
+.entry-edit-btn {
+  position: relative;
+}
+
+.ts-close-btn::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.entry-edit-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}

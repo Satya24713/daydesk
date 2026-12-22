@@ -2,15 +2,20 @@
 
 import {
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type ChangeEvent,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
   type RefObject,
+  type UIEvent,
 } from "react";
 import {
   AlertCircle,
@@ -39,10 +44,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { formatDue } from "@/lib/dates";
-import { dayKey } from "@/lib/dates";
-import { trackingRange } from "@/lib/tracking";
-import { metricStats } from "@/lib/tracking";
+import { dayKey, formatDue } from "@/lib/dates";
 import { staggerStyle } from "@/lib/motion";
 import type { AiModelOption, ChatImagePayload } from "@/lib/client";
 import { smoothRevealIndex, type StreamChannel } from "@/lib/stream-channel";
@@ -171,13 +173,46 @@ function prioLabel(priority?: "high" | "normal" | "low") {
   return "Medium priority";
 }
 
+const NUMBER_FMT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const clockFormatters = new Map<string, Intl.DateTimeFormat>();
+const shortDateFormatters = new Map<string, Intl.DateTimeFormat>();
+const sessionDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getCachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  tz: string,
+  options: Intl.DateTimeFormatOptions,
+) {
+  let fmt = cache.get(tz);
+  if (!fmt) {
+    if (cache.size > 100) cache.clear();
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, ...options });
+    cache.set(tz, fmt);
+  }
+  return fmt;
+}
+
 function formatClock(iso: string, tz: string) {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return "";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
+  return getCachedFormatter(clockFormatters, tz, {
     hour: "numeric",
     minute: "2-digit",
+  }).format(d);
+}
+
+function formatShortDate(d: Date, tz: string) {
+  return getCachedFormatter(shortDateFormatters, tz, {
+    month: "short",
+    day: "numeric",
+  }).format(d);
+}
+
+function formatSessionDate(d: Date, tz: string) {
+  return getCachedFormatter(sessionDateFormatters, tz, {
+    weekday: "long",
+    month: "short",
+    day: "numeric",
   }).format(d);
 }
 
@@ -249,7 +284,7 @@ type AppliedReceiptListProps = {
   todayIso: string;
 };
 
-function AiThinkingIndicator({ label }: { label: string }) {
+const AiThinkingIndicator = memo(function AiThinkingIndicator({ label }: { label: string }) {
   return (
     <div className="typing-row" role="status" aria-live="polite">
       <span className="typing-dot" aria-hidden="true" />
@@ -258,9 +293,9 @@ function AiThinkingIndicator({ label }: { label: string }) {
       <span>{label}</span>
     </div>
   );
-}
+});
 
-function ReceiptGroupCard({
+const ReceiptGroupCard = memo(function ReceiptGroupCard({
   groupLabel,
   sharedTitle,
   isDelete,
@@ -321,9 +356,9 @@ function ReceiptGroupCard({
       )}
     </div>
   );
-}
+});
 
-function AppliedReceiptList({
+const AppliedReceiptList = memo(function AppliedReceiptList({
   actions,
   snapshots,
   data,
@@ -364,11 +399,7 @@ function AppliedReceiptList({
           const loggedDateObj = rawTs ? new Date(rawTs) : null;
           const loggedDate =
             loggedDateObj && Number.isFinite(loggedDateObj.getTime())
-              ? new Intl.DateTimeFormat("en-US", {
-                  timeZone: tz,
-                  month: "short",
-                  day: "numeric",
-                }).format(loggedDateObj)
+              ? formatShortDate(loggedDateObj, tz)
               : item.timestampText || "";
           const valueLabel =
             a.value !== undefined
@@ -376,7 +407,7 @@ function AppliedReceiptList({
                 ? a.value
                   ? "Yes"
                   : "No"
-                : `${new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(a.value)}${unit ? ` ${unit}` : ""}`
+                : `${NUMBER_FMT.format(a.value)}${unit ? ` ${unit}` : ""}`
               : item.valueText || "";
           const meta =
             [loggedDate, valueLabel].filter(Boolean).join(" · ") ||
@@ -428,7 +459,7 @@ function AppliedReceiptList({
       })}
     </div>
   );
-}
+});
 
 type PendingProposalCardProps = {
   messageId: string;
@@ -445,7 +476,7 @@ type PendingProposalCardProps = {
   onDismiss: (id: string) => void;
 };
 
-function PendingProposalCard({
+const PendingProposalCard = memo(function PendingProposalCard({
   messageId,
   actions,
   data,
@@ -460,32 +491,42 @@ function PendingProposalCard({
   onDismiss,
 }: PendingProposalCardProps) {
   const total = actions.length;
-  const selectedIndices = actions
-    .map((_, i) => i)
-    .filter((i) => !deselectedIndices?.has(i));
+  const {
+    selectedIndices,
+    hasAnyDelete,
+    brokenRefs,
+    brokenTargets,
+    referencedMetricIndices,
+  } = useMemo(() => {
+    const selected: number[] = [];
+    const broken = new Set<number>();
+    const targets = new Set<number>();
+    const referenced = new Set<number>();
+    let anyDelete = false;
+    actions.forEach((a, i) => {
+      const isSelected = !deselectedIndices?.has(i);
+      if (isSelected) selected.push(i);
+      if (a.type.endsWith("_delete")) anyDelete = true;
+      if (a.type === "metric_entry" && typeof a.metric_ref === "number") {
+        referenced.add(a.metric_ref);
+        if (isSelected && deselectedIndices?.has(a.metric_ref)) {
+          broken.add(i);
+          targets.add(a.metric_ref);
+        }
+      }
+    });
+    return {
+      selectedIndices: selected,
+      hasAnyDelete: anyDelete,
+      brokenRefs: broken,
+      brokenTargets: targets,
+      referencedMetricIndices: referenced,
+    };
+  }, [actions, deselectedIndices]);
   const selectedCount = selectedIndices.length;
   const isSingleDelete = total === 1 && actions[0].type.endsWith("_delete");
-  const hasAnyDelete = actions.some((a) => a.type.endsWith("_delete"));
-  const brokenRefs = new Set<number>();
-  const brokenTargets = new Set<number>();
-  actions.forEach((a, i) => {
-    if (
-      !deselectedIndices?.has(i) &&
-      a.type === "metric_entry" &&
-      typeof a.metric_ref === "number" &&
-      deselectedIndices?.has(a.metric_ref)
-    ) {
-      brokenRefs.add(i);
-      brokenTargets.add(a.metric_ref);
-    }
-  });
   const hasBrokenLink = brokenRefs.size > 0;
   const canApply = !isApplying && selectedCount > 0 && !hasBrokenLink;
-  const referencedMetricIndices = new Set(
-    actions
-      .filter((a) => a.type === "metric_entry" && typeof a.metric_ref === "number")
-      .map((a) => a.metric_ref as number),
-  );
   const railColor = hasBrokenLink ? "#d97706" : "#93c5fd";
 
   return (
@@ -950,7 +991,7 @@ function PendingProposalCard({
       </div>
     </section>
   );
-}
+});
 
 type ChatMessageItemProps = {
   message: Message;
@@ -1133,6 +1174,18 @@ const ChatMessageItem = memo(function ChatMessageItem({
   );
 });
 
+const ChatThreadRow = memo(function ChatThreadRow(
+  props: ChatMessageItemProps & { thinkingText?: string },
+) {
+  const { thinkingText, ...itemProps } = props;
+  return (
+    <div className="msg-group-wrap">
+      {thinkingText && <ThinkingBlock text={thinkingText} />}
+      <ChatMessageItem {...itemProps} />
+    </div>
+  );
+});
+
 export type ChatDrawerProps = {
   closing: boolean;
   data: AppData | null;
@@ -1204,7 +1257,7 @@ export type ChatDrawerProps = {
   onToggleDismissProposal: (id: string) => void;
 };
 
-function ThinkingBlock({
+const ThinkingBlock = memo(function ThinkingBlock({
   text,
   streaming = false,
   defaultOpen = false,
@@ -1259,7 +1312,7 @@ function ThinkingBlock({
       </div>
     </div>
   );
-}
+});
 
 // Smoothly reveals incoming text at ~100 chars/sec with adaptive catch-up and subtle fade-in.
 function FluidStreamingText({
@@ -1469,7 +1522,6 @@ export function ChatDrawer({
   now,
   recovery,
   chatMessages,
-  pendingChat,
   lastAssistantId,
   streamingReplyId,
   aiBusy,
@@ -1534,13 +1586,123 @@ export function ChatDrawer({
   const modelWrapRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
 
-  const activeModel = models.find((m) => m.id === selectedModel);
+  const activeModel = useMemo(
+    () => models.find((m) => m.id === selectedModel),
+    [models, selectedModel],
+  );
   const isAutoModel = selectedModel === "auto" || !activeModel;
   const activeModelLabel = isAutoModel ? "Auto" : activeModel.name;
-  const supportsImages = isAutoModel
-    ? models.length === 0 || models.some((m) => m.supportsImages)
-    : activeModel.supportsImages;
+  const supportsImages = useMemo(
+    () =>
+      isAutoModel
+        ? models.length === 0 || models.some((m) => m.supportsImages)
+        : activeModel.supportsImages,
+    [isAutoModel, models, activeModel],
+  );
   const imagesBlocked = attachedImages.length > 0 && !supportsImages;
+
+  const allModelsOptions = useMemo(
+    () => [
+      {
+        value: "auto",
+        label: "Auto (Recommended)",
+        description: "Best available model + fallback",
+      },
+      ...(selectedModel !== "auto" &&
+      !models.some((m) => m.id === selectedModel)
+        ? [{ value: selectedModel, label: selectedModel }]
+        : []),
+      ...models.map((m) => ({
+        value: m.id,
+        label: `${m.name} (${m.supportsImages ? "Vision" : "Text"})`,
+        description: m.id,
+      })),
+    ],
+    [models, selectedModel],
+  );
+
+  const attachedMemoryIdSet = useMemo(
+    () => new Set(attachedMemories),
+    [attachedMemories],
+  );
+  const attachedMemoryItems = useMemo(
+    () =>
+      data?.memories?.filter((memory) => attachedMemoryIdSet.has(memory.id)) || [],
+    [data?.memories, attachedMemoryIdSet],
+  );
+
+  const handleBackdropClick = useCallback(
+    (e: ReactMouseEvent<HTMLDivElement>) => {
+      if (e.target === e.currentTarget) onClose();
+    },
+    [onClose],
+  );
+  const handleChatScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>) => {
+      const node = e.currentTarget;
+      followChatRef.current =
+        node.scrollHeight - node.scrollTop - node.clientHeight < 90;
+    },
+    [followChatRef],
+  );
+  const handleToggleModelPicker = useCallback(
+    () => setModelPicker((open) => !open),
+    [],
+  );
+  const handleCloseModelPicker = useCallback(() => setModelPicker(false), []);
+  const handleSelectAutoModel = useCallback(() => {
+    onSelectModel("auto");
+    setModelPicker(false);
+  }, [onSelectModel]);
+  const handleOpenAllModels = useCallback(() => {
+    setModelPicker(false);
+    setAllModelsSheetOpen(true);
+  }, []);
+  const handleSelectModelChange = useCallback(
+    (val: string) => onSelectModel(val),
+    [onSelectModel],
+  );
+  const handleOpenModelSettings = useCallback(
+    () => onOpenSettings("model"),
+    [onOpenSettings],
+  );
+  const handleOpenMemoriesSettings = useCallback(() => {
+    setMemoryPicker(false);
+    onOpenSettings("memories");
+  }, [onOpenSettings]);
+  const handleToggleMemoryPicker = useCallback(
+    () => setMemoryPicker((open) => !open),
+    [],
+  );
+  const handleComposerFocus = useCallback(() => setMemoryPicker(false), []);
+  const handleComposerChange = useCallback(
+    (e: ChangeEvent<HTMLTextAreaElement>) => {
+      setMemoryPicker(false);
+      onPromptChange(e.target.value);
+    },
+    [onPromptChange],
+  );
+  const handleComposerKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+      if (
+        e.key === "Enter" &&
+        !e.shiftKey &&
+        !e.nativeEvent.isComposing
+      ) {
+        e.preventDefault();
+        onSendPrompt();
+      }
+    },
+    [onSendPrompt],
+  );
+  const handleImageInputChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files?.length) onAddImages(e.target.files);
+      e.target.value = "";
+    },
+    [onAddImages],
+  );
+  const handleStopPrompt = useCallback(() => onStopPrompt?.(), [onStopPrompt]);
 
   useEffect(() => {
     if (!modelPicker) return;
@@ -1591,7 +1753,7 @@ export function ChatDrawer({
     el.style.height = `${Math.min(120, el.scrollHeight)}px`;
   }, [prompt, promptRef]);
 
-  const todayIso = dayKey(now, tz);
+  const todayIso = useMemo(() => dayKey(now, tz), [now, tz]);
   const viewLabel =
     view === "today"
       ? "Today"
@@ -1602,98 +1764,112 @@ export function ChatDrawer({
           : "Journal";
   const trackerCount = data?.metrics?.length || 0;
   const memoryCount = data?.memories?.length || 0;
-  const openTasks = (data?.tasks || []).filter((t) => !t.done);
-  const unscheduledOpenCount = openTasks.filter((t) => !t.due_at).length;
-  const datedUpcomingCount = openTasks.filter((t) => {
-    if (!t.due_at) return false;
-    const d = dayKey(t.due_at, tz);
-    return calendarDate ? d === calendarDate : d >= todayIso;
-  }).length;
-  const openCountLabel =
-    view === "upcoming"
-      ? unscheduledOpenCount > 0
-        ? `${datedUpcomingCount} dated · ${unscheduledOpenCount} unscheduled`
-        : `${datedUpcomingCount} open`
-      : `${pending} open`;
-  const sessionDateLabel = new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
-    weekday: "long",
-    month: "short",
-    day: "numeric",
-  }).format(now);
+  const openCountLabel = useMemo(() => {
+    if (view !== "upcoming") return `${pending} open`;
+    const openTasks = (data?.tasks || []).filter((t) => !t.done);
+    const unscheduledOpenCount = openTasks.filter((t) => !t.due_at).length;
+    const datedUpcomingCount = openTasks.filter((t) => {
+      if (!t.due_at) return false;
+      const d = dayKey(t.due_at, tz);
+      return calendarDate ? d === calendarDate : d >= todayIso;
+    }).length;
+    return unscheduledOpenCount > 0
+      ? `${datedUpcomingCount} dated · ${unscheduledOpenCount} unscheduled`
+      : `${datedUpcomingCount} open`;
+  }, [view, pending, data?.tasks, tz, calendarDate, todayIso]);
+  const sessionDateLabel = useMemo(() => formatSessionDate(now, tz), [now, tz]);
 
-  const starterItems =
-    view === "upcoming"
-      ? [
-          {
-            icon: CalendarDays,
-            label: "Prepare for upcoming exam",
-            prompt: "I have a test coming up. Help me make a preparation plan.",
-          },
-          {
-            icon: Sun,
-            label: "Spot schedule conflicts",
-            prompt: "Review my upcoming tasks with their times and flag any overlaps or busy days.",
-          },
-          {
-            icon: BookOpen,
-            label: "Sort unscheduled tasks",
-            prompt: "Look at my unscheduled tasks and suggest realistic times for the next few days.",
-          },
-        ]
-      : view === "tracker"
+  const threadRows = useMemo(() => {
+    const rows: { message: Message; previousUserContent: string | null }[] = [];
+    let lastUserContent: string | null = null;
+    for (const m of chatMessages) {
+      if (m.role === "user") {
+        lastUserContent = m.content;
+      }
+      if (aiBusy && m.id === streamingReplyId) continue;
+      rows.push({
+        message: m,
+        previousUserContent: m.role === "assistant" ? lastUserContent : null,
+      });
+    }
+    return rows;
+  }, [chatMessages, aiBusy, streamingReplyId]);
+
+  const starterItems = useMemo(
+    () =>
+      view === "upcoming"
         ? [
             {
-              icon: ChartNoAxesCombined,
-              label: "How are my trackers doing?",
-              prompt: "Summarize my water, sleep, focus, and habit progress for today and this week.",
+              icon: CalendarDays,
+              label: "Prepare for upcoming exam",
+              prompt: "I have a test coming up. Help me make a preparation plan.",
             },
             {
-              icon: Sparkles,
-              label: "Log 500 ml water",
-              prompt: "Log 500 ml of water right now.",
+              icon: Sun,
+              label: "Spot schedule conflicts",
+              prompt: "Review my upcoming tasks with their times and flag any overlaps or busy days.",
             },
             {
-              icon: Plus,
-              label: "Create a daily habit tracker",
-              prompt: "Help me set up a new daily habit tracker with a fitting icon and pin it to Today.",
+              icon: BookOpen,
+              label: "Sort unscheduled tasks",
+              prompt: "Look at my unscheduled tasks and suggest realistic times for the next few days.",
             },
           ]
-        : view === "journal"
+        : view === "tracker"
           ? [
               {
-                icon: BookOpen,
-                label: "Untangle a brain dump",
-                prompt: "I have a lot on my mind. Help me sort through it, one question at a time.",
+                icon: ChartNoAxesCombined,
+                label: "How are my trackers doing?",
+                prompt: "Summarize my water, sleep, focus, and habit progress for today and this week.",
               },
               {
                 icon: Sparkles,
-                label: "Reflect on recent entries",
-                prompt: "Look at my recent journal entries and highlight one pattern and one small next step.",
+                label: "Log 500 ml water",
+                prompt: "Log 500 ml of water right now.",
               },
               {
-                icon: Check,
-                label: "Turn notes into tasks",
-                prompt: "Review my latest journal entry and propose actionable tasks without duplicating existing ones.",
+                icon: Plus,
+                label: "Create a daily habit tracker",
+                prompt: "Help me set up a new daily habit tracker with a fitting icon and pin it to Today.",
               },
             ]
-          : [
-              {
-                icon: Sun,
-                label: "Plan today realistically",
-                prompt: "Help me choose a realistic plan for today using my current tasks and their times.",
-              },
-              {
-                icon: ChartNoAxesCombined,
-                label: "Check today's progress",
-                prompt: "Give me a quick snapshot of today's tasks, overdue items, and pinned habits.",
-              },
-              {
-                icon: BookOpen,
-                label: "Untangle a brain dump",
-                prompt: "I have a lot on my mind. Help me sort through it, one question at a time.",
-              },
-            ];
+          : view === "journal"
+            ? [
+                {
+                  icon: BookOpen,
+                  label: "Untangle a brain dump",
+                  prompt: "I have a lot on my mind. Help me sort through it, one question at a time.",
+                },
+                {
+                  icon: Sparkles,
+                  label: "Reflect on recent entries",
+                  prompt: "Look at my recent journal entries and highlight one pattern and one small next step.",
+                },
+                {
+                  icon: Check,
+                  label: "Turn notes into tasks",
+                  prompt: "Review my latest journal entry and propose actionable tasks without duplicating existing ones.",
+                },
+              ]
+            : [
+                {
+                  icon: Sun,
+                  label: "Plan today realistically",
+                  prompt: "Help me choose a realistic plan for today using my current tasks and their times.",
+                },
+                {
+                  icon: ChartNoAxesCombined,
+                  label: "Check today's progress",
+                  prompt: "Give me a quick snapshot of today's tasks, overdue items, and pinned habits.",
+                },
+                {
+                  icon: BookOpen,
+                  label: "Untangle a brain dump",
+                  prompt: "I have a lot on my mind. Help me sort through it, one question at a time.",
+                },
+              ],
+    [view],
+  );
 
   return (
     <div
@@ -1702,9 +1878,7 @@ export function ChatDrawer({
       aria-modal="true"
       aria-labelledby="aiDrawerTitle"
       data-closing={closing ? "true" : undefined}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClick={handleBackdropClick}
     >
       <aside
         className="ai-drawer"
@@ -1724,7 +1898,7 @@ export function ChatDrawer({
                 aria-haspopup="listbox"
                 aria-expanded={modelPicker}
                 aria-label={`Choose AI model. Current: ${activeModelLabel}`}
-                onClick={() => setModelPicker((open) => !open)}
+                onClick={handleToggleModelPicker}
               >
                 <span className="model-trigger-label">{activeModelLabel}</span>
                 <ChevronDown size={14} strokeWidth={2.2} className="model-trigger-chevron" aria-hidden="true" />
@@ -1737,10 +1911,7 @@ export function ChatDrawer({
                     role="option"
                     aria-selected={isAutoModel}
                     className={`model-pop-item ${isAutoModel ? "is-selected" : ""}`}
-                    onClick={() => {
-                      onSelectModel("auto");
-                      setModelPicker(false);
-                    }}
+                    onClick={handleSelectAutoModel}
                   >
                     <span className="model-pop-copy">
                       <span className="model-pop-name">Auto (Recommended)</span>
@@ -1757,7 +1928,7 @@ export function ChatDrawer({
                       role="option"
                       aria-selected={true}
                       className="model-pop-item is-selected"
-                      onClick={() => setModelPicker(false)}
+                      onClick={handleCloseModelPicker}
                     >
                       <span className="model-pop-copy">
                         <span className="model-pop-name">
@@ -1778,10 +1949,7 @@ export function ChatDrawer({
                   <button
                     type="button"
                     className="model-pop-item"
-                    onClick={() => {
-                      setModelPicker(false);
-                      setAllModelsSheetOpen(true);
-                    }}
+                    onClick={handleOpenAllModels}
                   >
                     <span className="model-pop-copy">
                       <span className="model-pop-name">All models…</span>
@@ -1799,23 +1967,8 @@ export function ChatDrawer({
                 searchable={true}
                 searchPlaceholder="Search models…"
                 value={selectedModel}
-                onChange={(val) => onSelectModel(val)}
-                options={[
-                  {
-                    value: "auto",
-                    label: "Auto (Recommended)",
-                    description: "Best available model + fallback",
-                  },
-                  ...(selectedModel !== "auto" &&
-                  !models.some((m) => m.id === selectedModel)
-                    ? [{ value: selectedModel, label: selectedModel }]
-                    : []),
-                  ...models.map((m) => ({
-                    value: m.id,
-                    label: `${m.name} (${m.supportsImages ? "Vision" : "Text"})`,
-                    description: m.id,
-                  })),
-                ]}
+                onChange={handleSelectModelChange}
+                options={allModelsOptions}
               />
               <p className="header-context tabular">
                 <strong>{viewLabel}</strong>
@@ -1891,11 +2044,7 @@ export function ChatDrawer({
         <div
           className="chat-main"
           ref={chatScrollRef}
-          onScroll={(e) => {
-            const node = e.currentTarget;
-            followChatRef.current =
-              node.scrollHeight - node.scrollTop - node.clientHeight < 90;
-          }}
+          onScroll={handleChatScroll}
         >
           {!chatMessages.length ? (
             <section className="empty-state" aria-label="Start conversation">
@@ -1933,52 +2082,39 @@ export function ChatDrawer({
                 {sessionDateLabel} · {tz}
               </div>
               <div className="thread">
-                {chatMessages.map((m, idx) => {
-                  if (aiBusy && m.id === streamingReplyId) {
-                    return null;
-                  }
-                  let previousUserContent: string | null = null;
-                  if (m.role === "assistant") {
-                    for (let j = idx - 1; j >= 0; j--) {
-                      if (chatMessages[j].role === "user") {
-                        previousUserContent = chatMessages[j].content;
-                        break;
-                      }
+                {threadRows.map(({ message: m, previousUserContent }) => (
+                  <ChatThreadRow
+                    key={m.id}
+                    thinkingText={
+                      m.role === "assistant"
+                        ? m.thinking || thinkingByMessageId[m.id] || undefined
+                        : undefined
                     }
-                  }
-                  return (
-                    <div key={m.id} className="msg-group-wrap">
-                      {m.role === "assistant" && (m.thinking || thinkingByMessageId[m.id]) && (
-                        <ThinkingBlock text={(m.thinking || thinkingByMessageId[m.id])!} />
-                      )}
-                      <ChatMessageItem
-                        message={m}
-                        previousUserContent={previousUserContent}
-                        data={data}
-                        tagColorMap={tagColorMap}
-                        tz={tz}
-                        todayIso={todayIso}
-                        isStreaming={false}
-                        isApplying={busyIds.has(m.id)}
-                        isLastAssistant={m.id === lastAssistantId}
-                        aiBusy={aiBusy}
-                        aiConfigured={!!data?.aiConfigured}
-                        animateEnter={liveMessageIds.has(m.id)}
-                        animateProposal={liveProposalIds.has(m.id)}
-                        isCopied={copiedId === m.id}
-                        isRegenerating={regenId === m.id}
-                        isDismissed={dismissedProposals.has(m.id)}
-                        deselectedIndices={deselectedActions[m.id]}
-                        actionSnapshots={appliedSnapshots[m.id]}
-                        onCopy={onCopy}
-                        onRegenerate={onRegenerate}
-                        onApplyProposal={onApplyProposal}
-                        onToggleActionIndex={onToggleActionIndex}
-                        onToggleDismissProposal={onToggleDismissProposal}
-                      />
-                    </div>
-                  );
-                })}
+                    message={m}
+                    previousUserContent={previousUserContent}
+                    data={m.proposal?.length ? data : null}
+                    tagColorMap={tagColorMap}
+                    tz={tz}
+                    todayIso={todayIso}
+                    isStreaming={false}
+                    isApplying={busyIds.has(m.id)}
+                    isLastAssistant={m.id === lastAssistantId}
+                    aiBusy={aiBusy}
+                    aiConfigured={!!data?.aiConfigured}
+                    animateEnter={liveMessageIds.has(m.id)}
+                    animateProposal={liveProposalIds.has(m.id)}
+                    isCopied={copiedId === m.id}
+                    isRegenerating={regenId === m.id}
+                    isDismissed={dismissedProposals.has(m.id)}
+                    deselectedIndices={deselectedActions[m.id]}
+                    actionSnapshots={appliedSnapshots[m.id]}
+                    onCopy={onCopy}
+                    onRegenerate={onRegenerate}
+                    onApplyProposal={onApplyProposal}
+                    onToggleActionIndex={onToggleActionIndex}
+                    onToggleDismissProposal={onToggleDismissProposal}
+                  />
+                ))}
               </div>
             </>
           )}
@@ -2000,7 +2136,7 @@ export function ChatDrawer({
                 type="button"
                 className="connect-notice"
                 style={{ marginBottom: "4px" }}
-                onClick={() => onOpenSettings("model")}
+                onClick={handleOpenModelSettings}
               >
                 <Link2 size={15} />
                 <span>Connect Gemini to start planning</span>
@@ -2063,17 +2199,14 @@ export function ChatDrawer({
                   <button
                     type="button"
                     className="mem-pop-manage"
-                    onClick={() => {
-                      setMemoryPicker(false);
-                      onOpenSettings("memories");
-                    }}
+                    onClick={handleOpenMemoriesSettings}
                   >
                     Manage
                   </button>
                 </div>
                 {data?.memories?.length ? (
                   data.memories.map((memory) => {
-                    const checked = attachedMemories.includes(memory.id);
+                    const checked = attachedMemoryIdSet.has(memory.id);
                     const disabled =
                       !checked && attachedMemories.length >= MAX_ATTACHED_MEMORIES;
                     return (
@@ -2111,10 +2244,7 @@ export function ChatDrawer({
               multiple
               className="sr-only"
               aria-label="Choose photos to attach"
-              onChange={(e) => {
-                if (e.target.files?.length) onAddImages(e.target.files);
-                e.target.value = "";
-              }}
+              onChange={handleImageInputChange}
             />
 
             {voiceSurface === "inline" ? (
@@ -2143,9 +2273,7 @@ export function ChatDrawer({
                       </button>
                     </span>
                   ))}
-                  {data?.memories
-                    ?.filter((memory) => attachedMemories.includes(memory.id))
-                    .map((memory) => (
+                  {attachedMemoryItems.map((memory) => (
                       <span key={memory.id} className="mem-chip">
                         <FileText size={12} strokeWidth={2} aria-hidden="true" />
                         <span>{memory.title}</span>
@@ -2167,25 +2295,13 @@ export function ChatDrawer({
                 ref={promptRef}
                 className="composer-input"
                 value={prompt}
-                onFocus={() => setMemoryPicker(false)}
-                onChange={(e) => {
-                  setMemoryPicker(false);
-                  onPromptChange(e.target.value);
-                }}
+                onFocus={handleComposerFocus}
+                onChange={handleComposerChange}
                 maxLength={6000}
                 rows={1}
                 placeholder="Message AI companion…"
                 aria-label="Message AI companion"
-                onKeyDown={(e) => {
-                  if (
-                    e.key === "Enter" &&
-                    !e.shiftKey &&
-                    !e.nativeEvent.isComposing
-                  ) {
-                    e.preventDefault();
-                    onSendPrompt();
-                  }
-                }}
+                onKeyDown={handleComposerKeyDown}
               />
 
               <div className="composer-row">
@@ -2195,7 +2311,7 @@ export function ChatDrawer({
                     className="attach-btn"
                     aria-label="Attach memory"
                     aria-expanded={memoryPicker}
-                    onClick={() => setMemoryPicker((open) => !open)}
+                    onClick={handleToggleMemoryPicker}
                   >
                     <Plus size={16} strokeWidth={2} aria-hidden="true" />
                   </button>
@@ -2228,7 +2344,7 @@ export function ChatDrawer({
                   <button
                     type="button"
                     className="send-btn"
-                    onClick={() => onStopPrompt?.()}
+                    onClick={handleStopPrompt}
                     aria-label="Stop generating"
                   >
                     <Square size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
