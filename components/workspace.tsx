@@ -193,7 +193,7 @@ export default function Workspace() {
   const catCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const sendPromptTextRef = useRef<
-    (rawText: string, options?: { memoryIds?: string[] }) => Promise<void>
+    (rawText: string, options?: { memoryIds?: string[]; isResend?: boolean }) => Promise<void>
   >(async () => {});
   const followChat = useRef(true);
   const chatScroll = useRef<HTMLDivElement>(null);
@@ -1375,11 +1375,12 @@ export default function Workspace() {
 
   async function sendPromptText(
     rawText: string,
-    options?: { memoryIds?: string[] },
+    options?: { memoryIds?: string[]; isResend?: boolean },
   ) {
+    const isResend = !!options?.isResend;
     const trimmed = rawText.trim();
-    const prevAttachedImages = attachedImages;
-    const prevAttachedMemories = attachedMemories;
+    const prevAttachedImages = isResend ? [] : attachedImages;
+    const prevAttachedMemories = isResend ? [] : attachedMemories;
     const imagesToSend = prevAttachedImages.map(({ mimeType, data: imgData }) => ({
       mimeType,
       data: imgData,
@@ -1409,13 +1410,17 @@ export default function Workspace() {
     setAiBusy(true);
     setAiProgress(false);
     setAiError("");
-    setPrompt("");
-    setAttachedImages([]);
-    setAttachedMemories([]);
+    if (!isResend) {
+      setPrompt("");
+      setAttachedImages([]);
+      setAttachedMemories([]);
+    }
     followChat.current = true;
     const isCurrent = () =>
       aiAbortRef.current === controller && !controller.signal.aborted;
-    const sourceMemoryIds = options?.memoryIds ?? prevAttachedMemories;
+    const sourceMemoryIds = isResend
+      ? (options?.memoryIds ?? [])
+      : (options?.memoryIds ?? prevAttachedMemories);
     const validMemoryIds = sourceMemoryIds
       .filter((id) => data.memories?.some((m) => m.id === id))
       .slice(0, MAX_ATTACHED_MEMORIES);
@@ -1618,10 +1623,10 @@ export default function Workspace() {
         if (idx === -1) return current;
         return { ...current, messages: current.messages.slice(0, idx) };
       });
-      void sendPromptTextRef.current(
-        userText,
-        memoryIds?.length ? { memoryIds } : undefined,
-      );
+      void sendPromptTextRef.current(userText, {
+        isResend: true,
+        memoryIds: memoryIds ?? [],
+      });
     },
     [data?.messages],
   );
@@ -1648,10 +1653,10 @@ export default function Workspace() {
         if (idx === -1) return current;
         return { ...current, messages: current.messages.slice(0, idx) };
       });
-      void sendPromptTextRef.current(
-        trimmed,
-        memoryIds?.length ? { memoryIds } : undefined,
-      );
+      void sendPromptTextRef.current(trimmed, {
+        isResend: true,
+        memoryIds: memoryIds ?? [],
+      });
     },
     [data?.messages],
   );

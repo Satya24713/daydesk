@@ -5,6 +5,14 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.2] - 2026-12-23
+
+**Isolate chat retry/edit resends from composer state and show tracker unlink cue in pending proposals.**
+
+### Fixed
+- **Chat resend isolation:** Retry/regenerate and edited message resends now pass `isResend: true` so they no longer pick up or clear unrelated composer draft text, attached images, or attached memories.
+- **Pending proposal unlink cue:** `PendingProposalCard` now displays `Unlink tracker` when a `task_update` proposal clears `metric_id` (`""`).
+
 ## [2.5.1] - 2026-12-23
 
 ### Fixed

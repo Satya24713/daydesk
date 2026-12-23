@@ -695,13 +695,15 @@ const PendingProposalCard = memo(function PendingProposalCard({
                     ) : (
                       `${newDue}${isDel && taskTag ? ` · ${taskTag}` : ""}`
                     )}
-                    {linkedMetric && (
+                    {linkedMetric ? (
                       <>
                         {" · "}
                         <Link2 size={11} strokeWidth={2.2} style={{ display: "inline", verticalAlign: "-1px" }} aria-hidden="true" />{" "}
                         {linkedMetric.title}
                       </>
-                    )}
+                    ) : a.type === "task_update" && a.metric_id === "" ? (
+                      <>{" · Unlink tracker"}</>
+                    ) : null}
                   </span>
                 </div>
                 <div className="row-right">
