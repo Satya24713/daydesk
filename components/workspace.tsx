@@ -304,9 +304,27 @@ export default function Workspace() {
       const next = await api<AppData>("workspace");
       if (!isCurrent()) return;
       workspaceLoaded.mark();
-      setData({
-        ...next,
-        messages: recovery ? [] : safeMessages(next.messages),
+      setData((prev) => {
+        const nextMessages = recovery ? [] : safeMessages(next.messages);
+        if (!prev?.journal.length || !next.journal.length) {
+          return { ...next, messages: nextMessages };
+        }
+        const oldestNext = next.journal[next.journal.length - 1]?.created_at;
+        if (!oldestNext) {
+          return { ...next, messages: nextMessages };
+        }
+        const seen = new Set(next.journal.map((j) => j.id));
+        const extraOlder = prev.journal.filter(
+          (j) => !seen.has(j.id) && j.created_at < oldestNext,
+        );
+        if (!extraOlder.length) {
+          return { ...next, messages: nextMessages };
+        }
+        return {
+          ...next,
+          messages: nextMessages,
+          journal: [...next.journal, ...extraOlder],
+        };
       });
       setError("");
     } catch (e) {
@@ -1339,24 +1357,33 @@ export default function Workspace() {
         });
       }
       beginWorkspaceLoad();
-      setData((current) =>
-        current
-          ? {
-              ...current,
-              messages: [
-                ...current.messages,
-                { ...optimisticUser, id: result.userId || optimisticUser.id },
-                {
-                  ...optimisticReply,
-                  id: result.id,
-                  content: result.reply,
-                  proposal: actions,
-                  proposal_error: result.proposal_error,
-                },
-              ],
-            }
-          : current,
-      );
+      setData((current) => {
+        if (!current) return current;
+        const userMsg = {
+          ...optimisticUser,
+          id: result.userId || optimisticUser.id,
+        };
+        const assistantMsg = {
+          ...optimisticReply,
+          id: result.id,
+          content: result.reply,
+          proposal: actions,
+          proposal_error: result.proposal_error,
+        };
+        const existingIds = new Set(current.messages.map((m) => m.id));
+        const nextMessages = [...current.messages];
+        if (!existingIds.has(userMsg.id)) {
+          existingIds.add(userMsg.id);
+          nextMessages.push(userMsg);
+        }
+        if (!existingIds.has(assistantMsg.id)) {
+          nextMessages.push(assistantMsg);
+        }
+        return {
+          ...current,
+          messages: nextMessages,
+        };
+      });
       setPendingChat([]);
       setAttachedMemories([]);
       setAttachedImages((prev) => {
@@ -1626,12 +1653,24 @@ export default function Workspace() {
                 journal={journal}
                 totalJournalCount={data?.windowMeta?.totalJournalCount}
                 onLoadOlder={async () => {
-                  const oldest = journal[journal.length - 1]?.created_at;
-                  if (!oldest) return;
+                  const oldestEntry = journal[journal.length - 1];
+                  if (!oldestEntry) return;
                   const older = await api<Journal[]>(
-                    `journal/page?before=${encodeURIComponent(oldest)}&limit=30`,
+                    `journal/page?before=${encodeURIComponent(oldestEntry.created_at)}&beforeId=${encodeURIComponent(oldestEntry.id)}&limit=30`,
                   );
-                  if (!Array.isArray(older) || older.length === 0) return;
+                  if (!Array.isArray(older) || older.length === 0) {
+                    setData((prev) => {
+                      if (!prev?.windowMeta) return prev;
+                      return {
+                        ...prev,
+                        windowMeta: {
+                          ...prev.windowMeta,
+                          totalJournalCount: prev.journal.length,
+                        },
+                      };
+                    });
+                    return;
+                  }
                   setData((prev) => {
                     if (!prev) return prev;
                     const seen = new Set(prev.journal.map((j) => j.id));

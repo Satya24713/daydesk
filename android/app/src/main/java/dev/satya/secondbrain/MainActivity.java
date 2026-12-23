@@ -4,6 +4,8 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
@@ -602,26 +604,64 @@ public class MainActivity extends AppCompatActivity {
                 throw new IOException("Invalid SQLite header");
             }
 
+            SQLiteDatabase checkDb = SQLiteDatabase.openDatabase(
+                    tempDb.getPath(), null, SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+            try {
+                if (checkDb.getVersion() > DatabaseHelper.DATABASE_VERSION) {
+                    throw new IOException("Backup is from a newer app version");
+                }
+                try (Cursor c = checkDb.rawQuery("PRAGMA quick_check", null)) {
+                    if (!c.moveToFirst() || !"ok".equalsIgnoreCase(c.getString(0))) {
+                        throw new IOException("Backup integrity check failed");
+                    }
+                }
+                try (Cursor c = checkDb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                    c.moveToFirst();
+                }
+            } finally {
+                checkDb.close();
+            }
+
+            if (bridge != null) {
+                bridge.cancelAiRequest();
+            }
+
             File dbFile = getDatabasePath(dbName);
             File backupOld = new File(getCacheDir(), dbName + ".bak");
-            dbHelper.close();
-            if (dbFile.exists()) {
-                copyFile(dbFile, backupOld);
-            }
-            new File(dbFile.getPath() + "-wal").delete();
-            new File(dbFile.getPath() + "-shm").delete();
-            try {
-                copyFile(tempDb, dbFile);
-                backupOld.delete();
-            } catch (Exception e) {
-                if (backupOld.exists()) {
-                    copyFile(backupOld, dbFile);
-                    backupOld.delete();
+            AndroidBridge.ThrowingRunnable swapTask = () -> {
+                synchronized (dbHelper) {
+                    try (Cursor c = dbHelper.getWritableDatabase().rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                        c.moveToFirst();
+                    }
+                    dbHelper.close();
+                    if (dbFile.exists()) {
+                        copyFile(dbFile, backupOld);
+                    }
+                    new File(dbFile.getPath() + "-wal").delete();
+                    new File(dbFile.getPath() + "-shm").delete();
+                    try {
+                        copyFile(tempDb, dbFile);
+                        backupOld.delete();
+                    } catch (Exception e) {
+                        if (backupOld.exists()) {
+                            copyFile(backupOld, dbFile);
+                            backupOld.delete();
+                        }
+                        throw e;
+                    }
                 }
-                throw e;
+            };
+            if (bridge != null) {
+                bridge.runSerializedDbTask(swapTask);
+            } else {
+                swapTask.run();
             }
         } finally {
             if (tempDb.exists()) tempDb.delete();
+            File tempWal = new File(tempDb.getPath() + "-wal");
+            if (tempWal.exists()) tempWal.delete();
+            File tempShm = new File(tempDb.getPath() + "-shm");
+            if (tempShm.exists()) tempShm.delete();
         }
     }
 
@@ -637,60 +677,87 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void writeBackupZip(Uri targetUri) throws Exception {
-        dbHelper.getReadableDatabase().rawQuery("PRAGMA wal_checkpoint(FULL)", null).close();
-        File dbFile = getDatabasePath(dbHelper.getDatabaseName());
-        if (dbFile == null || !dbFile.exists()) {
-            throw new IOException("Database file not found");
-        }
-        JSONObject workspace = dbHelper.getWorkspaceData(false);
-        JSONArray memories = workspace.optJSONArray("memories");
-        JSONObject manifest = new JSONObject();
-        manifest.put("app", "Daydesk");
-        manifest.put("format_version", 1);
-        manifest.put("exported_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-                .format(new Date()));
-        manifest.put("includes_api_key", false);
-        JSONObject counts = new JSONObject();
-        counts.put("tasks", workspace.optJSONArray("tasks") != null ? workspace.optJSONArray("tasks").length() : 0);
-        counts.put("journal", workspace.optJSONArray("journal") != null ? workspace.optJSONArray("journal").length() : 0);
-        counts.put("messages", workspace.optJSONArray("messages") != null ? workspace.optJSONArray("messages").length() : 0);
-        counts.put("metrics", workspace.optJSONArray("metrics") != null ? workspace.optJSONArray("metrics").length() : 0);
-        counts.put("metric_entries", workspace.optJSONArray("metricEntries") != null ? workspace.optJSONArray("metricEntries").length() : 0);
-        counts.put("memories", memories != null ? memories.length() : 0);
-        manifest.put("counts", counts);
-
-        try (OutputStream rawOut = getContentResolver().openOutputStream(targetUri)) {
-            if (rawOut == null) throw new IOException("No output stream");
-            try (ZipOutputStream zos = new ZipOutputStream(rawOut)) {
-                zos.putNextEntry(new ZipEntry("manifest.json"));
-                zos.write(manifest.toString(2).getBytes(StandardCharsets.UTF_8));
-                zos.closeEntry();
-
-                zos.putNextEntry(new ZipEntry(dbHelper.getDatabaseName()));
-                try (FileInputStream fis = new FileInputStream(dbFile)) {
-                    byte[] buffer = new byte[8192];
-                    int read;
-                    while ((read = fis.read(buffer)) != -1) {
-                        zos.write(buffer, 0, read);
+        final String dbName = dbHelper.getDatabaseName();
+        final File snapshotDb = new File(getCacheDir(), "backup-snap-" + System.currentTimeMillis() + ".db");
+        final JSONObject[] workspaceHolder = new JSONObject[1];
+        final ArrayList<String[]> memoryEntries = new ArrayList<>();
+        try {
+            AndroidBridge.ThrowingRunnable snapshotTask = () -> {
+                synchronized (dbHelper) {
+                    try (Cursor c = dbHelper.getWritableDatabase().rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                        c.moveToFirst();
                     }
+                    File dbFile = getDatabasePath(dbName);
+                    if (dbFile == null || !dbFile.exists()) {
+                        throw new IOException("Database file not found");
+                    }
+                    JSONObject workspace = dbHelper.getWorkspaceData(false);
+                    workspaceHolder[0] = workspace;
+                    JSONArray memories = workspace.optJSONArray("memories");
+                    if (memories != null) {
+                        for (int i = 0; i < memories.length(); i++) {
+                            JSONObject meta = memories.optJSONObject(i);
+                            if (meta == null) continue;
+                            String id = meta.optString("id", "");
+                            String name = meta.optString("filename", id + ".md");
+                            if (id.isEmpty() || name.contains("..") || name.contains("/")) continue;
+                            JSONObject full = dbHelper.getMemory(id);
+                            String content = full.optString("content", "");
+                            memoryEntries.add(new String[]{name, content});
+                        }
+                    }
+                    copyFile(dbFile, snapshotDb);
                 }
-                zos.closeEntry();
+            };
+            if (bridge != null) {
+                bridge.runSerializedDbTask(snapshotTask);
+            } else {
+                snapshotTask.run();
+            }
 
-                if (memories != null) {
-                    for (int i = 0; i < memories.length(); i++) {
-                        JSONObject meta = memories.optJSONObject(i);
-                        if (meta == null) continue;
-                        String id = meta.optString("id", "");
-                        String name = meta.optString("filename", id + ".md");
-                        if (id.isEmpty() || name.contains("..") || name.contains("/")) continue;
-                        JSONObject full = dbHelper.getMemory(id);
-                        String content = full.optString("content", "");
-                        zos.putNextEntry(new ZipEntry("memories/" + name));
-                        zos.write(content.getBytes(StandardCharsets.UTF_8));
+            JSONObject workspace = workspaceHolder[0];
+            JSONArray memories = workspace.optJSONArray("memories");
+            JSONObject manifest = new JSONObject();
+            manifest.put("app", "Daydesk");
+            manifest.put("format_version", 1);
+            manifest.put("exported_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                    .format(new Date()));
+            manifest.put("includes_api_key", false);
+            JSONObject counts = new JSONObject();
+            counts.put("tasks", workspace.optJSONArray("tasks") != null ? workspace.optJSONArray("tasks").length() : 0);
+            counts.put("journal", workspace.optJSONArray("journal") != null ? workspace.optJSONArray("journal").length() : 0);
+            counts.put("messages", workspace.optJSONArray("messages") != null ? workspace.optJSONArray("messages").length() : 0);
+            counts.put("metrics", workspace.optJSONArray("metrics") != null ? workspace.optJSONArray("metrics").length() : 0);
+            counts.put("metric_entries", workspace.optJSONArray("metricEntries") != null ? workspace.optJSONArray("metricEntries").length() : 0);
+            counts.put("memories", memories != null ? memories.length() : 0);
+            manifest.put("counts", counts);
+
+            try (OutputStream rawOut = getContentResolver().openOutputStream(targetUri)) {
+                if (rawOut == null) throw new IOException("No output stream");
+                try (ZipOutputStream zos = new ZipOutputStream(rawOut)) {
+                    zos.putNextEntry(new ZipEntry("manifest.json"));
+                    zos.write(manifest.toString(2).getBytes(StandardCharsets.UTF_8));
+                    zos.closeEntry();
+
+                    zos.putNextEntry(new ZipEntry(dbName));
+                    try (FileInputStream fis = new FileInputStream(snapshotDb)) {
+                        byte[] buffer = new byte[8192];
+                        int read;
+                        while ((read = fis.read(buffer)) != -1) {
+                            zos.write(buffer, 0, read);
+                        }
+                    }
+                    zos.closeEntry();
+
+                    for (String[] entry : memoryEntries) {
+                        zos.putNextEntry(new ZipEntry("memories/" + entry[0]));
+                        zos.write(entry[1].getBytes(StandardCharsets.UTF_8));
                         zos.closeEntry();
                     }
                 }
             }
+        } finally {
+            if (snapshotDb.exists()) snapshotDb.delete();
         }
     }
 
@@ -728,6 +795,7 @@ public class MainActivity extends AppCompatActivity {
                     writeBackupZip(targetUri);
                     runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Backup saved", Toast.LENGTH_SHORT).show());
                 } catch (Exception e) {
+                    android.util.Log.e("DaydeskBackup", "Backup export failed", e);
                     runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not save backup", Toast.LENGTH_SHORT).show());
                 }
             });
@@ -739,11 +807,14 @@ public class MainActivity extends AppCompatActivity {
             exportExecutor.execute(() -> {
                 try {
                     restoreBackupZip(sourceUri);
+                    AlarmScheduler.rescheduleAll(getApplicationContext());
+                    WidgetUpdater.refreshAll(this);
                     runOnUiThread(() -> {
                         Toast.makeText(getApplicationContext(), "Backup restored", Toast.LENGTH_SHORT).show();
                         if (webView != null) webView.reload();
                     });
                 } catch (Exception e) {
+                    android.util.Log.e("DaydeskBackup", "Backup restore failed", e);
                     runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not restore backup", Toast.LENGTH_SHORT).show());
                 }
             });

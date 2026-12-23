@@ -112,5 +112,6 @@ export type AppData = {
     archivedTaskCount: number;
     totalJournalCount: number;
     metricEntriesWindowDays: number;
+    totalMetricEntryCount?: number;
   };
 };

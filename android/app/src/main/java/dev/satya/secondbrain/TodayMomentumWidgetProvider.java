@@ -46,11 +46,14 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
 
     private static void completeTask(Context context, String taskId) {
         if (taskId == null || taskId.trim().isEmpty()) return;
-        DatabaseHelper dbHelper = new DatabaseHelper(context.getApplicationContext());
+        Context appContext = context.getApplicationContext();
+        DatabaseHelper dbHelper = new DatabaseHelper(appContext);
         try {
             JSONObject patch = new JSONObject();
             patch.put("done", true);
             dbHelper.updateTask(taskId, patch);
+            AlarmScheduler.cancelTaskReminder(appContext, taskId);
+            NotificationHelper.cancelTaskNotification(appContext, taskId);
             WidgetUpdater.markMutated(context);
         } catch (Exception ignored) {
         } finally {

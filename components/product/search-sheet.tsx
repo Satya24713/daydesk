@@ -157,11 +157,11 @@ export function SearchSheet({
   );
 
   useEffect(() => {
+    setFtsPayload(null);
     const trimmed = query.trim();
     const isNative =
       typeof window !== "undefined" && Boolean(window.AndroidBridge);
     if (!open || !isNative || !trimmed || scope === "tag") {
-      setFtsPayload(null);
       return;
     }
     let cancelled = false;

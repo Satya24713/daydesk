@@ -32,8 +32,10 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -233,6 +235,29 @@ public class AndroidBridge {
                 webView.evaluateJavascript(pe.script, null);
             }
         });
+    }
+
+    @FunctionalInterface
+    interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    void runSerializedDbTask(ThrowingRunnable task) throws Exception {
+        Future<Void> future = dbExecutor.submit(() -> {
+            task.run();
+            return null;
+        });
+        try {
+            future.get();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Exception) throw (Exception) cause;
+            if (cause instanceof Error) throw (Error) cause;
+            throw new Exception(cause);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw e;
+        }
     }
 
     @JavascriptInterface
@@ -1044,8 +1069,9 @@ public class AndroidBridge {
 
             if ("journal/page".equals(route) && "GET".equals(method)) {
                 String before = uri.getQueryParameter("before");
+                String beforeId = uri.getQueryParameter("beforeId");
                 int limit = parseQueryInt(uri.getQueryParameter("limit"), 30);
-                return dbHelper.listJournalPage(before, limit).toString();
+                return dbHelper.listJournalPage(before, beforeId, limit).toString();
             }
 
             if ("journal".equals(route) && "POST".equals(method)) {

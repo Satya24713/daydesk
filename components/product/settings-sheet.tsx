@@ -1037,19 +1037,39 @@ export function SettingsSheet({
                   </div>
                 </div>
                 <div className="st-backup-stats tabular">
-                  <span className="st-backup-pill">
-                    {data.tasks.length} {data.tasks.length === 1 ? "task" : "tasks"}
-                  </span>
-                  <span className="st-backup-pill">
-                    {data.metrics.length} {data.metrics.length === 1 ? "tracker" : "trackers"}
-                  </span>
-                  <span className="st-backup-pill">
-                    {data.metricEntries.length} {data.metricEntries.length === 1 ? "entry" : "entries"}
-                  </span>
-                  <span className="st-backup-pill">{data.journal.length} journal</span>
-                  <span className="st-backup-pill">
-                    {data.memories.length} {data.memories.length === 1 ? "memory" : "memories"}
-                  </span>
+                  {(() => {
+                    const totalTasks =
+                      data.tasks.length +
+                      (data.windowMeta?.archivedTaskCount ?? 0);
+                    const totalEntries =
+                      data.windowMeta?.totalMetricEntryCount ??
+                      data.metricEntries.length;
+                    const totalJournal =
+                      data.windowMeta?.totalJournalCount ??
+                      data.journal.length;
+                    return (
+                      <>
+                        <span className="st-backup-pill">
+                          {totalTasks} {totalTasks === 1 ? "task" : "tasks"}
+                        </span>
+                        <span className="st-backup-pill">
+                          {data.metrics.length}{" "}
+                          {data.metrics.length === 1 ? "tracker" : "trackers"}
+                        </span>
+                        <span className="st-backup-pill">
+                          {totalEntries}{" "}
+                          {totalEntries === 1 ? "entry" : "entries"}
+                        </span>
+                        <span className="st-backup-pill">
+                          {totalJournal} journal
+                        </span>
+                        <span className="st-backup-pill">
+                          {data.memories.length}{" "}
+                          {data.memories.length === 1 ? "memory" : "memories"}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
                 <input
                   ref={importInputRef}

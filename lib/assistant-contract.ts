@@ -304,6 +304,15 @@ export function safeWorkspaceData(value: unknown): AppData {
               0,
               Math.floor(value.windowMeta.metricEntriesWindowDays),
             ),
+            ...(typeof value.windowMeta.totalMetricEntryCount === "number" &&
+            Number.isFinite(value.windowMeta.totalMetricEntryCount)
+              ? {
+                  totalMetricEntryCount: Math.max(
+                    0,
+                    Math.floor(value.windowMeta.totalMetricEntryCount),
+                  ),
+                }
+              : {}),
           },
         }
       : {}),

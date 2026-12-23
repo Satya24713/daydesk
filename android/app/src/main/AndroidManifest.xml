@@ -70,6 +70,10 @@
         android:name=".QuickTrackersWidgetService"
         android:exported="false"
         android:permission="android.permission.BIND_REMOTEVIEWS" />
+    <service
+        android:name=".AutomationJobService"
+        android:exported="false"
+        android:permission="android.permission.BIND_JOB_SERVICE" />
     <receiver
         android:name=".TaskReminderReceiver"
         android:exported="false" />

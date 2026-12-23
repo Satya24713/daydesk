@@ -1,8 +1,12 @@
 package dev.satya.secondbrain;
 
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.PersistableBundle;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -26,7 +30,41 @@ public class AutomationReceiver extends BroadcastReceiver {
         final PendingResult pendingResult = goAsync();
         EXECUTOR.execute(() -> {
             try {
-                executeAutomation(appContext, autoId, true);
+                DatabaseHelper dbHelper = new DatabaseHelper(appContext);
+                AlarmScheduler.AutomationRecord rec = null;
+                boolean found = false;
+                try {
+                    JSONObject auto = dbHelper.getAutomation(autoId);
+                    if (auto != null) {
+                        found = true;
+                        rec = AlarmScheduler.AutomationRecord.fromJson(auto);
+                        if (rec != null && rec.enabled) {
+                            AlarmScheduler.scheduleAutomation(appContext, rec);
+                        }
+                    }
+                } finally {
+                    dbHelper.close();
+                }
+                if (!found || (rec != null && !rec.enabled)) return;
+
+                boolean scheduled = false;
+                JobScheduler scheduler = (JobScheduler) appContext.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+                if (scheduler != null) {
+                    int jobId = (autoId.hashCode() & 0x3FFFFFFF) | 0x20000000;
+                    PersistableBundle extras = new PersistableBundle();
+                    extras.putString(EXTRA_AUTOMATION_ID, autoId);
+                    JobInfo jobInfo = new JobInfo.Builder(jobId, new ComponentName(appContext, AutomationJobService.class))
+                            .setExtras(extras)
+                            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                            .setOverrideDeadline(15_000L)
+                            .build();
+                    scheduled = scheduler.schedule(jobInfo) == JobScheduler.RESULT_SUCCESS;
+                }
+                if (!scheduled) {
+                    executeAutomation(appContext, autoId, false);
+                }
+            } catch (Exception e) {
+                android.util.Log.w("DaydeskAuto", "Failed to schedule automation job: " + e.getMessage());
             } finally {
                 pendingResult.finish();
             }
@@ -39,7 +77,7 @@ public class AutomationReceiver extends BroadcastReceiver {
         EXECUTOR.execute(() -> executeAutomation(appContext, autoId, false));
     }
 
-    private static void executeAutomation(Context appContext, String autoId, boolean fromAlarm) {
+    static void executeAutomation(Context appContext, String autoId, boolean fromAlarm) {
         DatabaseHelper dbHelper = new DatabaseHelper(appContext);
         try {
             JSONObject auto = dbHelper.getAutomation(autoId);

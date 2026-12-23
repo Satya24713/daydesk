@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 
 public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "second_brain.db";
-    private static final int DATABASE_VERSION = 8;
+    static final int DATABASE_VERSION = 8;
     private static final int TASK_DONE_WINDOW_DAYS = 14;
     private static final int JOURNAL_WINDOW_LIMIT = 30;
     private static final int METRIC_ENTRIES_WINDOW_DAYS = 35;
@@ -179,11 +179,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     @Override
     public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
-        if (!db.isReadOnly()) {
-            createIndexes(db);
-            createAutomationsTable(db);
-            seedDefaultAutomationsIfEmpty(db);
-            upgradeToV8(db);
+        if (!ftsReady) {
+            try (Cursor c = db.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_fts' LIMIT 1", null)) {
+                ftsReady = c.moveToFirst();
+            } catch (Exception ignored) {
+                ftsReady = false;
+            }
         }
     }
 
@@ -638,9 +640,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 // Messages
                 JSONArray messages = new JSONArray();
                 ArrayList<JSONObject> list = new ArrayList<>();
-                try (Cursor mCursor = db.rawQuery(
-                        "SELECT id, role, content, proposal, applied, created_at, thinking FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 40",
-                        new String[]{DEFAULT_USER_ID})) {
+                String messageSql = windowed
+                        ? "SELECT id, role, content, proposal, applied, created_at, thinking FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 40"
+                        : "SELECT id, role, content, proposal, applied, created_at, thinking FROM messages WHERE user_id = ? ORDER BY created_at DESC";
+                try (Cursor mCursor = db.rawQuery(messageSql, new String[]{DEFAULT_USER_ID})) {
                     while (mCursor.moveToNext()) {
                         JSONObject m = new JSONObject();
                         m.put("id", mCursor.getString(0));
@@ -693,10 +696,17 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                             new String[]{DEFAULT_USER_ID})) {
                         if (c.moveToFirst()) totalJournalCount = c.getInt(0);
                     }
+                    int totalMetricEntryCount = 0;
+                    try (Cursor c = db.rawQuery(
+                            "SELECT COUNT(*) FROM metric_entries WHERE user_id = ?",
+                            new String[]{DEFAULT_USER_ID})) {
+                        if (c.moveToFirst()) totalMetricEntryCount = c.getInt(0);
+                    }
                     JSONObject windowMeta = new JSONObject();
                     windowMeta.put("archivedTaskCount", archivedTaskCount);
                     windowMeta.put("totalJournalCount", totalJournalCount);
                     windowMeta.put("metricEntriesWindowDays", METRIC_ENTRIES_WINDOW_DAYS);
+                    windowMeta.put("totalMetricEntryCount", totalMetricEntryCount);
                     result.put("windowMeta", windowMeta);
                 }
 
@@ -740,15 +750,28 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public JSONArray listJournalPage(String beforeIso, int limit) throws Exception {
+        return listJournalPage(beforeIso, null, limit);
+    }
+
+    public JSONArray listJournalPage(String beforeIso, String beforeId, int limit) throws Exception {
         int safeLimit = Math.max(1, Math.min(200, limit <= 0 ? JOURNAL_WINDOW_LIMIT : limit));
         JSONArray entries = new JSONArray();
         SQLiteDatabase db = getReadableDatabase();
-        String sql = (beforeIso != null && !beforeIso.trim().isEmpty())
-                ? "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT ?"
-                : "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT ?";
-        String[] args = (beforeIso != null && !beforeIso.trim().isEmpty())
-                ? new String[]{DEFAULT_USER_ID, beforeIso.trim(), String.valueOf(safeLimit)}
-                : new String[]{DEFAULT_USER_ID, String.valueOf(safeLimit)};
+        boolean hasBeforeIso = beforeIso != null && !beforeIso.trim().isEmpty();
+        boolean hasBeforeId = beforeId != null && !beforeId.trim().isEmpty();
+        String sql;
+        String[] args;
+        if (hasBeforeIso && hasBeforeId) {
+            String iso = beforeIso.trim();
+            sql = "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND (created_at < ? OR (created_at = ? AND id < ?)) ORDER BY created_at DESC, id DESC LIMIT ?";
+            args = new String[]{DEFAULT_USER_ID, iso, iso, beforeId.trim(), String.valueOf(safeLimit)};
+        } else if (hasBeforeIso) {
+            sql = "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT ?";
+            args = new String[]{DEFAULT_USER_ID, beforeIso.trim(), String.valueOf(safeLimit)};
+        } else {
+            sql = "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT ?";
+            args = new String[]{DEFAULT_USER_ID, String.valueOf(safeLimit)};
+        }
         try (Cursor c = db.rawQuery(sql, args)) {
             while (c.moveToNext()) {
                 entries.put(readJournalRow(c));

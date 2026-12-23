@@ -869,15 +869,19 @@ export function TrackerPanel({
       });
     return () => {
       cancelled = true;
+      fullHydratingRef.current = false;
     };
   }, [needsFullHistory]);
   const entries = useMemo(() => {
     if (!hydratedEntries || !hydratedEntries.length) return propEntries;
+    const cutoffIso = new Date(now.getTime() - 35 * 86_400_000).toISOString();
     const byId = new Map<string, MetricEntry>();
-    for (const e of hydratedEntries) byId.set(e.id, e);
+    for (const e of hydratedEntries) {
+      if (e.recorded_at < cutoffIso) byId.set(e.id, e);
+    }
     for (const e of propEntries) byId.set(e.id, e);
     return Array.from(byId.values());
-  }, [hydratedEntries, propEntries]);
+  }, [hydratedEntries, propEntries, now]);
   const handleEntriesChanged = useCallback(
     async (message: string) => {
       if (fullHydratedRef.current) {
