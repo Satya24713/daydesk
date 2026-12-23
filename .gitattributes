@@ -1,0 +1,21 @@
+# Normalize text files to LF by default
+* text=auto eol=lf
+
+# Windows batch scripts require CRLF
+*.bat text eol=crlf
+
+# Shell scripts and Gradle wrapper must stay LF
+*.sh text eol=lf
+gradlew text eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff2 binary
+*.ttf binary
+*.jar binary
+*.apk binary
+*.zip binary

@@ -1,5 +1,7 @@
 # Daydesk
 
+[[https://github.com/Satya24713/daydesk/actions/workflows/ci.yml/badge.svg]](https://github.com/Satya24713/daydesk/actions/workflows/ci.yml) [[https://img.shields.io/badge/License-MIT-blue.svg]](LICENSE)
+
 Local-first Android productivity & AI companion app.
 
 ## Key Features
