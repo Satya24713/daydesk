@@ -2,6 +2,7 @@ package dev.satya.secondbrain;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -216,6 +217,7 @@ public class MainActivity extends AppCompatActivity {
                     webView.evaluateJavascript(
                             "(window.__daydeskHandleBack && window.__daydeskHandleBack()) ? '1' : '0'",
                             value -> {
+                                if (isFinishing() || isDestroyed() || webView == null) return;
                                 String normalized = value == null ? "" : value.replace("\"", "").trim();
                                 if (!"1".equals(normalized)) {
                                     if (webView.canGoBack()) {
@@ -269,7 +271,13 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         isAppInForeground = false;
-        WidgetUpdater.refreshAll(this);
+        if (voiceActive) {
+            stopVoiceInput();
+        }
+        if (!exportExecutor.isShutdown()) {
+            final Context appCtx = getApplicationContext();
+            exportExecutor.execute(() -> WidgetUpdater.refreshAll(appCtx));
+        }
         super.onPause();
     }
 
@@ -437,6 +445,7 @@ public class MainActivity extends AppCompatActivity {
                     }
                     @Override
                     public void onPartialResults(Bundle partialResults) {
+                        if (!voiceActive) return;
                         voiceConsecutiveErrors = 0;
                         String text = extractTopTranscript(partialResults);
                         if (!text.isEmpty() && bridge != null) bridge.emitVoiceEvent("partial", text);
@@ -720,8 +729,9 @@ public class MainActivity extends AppCompatActivity {
             JSONObject manifest = new JSONObject();
             manifest.put("app", "Daydesk");
             manifest.put("format_version", 1);
-            manifest.put("exported_at", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-                    .format(new Date()));
+            SimpleDateFormat exportedFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            exportedFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+            manifest.put("exported_at", exportedFmt.format(new Date()));
             manifest.put("includes_api_key", false);
             JSONObject counts = new JSONObject();
             counts.put("tasks", workspace.optJSONArray("tasks") != null ? workspace.optJSONArray("tasks").length() : 0);

@@ -15,10 +15,14 @@ export function JournalEditor({
   entry,
   onClose,
   onSaved,
+  onJournalUpdated,
+  onJournalDeleted,
 }: {
   entry: Journal;
   onClose: () => void;
   onSaved: (m: string) => Promise<void>;
+  onJournalUpdated?: (entry: Journal) => void;
+  onJournalDeleted?: (id: string) => void;
 }) {
   const [body, setBody] = useState(entry.body);
   const [busy, setBusy] = useState(false);
@@ -38,6 +42,8 @@ export function JournalEditor({
         remove ? "DELETE" : "PATCH",
         remove ? undefined : { body: trimmed },
       );
+      if (remove) onJournalDeleted?.(entry.id);
+      else onJournalUpdated?.({ ...entry, body: trimmed });
       await onSaved(remove ? "Thought deleted" : "Thought updated");
       onClose();
     } catch (e) {

@@ -59,6 +59,7 @@ export const UpcomingView = memo(function UpcomingView({
   onToggleTask,
   onSnoozeTask,
   onEditTask,
+  onLoadArchive,
 }: {
   recovery: boolean;
   tasks: Task[];
@@ -85,6 +86,7 @@ export const UpcomingView = memo(function UpcomingView({
   onToggleTask: (task: Task) => void;
   onSnoozeTask: (task: Task) => void;
   onEditTask: (task: Task) => void;
+  onLoadArchive?: () => Promise<void>;
 }) {
   const [upCalOpen, setUpCalOpen] = useState(false);
   const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
@@ -399,6 +401,7 @@ export const UpcomingView = memo(function UpcomingView({
                     onSetCalendarDate(d);
                     setUpTagMenuOpen(false);
                   }}
+                  onLoadArchive={onLoadArchive}
                 />
               </Suspense>
             </div>

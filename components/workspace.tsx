@@ -180,6 +180,8 @@ export default function Workspace() {
   const [beginWorkspaceLoad] = useState(createLatestRequest);
   const [busyLock] = useState(createBusyLock);
   const [workspaceLoaded] = useState(createLoadedTracker);
+  const archiveLoadingRef = useRef(false);
+  const archiveDoneRef = useRef(false);
   const confirmClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const promptFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -315,7 +317,7 @@ export default function Workspace() {
         }
         const seen = new Set(next.journal.map((j) => j.id));
         const extraOlder = prev.journal.filter(
-          (j) => !seen.has(j.id) && j.created_at < oldestNext,
+          (j) => !seen.has(j.id) && j.created_at <= oldestNext,
         );
         if (!extraOlder.length) {
           return { ...next, messages: nextMessages };
@@ -343,6 +345,46 @@ export default function Workspace() {
     const timer = setInterval(() => setNow(new Date()), 60000);
     return () => clearInterval(timer);
   }, [load]);
+
+  const loadAllArchivedTasks = useCallback(async () => {
+    if (archiveLoadingRef.current || archiveDoneRef.current) return;
+    if ((data?.windowMeta?.archivedTaskCount ?? 0) <= 0) {
+      archiveDoneRef.current = true;
+      return;
+    }
+    archiveLoadingRef.current = true;
+    try {
+      const archived: Task[] = [];
+      let before = "";
+      for (let page = 0; page < 10; page++) {
+        const qs = before
+          ? `tasks/archive?before=${encodeURIComponent(before)}&limit=200`
+          : "tasks/archive?limit=200";
+        const batch = await api<Task[]>(qs);
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        archived.push(...batch);
+        if (batch.length < 200) break;
+        const last = batch[batch.length - 1];
+        const nextBefore = last.completed_at || last.updated_at || last.created_at;
+        if (!nextBefore || nextBefore === before) break;
+        before = nextBefore;
+      }
+      archiveDoneRef.current = true;
+      if (archived.length > 0) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const seen = new Set(prev.tasks.map((t) => t.id));
+          const extra = archived.filter((t) => !seen.has(t.id));
+          if (!extra.length) return prev;
+          return { ...prev, tasks: [...prev.tasks, ...extra] };
+        });
+      }
+    } catch {
+      // Allow retry on next month navigation.
+    } finally {
+      archiveLoadingRef.current = false;
+    }
+  }, [data?.windowMeta?.archivedTaskCount]);
 
   const closeTour = useCallback(() => {
     try {
@@ -577,6 +619,41 @@ export default function Workspace() {
     },
     [load],
   );
+
+  const handleJournalUpdated = useCallback((updated: Journal) => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            journal: prev.journal.map((j) =>
+              j.id === updated.id ? { ...j, ...updated } : j,
+            ),
+          }
+        : prev,
+    );
+  }, []);
+
+  const handleJournalDeleted = useCallback((id: string) => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            journal: prev.journal.filter((j) => j.id !== id),
+            ...(prev.windowMeta
+              ? {
+                  windowMeta: {
+                    ...prev.windowMeta,
+                    totalJournalCount: Math.max(
+                      0,
+                      prev.windowMeta.totalJournalCount - 1,
+                    ),
+                  },
+                }
+              : {}),
+          }
+        : prev,
+    );
+  }, []);
 
   const toggle = useCallback(
     async (task: Task) => {
@@ -1095,6 +1172,8 @@ export default function Workspace() {
       setDismissedProposals(new Set());
       setDeselectedActions({});
       setAppliedSnapshots({});
+      setThinkingByMessageId({});
+      setAttachedMemories([]);
       setAttachedImages((prev) => {
         prev.forEach((img) => URL.revokeObjectURL(img.previewUrl));
         return [];
@@ -1141,7 +1220,7 @@ export default function Workspace() {
 
   useEffect(() => {
     window.__daydeskHandleBack = () => {
-      if (voice.voiceSurface === "orb") {
+      if (voice.voiceSurface) {
         voice.stopVoice();
         return true;
       }
@@ -1602,6 +1681,7 @@ export default function Workspace() {
           onToggleTask={toggle}
           onSnoozeTask={snoozeToTomorrow}
           onEditTask={setEditing}
+          onLoadArchive={loadAllArchivedTasks}
         />
       ) : (
         <main
@@ -1688,6 +1768,8 @@ export default function Workspace() {
                 onExtractActions={sendPromptImmediately}
                 onEditEntry={setJournalEditing}
                 onSaved={saved}
+                onJournalUpdated={handleJournalUpdated}
+                onJournalDeleted={handleJournalDeleted}
                 onJournalCreated={(entry) => {
                   setData((prev) => {
                     if (!prev) return prev;
@@ -2066,6 +2148,8 @@ export default function Workspace() {
             entry={journalEditing}
             onClose={() => setJournalEditing(null)}
             onSaved={saved}
+            onJournalUpdated={handleJournalUpdated}
+            onJournalDeleted={handleJournalDeleted}
           />
         </Suspense>
       )}

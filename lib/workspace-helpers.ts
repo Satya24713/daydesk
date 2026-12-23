@@ -2,6 +2,7 @@ import {
   dayKey,
   fromZonedInput,
   relativeTaskDate,
+  safeTimeZone,
   zonedInput,
 } from "@/lib/dates";
 import { priorityRank, tagColors, taskVisibleOnView } from "@/lib/task-display";
@@ -252,16 +253,29 @@ export function groupUpcomingTasks({
   today: string;
 }): UpcomingGroup[] {
   const map = new Map<string, UpcomingGroup>();
+  const safeTz = safeTimeZone(tz);
+  const todayYear = today.slice(0, 4);
   const todayMs = Date.parse(`${today}T00:00:00Z`);
+  const sameYearFmt = new Intl.DateTimeFormat("en", {
+    timeZone: safeTz,
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
+  const otherYearFmt = new Intl.DateTimeFormat("en", {
+    timeZone: safeTz,
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  });
   for (const task of tasks) {
-    const dateStr = task.due_at ? dayKey(task.due_at, tz) : "";
+    const dateStr = task.due_at ? dayKey(task.due_at, safeTz) : "";
+    const key = dateStr || "__no_date__";
     const label = task.due_at
-      ? new Intl.DateTimeFormat("en", {
-          timeZone: tz,
-          weekday: "long",
-          month: "long",
-          day: "numeric",
-        }).format(new Date(task.due_at))
+      ? (dateStr.slice(0, 4) === todayYear ? sameYearFmt : otherYearFmt).format(
+          new Date(task.due_at),
+        )
       : "No date";
     let relative = "";
     if (dateStr) {
@@ -273,9 +287,9 @@ export function groupUpcomingTasks({
       else if (diff === -1) relative = "Yesterday";
       else if (diff > 1 && diff <= 14) relative = `In ${diff} days`;
     }
-    const existing = map.get(label);
+    const existing = map.get(key);
     if (existing) existing.items.push(task);
-    else map.set(label, { label, relative, items: [task] });
+    else map.set(key, { label, relative, items: [task] });
   }
   return Array.from(map.values());
 }

@@ -874,7 +874,9 @@ export function TrackerPanel({
   }, [needsFullHistory]);
   const entries = useMemo(() => {
     if (!hydratedEntries || !hydratedEntries.length) return propEntries;
-    const cutoffIso = new Date(now.getTime() - 35 * 86_400_000).toISOString();
+    const cutoffIso = propEntries.length
+      ? propEntries[propEntries.length - 1].recorded_at
+      : new Date(now.getTime() - 35 * 86_400_000).toISOString();
     const byId = new Map<string, MetricEntry>();
     for (const e of hydratedEntries) {
       if (e.recorded_at < cutoffIso) byId.set(e.id, e);

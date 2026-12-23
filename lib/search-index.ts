@@ -1,5 +1,5 @@
 import { priorityRank } from "./task-display.ts";
-import { relativeTaskDate } from "./dates.ts";
+import { relativeTaskDate, safeTimeZone } from "./dates.ts";
 import type { Journal, Task } from "./types";
 
 export type SearchScope = "all" | "task" | "note" | "tag";
@@ -123,7 +123,7 @@ function formatNoteMeta(dateIso: string, timezone: string): string {
   const date = new Date(dateIso);
   if (!Number.isFinite(date.getTime())) return "Journal";
   const label = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
+    timeZone: safeTimeZone(timezone),
     month: "short",
     day: "numeric",
   }).format(date);

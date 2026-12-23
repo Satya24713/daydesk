@@ -44,7 +44,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { dayKey, formatDue } from "@/lib/dates";
+import { dayKey, formatDue, safeTimeZone } from "@/lib/dates";
 import { staggerStyle } from "@/lib/motion";
 import type { AiModelOption, ChatImagePayload } from "@/lib/client";
 import { smoothRevealIndex, type StreamChannel } from "@/lib/stream-channel";
@@ -184,11 +184,12 @@ function getCachedFormatter(
   tz: string,
   options: Intl.DateTimeFormatOptions,
 ) {
-  let fmt = cache.get(tz);
+  const safeTz = safeTimeZone(tz);
+  let fmt = cache.get(safeTz);
   if (!fmt) {
     if (cache.size > 100) cache.clear();
-    fmt = new Intl.DateTimeFormat("en-US", { timeZone: tz, ...options });
-    cache.set(tz, fmt);
+    fmt = new Intl.DateTimeFormat("en-US", { timeZone: safeTz, ...options });
+    cache.set(safeTz, fmt);
   }
   return fmt;
 }

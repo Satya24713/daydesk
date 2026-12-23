@@ -55,6 +55,18 @@ public final class AlarmScheduler {
             this.memoryIdsJson = memoryIdsJson;
         }
 
+        private static boolean readBool(JSONObject obj, String key, boolean fallback) {
+            Object v = obj.opt(key);
+            if (v instanceof Boolean) return (Boolean) v;
+            if (v instanceof Number) return ((Number) v).intValue() != 0;
+            if (v instanceof String) {
+                String s = ((String) v).trim();
+                if ("1".equals(s) || "true".equalsIgnoreCase(s)) return true;
+                if ("0".equals(s) || "false".equalsIgnoreCase(s)) return false;
+            }
+            return fallback;
+        }
+
         public static AutomationRecord fromJson(JSONObject obj) {
             if (obj == null) return null;
             String id = obj.optString("id", "").trim();
@@ -62,13 +74,13 @@ public final class AlarmScheduler {
             return new AutomationRecord(
                     id,
                     obj.optString("name", "Automation"),
-                    obj.optInt("enabled", 0) == 1 || obj.optBoolean("enabled", false),
+                    readBool(obj, "enabled", false),
                     obj.optString("time_hhmm", "08:00"),
                     obj.optString("days_json", "[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\",\"sat\",\"sun\"]"),
                     obj.optString("prompt", ""),
-                    obj.optInt("include_tasks", 1) == 1 || obj.optBoolean("include_tasks", true),
-                    obj.optInt("include_trackers", 1) == 1 || obj.optBoolean("include_trackers", true),
-                    obj.optInt("include_journal", 0) == 1 || obj.optBoolean("include_journal", false),
+                    readBool(obj, "include_tasks", true),
+                    readBool(obj, "include_trackers", true),
+                    readBool(obj, "include_journal", false),
                     obj.optString("memory_ids_json", "[]")
             );
         }
@@ -93,7 +105,7 @@ public final class AlarmScheduler {
         return stableRequestCode(taskId, false);
     }
 
-    private static int autoRequestCode(String autoId) {
+    static int autoRequestCode(String autoId) {
         return stableRequestCode(autoId, true);
     }
 

@@ -13,8 +13,11 @@ import android.widget.RemoteViews;
 import org.json.JSONObject;
 
 import java.util.TimeZone;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class TodayMomentumWidgetProvider extends AppWidgetProvider {
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     public static final String ACTION_TOGGLE_TASK = "dev.satya.secondbrain.widget.ACTION_TOGGLE_TASK";
     public static final String ACTION_ITEM_CLICK = "dev.satya.secondbrain.widget.ACTION_TODAY_ITEM_CLICK";
     public static final String EXTRA_TASK_ID = "task_id";
@@ -28,13 +31,31 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
         if (intent != null) {
             String action = intent.getAction();
             if (ACTION_TOGGLE_TASK.equals(action)) {
-                completeTask(context, intent.getStringExtra(EXTRA_TASK_ID));
+                final Context appContext = context.getApplicationContext();
+                final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
+                final PendingResult pendingResult = goAsync();
+                EXECUTOR.execute(() -> {
+                    try {
+                        completeTask(appContext, taskId);
+                    } finally {
+                        pendingResult.finish();
+                    }
+                });
                 return;
             }
             if (ACTION_ITEM_CLICK.equals(action)) {
                 String subAction = intent.getStringExtra(EXTRA_SUB_ACTION);
                 if (SUB_ACTION_TOGGLE.equals(subAction)) {
-                    completeTask(context, intent.getStringExtra(EXTRA_TASK_ID));
+                    final Context appContext = context.getApplicationContext();
+                    final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
+                    final PendingResult pendingResult = goAsync();
+                    EXECUTOR.execute(() -> {
+                        try {
+                            completeTask(appContext, taskId);
+                        } finally {
+                            pendingResult.finish();
+                        }
+                    });
                 } else {
                     WidgetUpdater.launchMainWithAction(context, "open_today", null);
                 }
@@ -65,9 +86,18 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         if (appWidgetIds == null || appWidgetIds.length == 0) return;
-        for (int appWidgetId : appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId);
-        }
+        final Context appContext = context.getApplicationContext();
+        final int[] idsCopy = appWidgetIds.clone();
+        final PendingResult pendingResult = goAsync();
+        EXECUTOR.execute(() -> {
+            try {
+                for (int appWidgetId : idsCopy) {
+                    updateWidget(appContext, appWidgetManager, appWidgetId);
+                }
+            } finally {
+                pendingResult.finish();
+            }
+        });
     }
 
     @SuppressWarnings("deprecation")

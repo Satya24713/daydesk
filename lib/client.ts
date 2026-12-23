@@ -111,6 +111,7 @@ function nativeRequest<T>(
     }
     const timedOut = () => {
       cleanup();
+      if (chat) window.AndroidBridge?.cancelAiRequest?.();
       reject(
         new Error(
           "The request timed out. Reopen chat to check whether your reply was saved.",

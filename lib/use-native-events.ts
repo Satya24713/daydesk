@@ -121,10 +121,12 @@ export function useNativeEvents({
     }
 
     const onShare = (event: Event) => {
+      window.AndroidBridge?.consumePendingShare?.();
       const detail = (event as CustomEvent<{ text?: string }>).detail;
       openSharedText(detail?.text);
     };
     const onWidgetAction = (event: Event) => {
+      window.AndroidBridge?.consumePendingWidgetAction?.();
       const action = (event as CustomEvent<string>).detail;
       handleWidgetAction(action);
     };

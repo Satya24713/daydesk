@@ -309,8 +309,14 @@ export function AutomationsSettings({
         };
         if (parsed.error) throw new Error(parsed.error);
         const nextNotif: NotificationSettings = {
-          taskRemindersEnabled: toBoolean(parsed.taskRemindersEnabled, nextValue),
-          aiNotificationsEnabled: toBoolean(parsed.aiNotificationsEnabled, nextValue),
+          taskRemindersEnabled: toBoolean(
+            parsed.taskRemindersEnabled,
+            key === "taskRemindersEnabled" ? nextValue : notif.taskRemindersEnabled,
+          ),
+          aiNotificationsEnabled: toBoolean(
+            parsed.aiNotificationsEnabled,
+            key === "aiNotificationsEnabled" ? nextValue : notif.aiNotificationsEnabled,
+          ),
           hasPermission: toBoolean(parsed.hasPermission, notif.hasPermission),
           canExactAlarms: toBoolean(parsed.canExactAlarms, notif.canExactAlarms),
         };

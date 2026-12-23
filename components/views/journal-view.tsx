@@ -42,6 +42,8 @@ export const JournalView = memo(function JournalView({
   onExtractActions,
   onSaved,
   onJournalCreated,
+  onJournalUpdated,
+  onJournalDeleted,
 }: {
   journal: Journal[];
   totalJournalCount?: number;
@@ -54,6 +56,8 @@ export const JournalView = memo(function JournalView({
   onEditEntry?: (entry: Journal) => void;
   onSaved: (message: string) => Promise<void>;
   onJournalCreated?: (entry: Journal) => void;
+  onJournalUpdated?: (entry: Journal) => void;
+  onJournalDeleted?: (id: string) => void;
 }) {
   const [journalDraft, setJournalDraft] = useState("");
   const [journalMood, setJournalMood] = useState<JournalMood | null>(null);
@@ -380,6 +384,8 @@ export const JournalView = memo(function JournalView({
           onSaved={onSaved}
           onReflect={onReflect}
           onExtractActions={onExtractActions}
+          onJournalUpdated={onJournalUpdated}
+          onJournalDeleted={onJournalDeleted}
         />
       )}
     </div>

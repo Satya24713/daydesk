@@ -56,6 +56,8 @@ export function JournalReaderOverlay({
   onSaved,
   onReflect,
   onExtractActions,
+  onJournalUpdated,
+  onJournalDeleted,
 }: {
   entry: Journal;
   tz: string;
@@ -63,6 +65,8 @@ export function JournalReaderOverlay({
   onSaved: (message: string) => Promise<void>;
   onReflect: (value: string) => void;
   onExtractActions: (value: string) => void;
+  onJournalUpdated?: (entry: Journal) => void;
+  onJournalDeleted?: (id: string) => void;
 }) {
   const parsed = useMemo(() => splitJournalEntry(entry.body), [entry.body]);
   const [editing, setEditing] = useState(false);
@@ -110,6 +114,7 @@ export function JournalReaderOverlay({
         body: nextBody,
         ...(entry.summary !== undefined ? { summary: entry.summary } : {}),
       });
+      onJournalUpdated?.({ ...entry, body: nextBody });
       await onSaved("Thought updated");
       setEditing(false);
     } catch (e) {
@@ -128,6 +133,7 @@ export function JournalReaderOverlay({
     setError("");
     try {
       await api(`journal/${entry.id}`, "DELETE");
+      onJournalDeleted?.(entry.id);
       await onSaved("Thought deleted");
       onClose();
     } catch (e) {

@@ -315,11 +315,11 @@ final class AssistantTime {
                 .put("week_entries", acc == null ? 0 : (int) acc[4])
                 .put("entry_count_total", totalCounts != null ? totalCounts.optInt(id, acc == null ? 0 : (int) acc[4]) : (acc == null ? 0 : (int) acc[4]))
                 .put("last_entry_local", latestLocal.containsKey(id) ? latestLocal.get(id) : JSONObject.NULL);
-            if (goal != null && todayVal != null) {
-                if ("daily".equals(freq)) {
+            if (goal != null) {
+                if ("daily".equals(freq) && todayVal != null) {
                     s.put("today_goal_met", todayVal >= goal);
-                } else if ("weekly".equals(freq)) {
-                    s.put("week_goal_met", weekVal != null && weekVal >= goal);
+                } else if ("weekly".equals(freq) && weekVal != null) {
+                    s.put("week_goal_met", weekVal >= goal);
                 }
             }
             if (goal != null && "daily".equals(freq) && ("sum".equals(agg) || "count".equals(agg))) {

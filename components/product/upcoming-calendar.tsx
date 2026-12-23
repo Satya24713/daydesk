@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { dayKey } from "@/lib/dates";
 import { haptic } from "@/lib/haptics";
@@ -13,15 +13,29 @@ export function UpcomingCalendar({
   today,
   selected,
   onSelect,
+  onLoadArchive,
 }: {
   tasks: Task[];
   timezone: string;
   today: string;
   selected: string;
   onSelect: (date: string) => void;
+  onLoadArchive?: () => Promise<void>;
 }) {
   const [month, setMonth] = useState(() => (selected || today).slice(0, 7));
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const archiveRequestedRef = useRef(false);
+  useEffect(() => {
+    if (
+      selected &&
+      selected.slice(0, 7) < today.slice(0, 7) &&
+      !archiveRequestedRef.current &&
+      onLoadArchive
+    ) {
+      archiveRequestedRef.current = true;
+      void onLoadArchive();
+    }
+  }, [selected, today, onLoadArchive]);
   const [year, monthNumber] = month.split("-").map(Number);
   const first = new Date(Date.UTC(year, monthNumber - 1, 1));
   const offset = (first.getUTCDay() + 6) % 7;
@@ -34,6 +48,10 @@ export function UpcomingCalendar({
   }
   function moveMonth(delta: number) {
     haptic("selection");
+    if (delta < 0 && !archiveRequestedRef.current && onLoadArchive) {
+      archiveRequestedRef.current = true;
+      void onLoadArchive();
+    }
     setMonth(
       new Date(Date.UTC(year, monthNumber - 1 + delta, 1))
         .toISOString()

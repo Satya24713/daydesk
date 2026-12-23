@@ -765,7 +765,7 @@ public class AndroidBridge {
             String reply = dayFmt.format(nowDate) + " at " + clockFmt.format(nowDate) + " (" + resolvedZone + " · " + localIso + ").";
             JSONArray actions = new JSONArray();
             listener.accept(new JSONObject().put("reply", reply).put("actions", actions).put("recall", new JSONArray()).toString());
-            if (closed || expectedGen != bridgeGeneration.get()) throw new CancelledByReloadException();
+            if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
             return dbHelper.saveConversation(message, reply, actions, sentAt);
         }
 
@@ -779,7 +779,7 @@ public class AndroidBridge {
             if (lookup != null) {
                 JSONArray actions = new JSONArray();
                 listener.accept(new JSONObject().put("reply", lookup).put("actions", actions).put("recall", new JSONArray()).toString());
-                if (closed || expectedGen != bridgeGeneration.get()) throw new CancelledByReloadException();
+                if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
                 return dbHelper.saveConversation(message, lookup, actions, sentAt);
             }
         }
@@ -849,13 +849,13 @@ public class AndroidBridge {
                     ? callGeminiAssistant(geminiKey, message, contextObj, activeListener, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled)
                     : callOpenAiAssistant(baseUrl, openAiKey, message, contextObj, activeListener, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled);
         }
-        if (closed || expectedGen != bridgeGeneration.get()) throw new CancelledByReloadException();
+        if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
         String reply = result.getString("reply");
         JSONArray actions = result.getJSONArray("actions");
         JSONArray pendingRecall = result.optJSONArray("recall");
         if (pendingRecall != null && pendingRecall.length() > 0) throw new Exception("The model could not finish recalling memory. Please try again.");
         if (reply.trim().isEmpty() || actions.length() > 12) throw new Exception("The model returned an incomplete plan. Try again.");
-        if (closed || expectedGen != bridgeGeneration.get()) throw new CancelledByReloadException();
+        if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
         return dbHelper.saveConversation(message, reply, actions, sentAt, thinkingBuffer.toString());
     }
 
@@ -1088,7 +1088,12 @@ public class AndroidBridge {
             }
 
             if ("profile".equals(route) && ("POST".equals(method) || "PATCH".equals(method))) {
-                return dbHelper.updateProfile(body).toString();
+                String res = dbHelper.updateProfile(body).toString();
+                if (body.has("timezone")) {
+                    dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
+                    WidgetUpdater.refreshAll(context);
+                }
+                return res;
             }
 
             if ("metrics".equals(route)) {
@@ -2210,6 +2215,10 @@ public class AndroidBridge {
                 throw new Exception(AssistantValidation.INVALID_PLAN, invalid);
             }
         }
+        if (cleaned.startsWith("{")) {
+            android.util.Log.w("DaydeskAI", "Model returned truncated or malformed JSON");
+            throw new Exception(AssistantValidation.INVALID_PLAN);
+        }
         // Fallback: plain conversational reply with no structured actions.
         if (!cleaned.isEmpty()) {
             JSONObject plain = new JSONObject()
@@ -2391,7 +2400,7 @@ public class AndroidBridge {
             if (!chunkFinish.isEmpty()) finish = chunkFinish;
         }
         if ("length".equals(finish)) throw new Exception("The plan exceeded the reply limit. Your message is still here; send fewer tasks at once.");
-        if (!sawDone && !"stop".equals(finish) && raw.length() == 0) {
+        if (!sawDone && !"stop".equals(finish)) {
             throw new Exception("The reply was interrupted. Please try again.");
         }
         return parseModelJson(raw.toString(), timezone);

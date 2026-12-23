@@ -5,6 +5,21 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.2] - 2026-12-23
+
+**Database, Native Reliability, AI Cancellation & Frontend Fixes**
+
+### Changed
+- Bumped app version to `2.2.2` (`versionCode 17`, `versionName 2.2.2`).
+- **Database, search & calendar history**: Updated `DatabaseHelper.onOpen` to always re-check `search_fts` table presence, switched `searchWorkspaceFts` to per-entity FTS queries ordered by `created_at DESC` for tasks, updated AI/automation task context ordering so completed tasks sort newest-first, switched metric entry window queries to `COALESCE(end_at, recorded_at)` for time-interval entries, and added lazy archive hydration (`loadAllArchivedTasks`) in `UpcomingCalendar` / `UpcomingView` / `Workspace` when navigating to or selecting past months.
+- **Android native reliability**: Offloaded `TaskReminderReceiver`, `QuickHabitWidgetProvider`, `TodayMomentumWidgetProvider`, and `MainActivity.onPause` widget refreshes onto background executors using `goAsync()` where applicable.
+
+### Fixed
+- **Backup manifest timestamp**: Formatted `exported_at` in `manifest.json` explicitly in UTC (`MainActivity.writeBackupZip`).
+- **Alarms, timezone & lifecycle**: Added robust `readBool` parsing in `AlarmScheduler.AutomationRecord.fromJson`, exposed and reused `AlarmScheduler.autoRequestCode` in `AutomationReceiver` for job ID consistency, rescheduled alarms and refreshed widgets when `profile` updates `timezone` in `AndroidBridge`, stopped active voice recognition in `MainActivity.onPause`, ignored stale partial voice transcripts when `!voiceActive`, and guarded the `onBackPressed` `evaluateJavascript` callback against finishing/destroyed activities or null `WebView`.
+- **AI streaming & cancellation safety**: Checked `expectedAssistantGen != assistantGeneration.get()` before saving `/t`, task-time lookup, and assistant replies in `AndroidBridge`; cancelled active native AI requests on JS chat timeout in `lib/client.ts`; rejected truncated OpenAI SSE streams missing `[DONE]` and `finish_reason: "stop"`; rejected malformed/truncated `{`-prefixed JSON instead of falling back to plain text; and decoupled weekly tracker `week_goal_met` from `todayVal != null` in `AssistantTime`.
+- **Frontend & UX**: Synced journal reader and editor edits/deletes directly into workspace state (`handleJournalUpdated` / `handleJournalDeleted`, updating `totalJournalCount`), anchored `TrackerPanel` hydration cutoff to the oldest loaded `propEntries` timestamp before falling back to 35 days, cleared `thinkingByMessageId` and `attachedMemories` on chat clear, stopped inline voice surfaces on hardware back (`voice.voiceSurface`), cleared warm-launch pending share/widget slots on native events, preserved the untouched notification toggle's state as fallback in `AutomationsSettings`, grouped upcoming tasks by ISO date with year-aware labels and `safeTimeZone` formatting across `workspace-helpers.ts`, `action-snapshots.ts`, `search-index.ts`, and `chat-drawer.tsx`, fixed the lower-average correlation copy in `proactive-insights.ts`, changed the refresh journal preservation filter in `workspace.tsx` to `<= oldestNext` to retain same-millisecond paginated entries, used `Math.abs(base)` for ruler step scaling on negative latest values in `tracker-entry-controls.ts`, and computed `currentTodayYmd` when opening `DateTimeSheetPicker` so dates stay accurate past midnight.
+
 ## [2.2.1] - 2026-12-23
 
 **Backup Safety, Background Automations & Windowed State Fixes**

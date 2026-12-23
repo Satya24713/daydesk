@@ -282,7 +282,7 @@ function findBestCorrelationInsight(
       const text =
         diff > 0
           ? `On ${thresholdText}, you averaged ${fmtNum(highAvg)} tasks done vs ${fmtNum(lowAvg)} (${overlap.length}d)`
-          : `On ${thresholdText}, you averaged ${fmtNum(highAvg)} tasks done vs ${fmtNum(lowAvg)} (${overlap.length}d)`;
+          : `On ${thresholdText}, you averaged fewer tasks done (${fmtNum(highAvg)} vs ${fmtNum(lowAvg)}, ${overlap.length}d)`;
       if (!bestTaskCandidate || score > bestTaskCandidate.score) {
         bestTaskCandidate = { id: `corr-task-${m.id}`, score, text };
       }

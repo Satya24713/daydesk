@@ -529,7 +529,9 @@ export function DateTimeSheetPicker({
 
   function openSheet() {
     if (disabled) return;
-    const initial = parseYmdHm(value, todayYmd);
+    const currentTodayYmd =
+      dayKey(new Date(), timezone) || new Date().toISOString().slice(0, 10);
+    const initial = parseYmdHm(value, currentTodayYmd);
     setDraft(initial);
     setViewYear(initial.year);
     setViewMonth(initial.month);

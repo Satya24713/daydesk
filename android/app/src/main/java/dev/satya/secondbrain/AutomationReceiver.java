@@ -50,7 +50,7 @@ public class AutomationReceiver extends BroadcastReceiver {
                 boolean scheduled = false;
                 JobScheduler scheduler = (JobScheduler) appContext.getSystemService(Context.JOB_SCHEDULER_SERVICE);
                 if (scheduler != null) {
-                    int jobId = (autoId.hashCode() & 0x3FFFFFFF) | 0x20000000;
+                    int jobId = AlarmScheduler.autoRequestCode(autoId);
                     PersistableBundle extras = new PersistableBundle();
                     extras.putString(EXTRA_AUTOMATION_ID, autoId);
                     JobInfo jobInfo = new JobInfo.Builder(jobId, new ComponentName(appContext, AutomationJobService.class))

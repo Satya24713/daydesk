@@ -179,13 +179,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     @Override
     public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
-        if (!ftsReady) {
-            try (Cursor c = db.rawQuery(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_fts' LIMIT 1", null)) {
-                ftsReady = c.moveToFirst();
-            } catch (Exception ignored) {
-                ftsReady = false;
-            }
+        try (Cursor c = db.rawQuery(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_fts' LIMIT 1", null)) {
+            ftsReady = c.moveToFirst();
+        } catch (Exception ignored) {
+            ftsReady = false;
         }
     }
 
@@ -678,7 +676,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 result.put("metrics", listMetrics(db));
                 result.put("metricEntries", windowed
                         ? queryObjects(db,
-                                "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND recorded_at >= ? ORDER BY recorded_at DESC",
+                                "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND COALESCE(end_at, recorded_at) >= ? ORDER BY recorded_at DESC",
                                 new String[]{DEFAULT_USER_ID, metricCutoff})
                         : listMetricEntries(db));
                 result.put("memories", listMemories(db, false));
@@ -794,11 +792,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         String cutoff = daysAgoIso(days);
         if (hasMetric) {
             return queryObjects(db,
-                    "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND metric_id = ? AND recorded_at >= ? ORDER BY recorded_at DESC",
+                    "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND metric_id = ? AND COALESCE(end_at, recorded_at) >= ? ORDER BY recorded_at DESC",
                     new String[]{DEFAULT_USER_ID, metricIdOrNull.trim(), cutoff});
         }
         return queryObjects(db,
-                "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND recorded_at >= ? ORDER BY recorded_at DESC",
+                "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND COALESCE(end_at, recorded_at) >= ? ORDER BY recorded_at DESC",
                 new String[]{DEFAULT_USER_ID, cutoff});
     }
 
@@ -847,19 +845,21 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             String ftsQuery = sanitizeFtsQuery(trimmed);
             if (!ftsQuery.isEmpty()) {
                 try {
-                    String sql = "all".equals(normalizedScope)
-                            ? "SELECT entity_type, entity_id FROM search_fts WHERE search_fts MATCH ? LIMIT ?"
-                            : "SELECT entity_type, entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
-                    String[] args = "all".equals(normalizedScope)
-                            ? new String[]{ftsQuery, String.valueOf(safeLimit * 3)}
-                            : new String[]{ftsQuery, normalizedScope, String.valueOf(safeLimit)};
-                    try (Cursor c = db.rawQuery(sql, args)) {
-                        while (c.moveToNext()) {
-                            String type = c.getString(0);
-                            String id = c.getString(1);
-                            if ("task".equals(type) && wantTasks && taskIds.size() < safeLimit) taskIds.add(id);
-                            else if ("note".equals(type) && wantNotes && noteIds.size() < safeLimit) noteIds.add(id);
-                            else if ("memory".equals(type) && wantMemories && memoryIds.size() < safeLimit) memoryIds.add(id);
+                    String perTypeSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
+                    String lim = String.valueOf(safeLimit);
+                    if (wantTasks) {
+                        try (Cursor c = db.rawQuery(perTypeSql, new String[]{ftsQuery, "task", lim})) {
+                            while (c.moveToNext()) taskIds.add(c.getString(0));
+                        }
+                    }
+                    if (wantNotes) {
+                        try (Cursor c = db.rawQuery(perTypeSql, new String[]{ftsQuery, "note", lim})) {
+                            while (c.moveToNext()) noteIds.add(c.getString(0));
+                        }
+                    }
+                    if (wantMemories) {
+                        try (Cursor c = db.rawQuery(perTypeSql, new String[]{ftsQuery, "memory", lim})) {
+                            while (c.moveToNext()) memoryIds.add(c.getString(0));
                         }
                     }
                     usedFts = true;
@@ -876,7 +876,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 args[0] = DEFAULT_USER_ID;
                 for (int i = 0; i < taskIds.size(); i++) args[i + 1] = taskIds.get(i);
                 try (Cursor c = db.rawQuery(
-                        "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND id IN (" + placeholders + ")",
+                        "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND id IN (" + placeholders + ") ORDER BY created_at DESC",
                         args)) {
                     while (c.moveToNext()) tasks.put(readTaskRow(c));
                 }
@@ -1760,7 +1760,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
             // Tasks
             JSONArray tasks = new JSONArray();
-            try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
+            try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
                 while (t.moveToNext()) {
                     JSONObject item = new JSONObject();
                     item.put("title", t.getString(0));
@@ -2059,7 +2059,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             JSONArray tasks = new JSONArray();
             JSONArray openTasks = new JSONArray();
             if (incTasks) {
-                try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
+                try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
                     while (t.moveToNext()) {
                         JSONObject item = new JSONObject();
                         item.put("title", t.getString(0));

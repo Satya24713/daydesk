@@ -10,7 +10,11 @@ import android.widget.RemoteViews;
 
 import org.json.JSONObject;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 public class QuickHabitWidgetProvider extends AppWidgetProvider {
+    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     public static final String ACTION_LOG_QUICK_METRIC = "dev.satya.secondbrain.widget.ACTION_LOG_QUICK_METRIC";
     public static final String ACTION_ITEM_CLICK = "dev.satya.secondbrain.widget.ACTION_TRACKER_ITEM_CLICK";
     public static final String EXTRA_METRIC_ID = "metric_id";
@@ -25,14 +29,33 @@ public class QuickHabitWidgetProvider extends AppWidgetProvider {
         if (intent != null) {
             String action = intent.getAction();
             if (ACTION_LOG_QUICK_METRIC.equals(action)) {
-                logMetric(context, intent.getStringExtra(EXTRA_METRIC_ID), intent.getDoubleExtra(EXTRA_DELTA, 1.0));
+                final Context appContext = context.getApplicationContext();
+                final String metricId = intent.getStringExtra(EXTRA_METRIC_ID);
+                final double delta = intent.getDoubleExtra(EXTRA_DELTA, 1.0);
+                final PendingResult pendingResult = goAsync();
+                EXECUTOR.execute(() -> {
+                    try {
+                        logMetric(appContext, metricId, delta);
+                    } finally {
+                        pendingResult.finish();
+                    }
+                });
                 return;
             }
             if (ACTION_ITEM_CLICK.equals(action)) {
                 String subAction = intent.getStringExtra(EXTRA_SUB_ACTION);
                 String metricId = intent.getStringExtra(EXTRA_METRIC_ID);
                 if (SUB_ACTION_LOG.equals(subAction)) {
-                    logMetric(context, metricId, intent.getDoubleExtra(EXTRA_DELTA, 1.0));
+                    final Context appContext = context.getApplicationContext();
+                    final double delta = intent.getDoubleExtra(EXTRA_DELTA, 1.0);
+                    final PendingResult pendingResult = goAsync();
+                    EXECUTOR.execute(() -> {
+                        try {
+                            logMetric(appContext, metricId, delta);
+                        } finally {
+                            pendingResult.finish();
+                        }
+                    });
                 } else if (SUB_ACTION_OPEN_METRIC.equals(subAction) && metricId != null && !metricId.trim().isEmpty()) {
                     WidgetUpdater.launchMainWithAction(context, "log_metric", metricId);
                 } else {

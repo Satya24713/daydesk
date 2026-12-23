@@ -172,7 +172,8 @@ function quantityControl(
 
   if (isLatest) {
     const base = anchor ?? goal ?? 50;
-    const step = base > 0 && base < 10 ? 0.1 : base < 100 ? 0.5 : base < 1000 ? 5 : 25;
+    const absBase = Math.abs(base);
+    const step = absBase > 0 && absBase < 10 ? 0.1 : absBase < 100 ? 0.5 : absBase < 1000 ? 5 : 25;
     return {
       kind: "ruler",
       ruler: buildCenteredRuler(base, step, 50, 5, true),

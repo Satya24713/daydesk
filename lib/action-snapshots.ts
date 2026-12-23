@@ -1,4 +1,4 @@
-import { dayKey, formatDue } from "./dates.ts";
+import { dayKey, formatDue, safeTimeZone } from "./dates.ts";
 import type { Action, AppData } from "./types";
 
 export type AppliedActionSnapshot = {
@@ -33,7 +33,7 @@ function formatClock(iso: string, tz: string) {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return "";
   return new Intl.DateTimeFormat("en-US", {
-    timeZone: tz,
+    timeZone: safeTimeZone(tz),
     hour: "numeric",
     minute: "2-digit",
   }).format(d);
