@@ -188,12 +188,22 @@ function dailyValuesByDay(
     } else if (metric.aggregation === "count") {
       result.set(d, items.length);
     } else if (metric.aggregation === "max") {
-      result.set(d, Math.max(...items.map((item) => item.value)));
+      let maxVal = items[0].value;
+      for (let i = 1; i < items.length; i++) {
+        if (items[i].value > maxVal) maxVal = items[i].value;
+      }
+      result.set(d, maxVal);
     } else if (metric.aggregation === "latest") {
-      const sorted = [...items].sort((a, b) =>
-        (a.end_at || a.recorded_at).localeCompare(b.end_at || b.recorded_at),
-      );
-      result.set(d, sorted[sorted.length - 1].value);
+      let best = items[0];
+      let bestTs = Date.parse(best.end_at || best.recorded_at) || 0;
+      for (let i = 1; i < items.length; i++) {
+        const ts = Date.parse(items[i].end_at || items[i].recorded_at) || 0;
+        if (ts >= bestTs) {
+          bestTs = ts;
+          best = items[i];
+        }
+      }
+      result.set(d, best.value);
     } else if (metric.aggregation === "percentage") {
       const positives = items.filter((item) => item.value > 0).length;
       result.set(d, (positives / items.length) * 100);

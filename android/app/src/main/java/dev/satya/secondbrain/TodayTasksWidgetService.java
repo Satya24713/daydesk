@@ -56,7 +56,7 @@ public class TodayTasksWidgetService extends RemoteViewsService {
             long nextStartOfToday = 0L;
             nowMs = System.currentTimeMillis();
 
-            DatabaseHelper dbHelper = new DatabaseHelper(context);
+            DatabaseHelper dbHelper = DatabaseHelper.getInstance(context);
             try {
                 SQLiteDatabase db = dbHelper.getReadableDatabase();
                 nextTz = WidgetUpdater.getUserTimeZone(db);
@@ -96,8 +96,6 @@ public class TodayTasksWidgetService extends RemoteViewsService {
                     }
                 }
             } catch (Exception ignored) {
-            } finally {
-                dbHelper.close();
             }
 
             synchronized (items) {

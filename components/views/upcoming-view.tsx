@@ -187,7 +187,6 @@ export const UpcomingView = memo(function UpcomingView({
                 type="button"
                 className="up-seg-btn"
                 aria-selected={horizon === id}
-                aria-pressed={horizon === id}
                 onClick={() => {
                   onSelectHorizon(id);
                   if (id === "unscheduled") {

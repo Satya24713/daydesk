@@ -1725,7 +1725,7 @@ function InlineVoiceBar({
             <span
               key={idx}
               className="voice-inline-wave-bar"
-              style={{ height: `${Math.max(3, Math.round(3 + val * 21))}px` }}
+              style={{ transform: `scaleY(${Math.max(0.125, (3 + val * 21) / 24).toFixed(3)})` }}
             />
           ))}
         </div>

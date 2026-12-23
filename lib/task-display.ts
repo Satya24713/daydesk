@@ -29,36 +29,59 @@ function tagHue(tag: string) {
   return hash % 360;
 }
 
-export function tagColors(tag: string, allTags: string[] = [tag]) {
+export type TagColorVars = {
+  "--tag-color": string;
+  "--tag-bg": string;
+  "--tag-border": string;
+};
+
+const tagPaletteCache = new Map<string, Map<string, TagColorVars>>();
+
+export function computeAllTagColors(allTags: string[]): Map<string, TagColorVars> {
+  const uniqueSorted = [...new Set(allTags)].sort();
+  const cacheKey = uniqueSorted.join("\0");
+  const cached = tagPaletteCache.get(cacheKey);
+  if (cached) return cached;
+
+  const palette = new Map<string, TagColorVars>();
   const used: number[] = [];
-  let hue = tagHue(tag);
-  const minimumGap = Math.min(32, 240 / Math.max(1, allTags.length));
+  const minimumGap = Math.min(32, 240 / Math.max(1, uniqueSorted.length));
   // Spread nearby hashes apart so tags such as "college" and "study" can be
-  // distinguished at a glance. Use the full sorted tag set in every view.
-  for (const name of [...new Set([...allTags, tag])].sort()) {
+  // distinguished at a glance. Single sorted pass: O(K log K + K^2).
+  for (const name of uniqueSorted) {
     let candidate = tagHue(name);
     for (let attempt = 0; attempt < 360; attempt++) {
-      if (
-        used.every(
-          (other) =>
-            Math.min(
-              Math.abs(other - candidate),
-              360 - Math.abs(other - candidate),
-            ) >= minimumGap,
-        )
-      )
-        break;
+      let ok = true;
+      for (let i = 0; i < used.length; i++) {
+        const diff = Math.abs(used[i] - candidate);
+        if (Math.min(diff, 360 - diff) < minimumGap) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) break;
       candidate = (candidate + 137) % 360;
     }
     used.push(candidate);
-    if (name === tag) {
-      hue = candidate;
-      break;
-    }
+    palette.set(name, {
+      "--tag-color": `hsl(${candidate} 58% 34%)`,
+      "--tag-bg": `hsl(${candidate} 70% 96%)`,
+      "--tag-border": `hsl(${candidate} 52% 86%)`,
+    });
   }
-  return {
-    "--tag-color": `hsl(${hue} 58% 34%)`,
-    "--tag-bg": `hsl(${hue} 70% 96%)`,
-    "--tag-border": `hsl(${hue} 52% 86%)`,
-  };
+  if (tagPaletteCache.size >= 64) tagPaletteCache.clear();
+  tagPaletteCache.set(cacheKey, palette);
+  return palette;
+}
+
+export function tagColors(tag: string, allTags: string[] = [tag]): TagColorVars {
+  const list = allTags.includes(tag) ? allTags : [...allTags, tag];
+  const palette = computeAllTagColors(list);
+  return (
+    palette.get(tag) ?? {
+      "--tag-color": `hsl(${tagHue(tag)} 58% 34%)`,
+      "--tag-bg": `hsl(${tagHue(tag)} 70% 96%)`,
+      "--tag-border": `hsl(${tagHue(tag)} 52% 86%)`,
+    }
+  );
 }

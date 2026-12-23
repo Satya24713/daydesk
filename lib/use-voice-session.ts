@@ -35,9 +35,21 @@ export function useVoiceSession({
     onSendRef.current = onSendTranscript;
   }, [onInsertTranscript, onSendTranscript]);
 
+  const voiceActiveRef = useRef(false);
+  useEffect(() => {
+    voiceActiveRef.current = voiceState === "listening";
+  }, [voiceState]);
+
   useEffect(() => {
     return () => {
       if (orbPressTimerRef.current) clearTimeout(orbPressTimerRef.current);
+      if (voiceActiveRef.current) {
+        try {
+          window.AndroidBridge?.stopVoiceInput?.();
+        } catch {
+          // Ignore native teardown error on unmount.
+        }
+      }
     };
   }, []);
 
@@ -138,7 +150,14 @@ export function useVoiceSession({
     setVoiceMode("listening");
     setVoiceState("listening");
     setVoiceSurface(surface);
-    window.AndroidBridge.startVoiceInput();
+    try {
+      window.AndroidBridge.startVoiceInput();
+    } catch {
+      setVoiceState("idle");
+      setVoiceMode("idle");
+      setVoiceSurface(null);
+      toast.error("Could not start voice input.");
+    }
   }, []);
 
   const startVoiceInline = useCallback(() => {

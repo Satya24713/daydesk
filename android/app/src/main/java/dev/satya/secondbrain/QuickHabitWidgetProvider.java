@@ -26,61 +26,8 @@ public class QuickHabitWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent != null) {
-            String action = intent.getAction();
-            if (ACTION_LOG_QUICK_METRIC.equals(action)) {
-                final Context appContext = context.getApplicationContext();
-                final String metricId = intent.getStringExtra(EXTRA_METRIC_ID);
-                final double delta = intent.getDoubleExtra(EXTRA_DELTA, 1.0);
-                final PendingResult pendingResult = goAsync();
-                EXECUTOR.execute(() -> {
-                    try {
-                        logMetric(appContext, metricId, delta);
-                    } finally {
-                        pendingResult.finish();
-                    }
-                });
-                return;
-            }
-            if (ACTION_ITEM_CLICK.equals(action)) {
-                String subAction = intent.getStringExtra(EXTRA_SUB_ACTION);
-                String metricId = intent.getStringExtra(EXTRA_METRIC_ID);
-                if (SUB_ACTION_LOG.equals(subAction)) {
-                    final Context appContext = context.getApplicationContext();
-                    final double delta = intent.getDoubleExtra(EXTRA_DELTA, 1.0);
-                    final PendingResult pendingResult = goAsync();
-                    EXECUTOR.execute(() -> {
-                        try {
-                            logMetric(appContext, metricId, delta);
-                        } finally {
-                            pendingResult.finish();
-                        }
-                    });
-                } else if (SUB_ACTION_OPEN_METRIC.equals(subAction) && metricId != null && !metricId.trim().isEmpty()) {
-                    WidgetUpdater.launchMainWithAction(context, "log_metric", metricId);
-                } else {
-                    WidgetUpdater.launchMainWithAction(context, "open_tracker", null);
-                }
-                return;
-            }
-        }
+        // Mutating widget actions are routed exclusively through non-exported WidgetActionReceiver.
         super.onReceive(context, intent);
-    }
-
-    private static void logMetric(Context context, String metricId, double delta) {
-        if (metricId == null || metricId.trim().isEmpty() || !Double.isFinite(delta) || delta <= 0) return;
-        DatabaseHelper dbHelper = new DatabaseHelper(context.getApplicationContext());
-        try {
-            JSONObject entry = new JSONObject();
-            entry.put("metric_id", metricId);
-            entry.put("value", delta);
-            dbHelper.createMetricEntry(entry);
-            WidgetUpdater.markMutated(context);
-        } catch (Exception ignored) {
-        } finally {
-            dbHelper.close();
-        }
-        WidgetUpdater.refreshAll(context);
     }
 
     @Override
@@ -128,8 +75,8 @@ public class QuickHabitWidgetProvider extends AppWidgetProvider {
         views.setRemoteAdapter(R.id.widget_trackers_list, serviceIntent);
         views.setEmptyView(R.id.widget_trackers_list, R.id.widget_trackers_empty);
 
-        // Explicit mutable PendingIntent template so fill-in extras survive on Android 12-16
-        Intent templateIntent = new Intent(context, QuickHabitWidgetProvider.class);
+        // Explicit mutable PendingIntent template routed to non-exported WidgetActionReceiver
+        Intent templateIntent = new Intent(context, WidgetActionReceiver.class);
         templateIntent.setAction(ACTION_ITEM_CLICK);
         templateIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
         PendingIntent templatePending = PendingIntent.getBroadcast(

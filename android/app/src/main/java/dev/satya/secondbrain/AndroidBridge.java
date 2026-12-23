@@ -21,6 +21,7 @@ import org.json.JSONTokener;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -527,19 +528,26 @@ public class AndroidBridge {
         final HttpURLConnection conn = activeAssistantConn.getAndSet(null);
         dbExecutor.shutdown();
         networkExecutor.shutdown();
-        new Thread(() -> {
+        Thread cleanup = new Thread(() -> {
             if (conn != null) {
                 try { conn.disconnect(); } catch (Exception ignored) { }
             }
             try {
-                dbExecutor.awaitTermination(600, TimeUnit.SECONDS);
-                networkExecutor.awaitTermination(600, TimeUnit.SECONDS);
+                if (!dbExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    dbExecutor.shutdownNow();
+                }
+                if (!networkExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    networkExecutor.shutdownNow();
+                }
             } catch (InterruptedException ignored) {
+                dbExecutor.shutdownNow();
+                networkExecutor.shutdownNow();
                 Thread.currentThread().interrupt();
             }
             deadlines.shutdownNow();
-            dbHelper.close();
-        }, "daydesk-cleanup").start();
+        }, "daydesk-cleanup");
+        cleanup.setDaemon(true);
+        cleanup.start();
     }
 
     interface ChunkListener {
@@ -1241,7 +1249,16 @@ public class AndroidBridge {
                         return errorJson("Enter a valid http:// or https:// base URL.");
                     }
                     String incomingKey = body.optString("key", "").trim();
-                    String key = incomingKey.isEmpty() ? getAiKey() : incomingKey;
+                    String key;
+                    if (incomingKey.isEmpty()) {
+                        String storedUrl = prefs.getString(PREF_AI_BASE_URL, "");
+                        if (!sameOrigin(baseUrl, storedUrl)) {
+                            return errorJson("Re-enter your API key when changing the endpoint host.");
+                        }
+                        key = getAiKey();
+                    } else {
+                        key = incomingKey;
+                    }
                     if (key == null || !isValidApiKey(key)) {
                         return errorJson("Enter a valid API key.");
                     }
@@ -1385,12 +1402,42 @@ public class AndroidBridge {
         }
     }
 
+    private static boolean sameOrigin(String urlA, String urlB) {
+        if (urlA == null || urlB == null || urlA.isEmpty() || urlB.isEmpty()) return false;
+        try {
+            URL a = new URL(urlA);
+            URL b = new URL(urlB);
+            int portA = a.getPort() == -1 ? a.getDefaultPort() : a.getPort();
+            int portB = b.getPort() == -1 ? b.getDefaultPort() : b.getPort();
+            return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+                    && a.getHost().equalsIgnoreCase(b.getHost())
+                    && portA == portB;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String readBoundedBody(InputStream stream, int maxChars) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            char[] buf = new char[4096];
+            int n;
+            while ((n = r.read(buf)) != -1) {
+                if (sb.length() + n > maxChars) {
+                    throw new IOException("Response body exceeds maximum safe size");
+                }
+                sb.append(buf, 0, n);
+            }
+        }
+        return sb.toString();
+    }
+
     private String testOpenAiEndpoint(String baseUrl, String key) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(baseUrl + "/models");
             conn = (HttpURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Authorization", "Bearer " + key);
@@ -1566,12 +1613,8 @@ public class AndroidBridge {
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(10000);
             if (conn.getResponseCode() == 200) {
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = r.readLine()) != null) sb.append(line);
-                }
-                JSONArray rawModels = new JSONObject(sb.toString()).optJSONArray("models");
+                String bodyText = readBoundedBody(conn.getInputStream(), 2 * 1024 * 1024);
+                JSONArray rawModels = new JSONObject(bodyText).optJSONArray("models");
                 JSONArray filtered = new JSONArray();
                 if (rawModels != null) {
                     for (int i = 0; i < rawModels.length(); i++) {
@@ -1627,7 +1670,7 @@ public class AndroidBridge {
         try {
             URL url = new URL(baseUrl + "/models");
             conn = (HttpURLConnection) url.openConnection();
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Authorization", "Bearer " + key);
@@ -1635,12 +1678,7 @@ public class AndroidBridge {
             conn.setReadTimeout(15000);
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader r = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = r.readLine()) != null) sb.append(line);
-                }
-                String rawBody = sb.toString().trim();
+                String rawBody = readBoundedBody(conn.getInputStream(), 2 * 1024 * 1024).trim();
                 JSONArray rawModels = rawBody.startsWith("[")
                         ? new JSONArray(rawBody)
                         : new JSONObject(rawBody).optJSONArray("data");
@@ -1847,10 +1885,7 @@ public class AndroidBridge {
     }
 
     private static JSONObject openAiRequest(String baseUrl, String model, String userPrompt, JSONObject contextObj, JSONArray images, boolean thinkingEnabled) throws Exception {
-        AssistantTime.addContext(contextObj);
-        JSONObject promptContext = new JSONObject(contextObj.toString());
-        JSONArray history = promptContext.optJSONArray("history");
-        promptContext.remove("history");
+        JSONArray history = contextObj.optJSONArray("history");
 
         JSONObject base = assistantRequest(userPrompt, contextObj);
         String systemPrompt = base.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text");
@@ -2052,7 +2087,10 @@ public class AndroidBridge {
                 if (remainingMs <= 0) throw new java.net.SocketTimeoutException();
                 int initialWait = (int) Math.min(Math.min(remainingMs, AI_STALL_TIMEOUT_MS), Integer.MAX_VALUE);
 
-                URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":streamGenerateContent?alt=sse");
+                if (model == null || !model.matches("^[a-zA-Z0-9._-]{1,100}$")) {
+                    throw new IllegalArgumentException("Invalid Gemini model identifier.");
+                }
+                URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + android.net.Uri.encode(model) + ":streamGenerateContent?alt=sse");
                 conn = (HttpURLConnection) url.openConnection();
                 conn.setInstanceFollowRedirects(false);
                 if (activeConnRef != null) activeConnRef.set(conn);
@@ -2404,7 +2442,7 @@ public class AndroidBridge {
 
                 URL url = new URL(baseUrl + "/chat/completions");
                 conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(true);
+                conn.setInstanceFollowRedirects(false);
                 if (activeConnRef != null) activeConnRef.set(conn);
                 if (cancelCheck.isCancelled()) {
                     throw new CancelledByReloadException();
@@ -2424,6 +2462,7 @@ public class AndroidBridge {
                     throw new CancelledByReloadException();
                 }
                 if ((statusCode == 429 || statusCode == 503) && idx < modelsToTry.length - 1) {
+                    GeminiFailure.read(statusCode, conn.getErrorStream(), key);
                     continue;
                 }
                 if (statusCode != 200) {

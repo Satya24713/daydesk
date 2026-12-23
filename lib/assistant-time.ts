@@ -1,14 +1,27 @@
 import { safeTimeZone } from "./dates.ts";
 import type { Action } from "./types";
 
+const zonedFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getZonedFormatter(tz: string): Intl.DateTimeFormat {
+  let fmt = zonedFormatters.get(tz);
+  if (!fmt) {
+    if (zonedFormatters.size >= 32) zonedFormatters.clear();
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+    });
+    zonedFormatters.set(tz, fmt);
+  }
+  return fmt;
+}
+
 /** Give the model the local clock directly, rather than asking it to convert UTC. */
 export function zonedDateTime(value: string | Date, timeZone: string) {
   const date = new Date(value);
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: safeTimeZone(timeZone),
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  }).formatToParts(date);
+  if (!Number.isFinite(date.getTime())) return "";
+  const parts = getZonedFormatter(safeTimeZone(timeZone)).formatToParts(date);
   const part = (name: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === name)!.value;
   const local = `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}:${part("second")}`;
   const offset = Math.round((Date.parse(`${local}Z`) - Math.floor(date.getTime() / 1000) * 1000) / 60000);

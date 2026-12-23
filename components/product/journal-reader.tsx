@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowUpRight,
@@ -76,7 +76,14 @@ export function JournalReaderOverlay({
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
 
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const lastEntryIdRef = useRef(entry.id);
+
   useEffect(() => {
+    const switchedEntry = lastEntryIdRef.current !== entry.id;
+    lastEntryIdRef.current = entry.id;
+    if (!switchedEntry && editingRef.current) return;
     setDraft(parsed.content);
     setDraftMood(parsed.mood);
     setConfirmDelete(false);

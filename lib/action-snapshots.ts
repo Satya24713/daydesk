@@ -341,15 +341,22 @@ export function groupAppliedSnapshots(
   });
 }
 
+const MAX_SNAPSHOT_MESSAGES = 200;
+
 export function loadSnapshotStore(): Record<string, AppliedActionSnapshot[]> {
   if (typeof window === "undefined") return {};
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, AppliedActionSnapshot[]>)
-      : {};
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: Record<string, AppliedActionSnapshot[]> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (Array.isArray(v)) clean[k] = v as AppliedActionSnapshot[];
+    }
+    return clean;
   } catch {
     return {};
   }
@@ -358,7 +365,14 @@ export function loadSnapshotStore(): Record<string, AppliedActionSnapshot[]> {
 export function saveSnapshotStore(store: Record<string, AppliedActionSnapshot[]>) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    const keys = Object.keys(store);
+    const trimmed =
+      keys.length > MAX_SNAPSHOT_MESSAGES
+        ? Object.fromEntries(
+            keys.slice(keys.length - MAX_SNAPSHOT_MESSAGES).map((k) => [k, store[k]]),
+          )
+        : store;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore storage quota or WebView restriction errors.
   }

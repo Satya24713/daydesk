@@ -846,6 +846,13 @@ export function TrackerPanel({
     const cutoffDay = shiftDay(today, -30);
     return period === "year" || spanDays > 30 || range.start < cutoffDay;
   }, [period, range, today]);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     const isNative =
       typeof window !== "undefined" && Boolean(window.AndroidBridge);
@@ -853,10 +860,9 @@ export function TrackerPanel({
       return;
     }
     fullHydratingRef.current = true;
-    let cancelled = false;
     api<MetricEntry[]>("metric-entries?days=0")
       .then((all) => {
-        if (!cancelled && Array.isArray(all)) {
+        if (mountedRef.current && Array.isArray(all)) {
           fullHydratedRef.current = true;
           setHydratedEntries(all);
         }
@@ -867,10 +873,6 @@ export function TrackerPanel({
       .finally(() => {
         fullHydratingRef.current = false;
       });
-    return () => {
-      cancelled = true;
-      fullHydratingRef.current = false;
-    };
   }, [needsFullHistory]);
   const entries = useMemo(() => {
     if (!hydratedEntries || !hydratedEntries.length) return propEntries;

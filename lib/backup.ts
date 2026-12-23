@@ -38,12 +38,23 @@ function dosDateTime(date: Date) {
   return { dosTime, dosDate };
 }
 
+const MAX_ZIP_ENTRIES = 2000;
+const MAX_ZIP_ENTRY_BYTES = 50 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 100 * 1024 * 1024;
+const SAFE_MEMORY_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/;
+
 function safeEntryName(raw: string): string {
-  return raw
-    .replace(/\\/g, "/")
-    .replace(/^\/+/, "")
-    .replace(/\.\.(\/|$)/g, "")
-    .trim();
+  let cleaned = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) cleaned += raw[i];
+  }
+  cleaned = cleaned.replace(/\\/g, "/").trim();
+  const segments = cleaned
+    .split("/")
+    .map((seg) => seg.trim())
+    .filter((seg) => seg.length > 0 && seg !== "." && seg !== "..");
+  return segments.join("/");
 }
 
 /** Builds a standards-compliant PKZIP (STORE) archive with valid CRC-32 checksums. */
@@ -132,6 +143,45 @@ export function buildZip(entries: ZipEntry[], now = new Date()): Uint8Array {
   return out;
 }
 
+async function decompressDeflateBounded(
+  rawSlice: Uint8Array,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("Compressed zip entries are not supported in this browser.");
+  }
+  const copy = new Uint8Array(rawSlice.byteLength);
+  copy.set(rawSlice);
+  const stream = new Blob([copy])
+    .stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"));
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        throw new Error("Backup archive exceeds the maximum safe uncompressed size.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 /** Reads entries from a PKZIP archive (STORE or DEFLATE). */
 export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -139,8 +189,11 @@ export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Arra
   const searchStart = Math.max(0, bytes.length - 65557);
   for (let i = bytes.length - 22; i >= searchStart; i--) {
     if (view.getUint32(i, true) === 0x06054b50) {
-      eocdOffset = i;
-      break;
+      const commentLen = view.getUint16(i + 20, true);
+      if (i + 22 + commentLen === bytes.length) {
+        eocdOffset = i;
+        break;
+      }
     }
   }
   if (eocdOffset === -1) {
@@ -148,9 +201,16 @@ export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Arra
   }
 
   const entryCount = view.getUint16(eocdOffset + 10, true);
+  if (entryCount > MAX_ZIP_ENTRIES) {
+    throw new Error("Backup archive contains too many entries.");
+  }
   const cdOffset = view.getUint32(eocdOffset + 16, true);
+  if (cdOffset > eocdOffset) {
+    throw new Error("Backup archive directory offset is invalid.");
+  }
   const decoder = new TextDecoder();
   const files = new Map<string, Uint8Array>();
+  let totalUncompressed = 0;
 
   let pos = cdOffset;
   for (let i = 0; i < entryCount; i++) {
@@ -158,11 +218,16 @@ export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Arra
       throw new Error("Backup archive directory is corrupted.");
     }
     const method = view.getUint16(pos + 10, true);
+    const expectedCrc = view.getUint32(pos + 16, true);
     const compressedSize = view.getUint32(pos + 20, true);
+    const uncompressedSize = view.getUint32(pos + 24, true);
     const nameLen = view.getUint16(pos + 28, true);
     const extraLen = view.getUint16(pos + 30, true);
     const commentLen = view.getUint16(pos + 32, true);
     const localOffset = view.getUint32(pos + 42, true);
+    if (pos + 46 + nameLen > bytes.length) {
+      throw new Error("Backup archive directory entry is truncated.");
+    }
     const name = safeEntryName(decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen)));
     pos += 46 + nameLen + extraLen + commentLen;
 
@@ -173,24 +238,38 @@ export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Arra
     const localNameLen = view.getUint16(localOffset + 26, true);
     const localExtraLen = view.getUint16(localOffset + 28, true);
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart < 0 || dataStart + compressedSize > bytes.length) {
+      throw new Error("Backup archive entry data is truncated.");
+    }
+    if (uncompressedSize > MAX_ZIP_ENTRY_BYTES) {
+      throw new Error("Backup archive entry exceeds the maximum safe size.");
+    }
     const rawSlice = bytes.subarray(dataStart, dataStart + compressedSize);
+    const remainingBudget = Math.min(
+      MAX_ZIP_ENTRY_BYTES,
+      MAX_ZIP_TOTAL_BYTES - totalUncompressed,
+    );
+    if (remainingBudget < 0) {
+      throw new Error("Backup archive exceeds the maximum safe uncompressed size.");
+    }
 
+    let entryBytes: Uint8Array;
     if (method === 0) {
-      files.set(name, rawSlice);
-    } else if (method === 8) {
-      if (typeof DecompressionStream === "undefined") {
-        throw new Error("Compressed zip entries are not supported in this browser.");
+      if (rawSlice.byteLength > remainingBudget) {
+        throw new Error("Backup archive exceeds the maximum safe uncompressed size.");
       }
-      const ds = new DecompressionStream("deflate-raw");
-      const writer = ds.writable.getWriter();
-      const copy = new Uint8Array(rawSlice.byteLength);
-      copy.set(rawSlice);
-      void writer.write(copy).then(() => writer.close());
-      const buf = await new Response(ds.readable).arrayBuffer();
-      files.set(name, new Uint8Array(buf));
+      entryBytes = rawSlice;
+    } else if (method === 8) {
+      entryBytes = await decompressDeflateBounded(rawSlice, remainingBudget);
     } else {
       throw new Error("Unsupported compression format inside backup.");
     }
+
+    if (crc32(entryBytes) !== expectedCrc) {
+      throw new Error(`Backup archive entry "${name}" failed integrity check.`);
+    }
+    totalUncompressed += entryBytes.byteLength;
+    files.set(name, entryBytes);
   }
   return files;
 }
@@ -217,7 +296,10 @@ export async function readBackupZip(fileBytes: Uint8Array): Promise<Record<strin
       if (!m || typeof m !== "object") return m;
       const mem = m as Record<string, unknown>;
       const name = typeof mem.filename === "string" ? mem.filename : "";
-      const mdBytes = name ? files.get(`memories/${name}`) : undefined;
+      const mdBytes =
+        name && SAFE_MEMORY_FILENAME_RE.test(name)
+          ? files.get(`memories/${name}`)
+          : undefined;
       return mdBytes ? { ...mem, content: decoder.decode(mdBytes) } : mem;
     });
   }
@@ -299,6 +381,6 @@ export async function exportWorkspaceBackup(
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
   return { mode: "download", filename };
 }

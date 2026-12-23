@@ -138,7 +138,7 @@ export function SwipeableTaskRow({
   const leftActive = offsetX <= -(SWIPE_THRESHOLD - 1);
 
   return (
-    <div className="relative overflow-hidden select-none">
+    <div data-swipe-row className="relative overflow-hidden select-none">
       {/* Background action layers */}
       {showRightAction && (
         <div

@@ -121,38 +121,71 @@ export function filterAndSortTasks({
   today: string;
   calendarDate: string;
 }) {
-  const todayTasks = tasks.filter(
-    (t) => t.due_at && dayKey(t.due_at, tz) === today,
-  );
-  const completed = todayTasks.filter((t) => t.done).length;
-  const pending = todayTasks.filter((t) => !t.done).length;
+  const todayTasks: Task[] = [];
+  const selected: Task[] = [];
+  const overdueTasks: Task[] = [];
+  let completed = 0;
+  let pending = 0;
+
+  for (const task of tasks) {
+    const dueDay = task.due_at ? dayKey(task.due_at, tz) : "";
+    const isDone = !!task.done;
+    if (dueDay === today) {
+      todayTasks.push(task);
+      if (isDone) completed++;
+      else pending++;
+    }
+    if (taskVisibleOnView(view, dueDay, isDone, today, calendarDate)) {
+      selected.push(task);
+      if (!isDone && dueDay && dueDay < today) {
+        overdueTasks.push(task);
+      }
+    }
+  }
   const progress = todayTasks.length
     ? Math.round((completed / todayTasks.length) * 100)
     : 0;
-  const selected = tasks.filter((task) =>
-    taskVisibleOnView(
-      view,
-      task.due_at ? dayKey(task.due_at, tz) : "",
-      !!task.done,
-      today,
-      calendarDate,
-    ),
-  );
-  const filtered = selected
-    .filter((t) => !tag || t.tag === tag)
-    .sort((a, b) =>
-      sort === "priority"
-        ? priorityRank(a.priority) - priorityRank(b.priority) ||
-          (a.due_at || "z").localeCompare(b.due_at || "z")
-        : sort === "newest"
-          ? b.created_at.localeCompare(a.created_at) ||
-            (a.due_at || "z").localeCompare(b.due_at || "z")
-          : (a.due_at || "z").localeCompare(b.due_at || "z") ||
-            priorityRank(a.priority) - priorityRank(b.priority),
+
+  const parseDueMs = (dueAt: string | null | undefined) => {
+    if (!dueAt) return Number.POSITIVE_INFINITY;
+    const ms = Date.parse(dueAt);
+    return Number.isFinite(ms) ? ms : Number.POSITIVE_INFINITY;
+  };
+  const parseCreatedMs = (createdAt: string | null | undefined) => {
+    if (!createdAt) return 0;
+    const ms = Date.parse(createdAt);
+    return Number.isFinite(ms) ? ms : 0;
+  };
+  const dueMs = new Map<string, number>();
+  const createdMs = new Map<string, number>();
+  const filtered = selected.filter((t) => !tag || t.tag === tag);
+  for (const t of filtered) {
+    dueMs.set(t.id, parseDueMs(t.due_at));
+    createdMs.set(t.id, parseCreatedMs(t.created_at));
+  }
+  filtered.sort((a, b) => {
+    const aDue = dueMs.get(a.id)!;
+    const bDue = dueMs.get(b.id)!;
+    if (sort === "priority") {
+      return (
+        priorityRank(a.priority) - priorityRank(b.priority) ||
+        aDue - bDue ||
+        (a.due_at || "z").localeCompare(b.due_at || "z")
+      );
+    }
+    if (sort === "newest") {
+      return (
+        createdMs.get(b.id)! - createdMs.get(a.id)! ||
+        aDue - bDue ||
+        (a.due_at || "z").localeCompare(b.due_at || "z")
+      );
+    }
+    return (
+      aDue - bDue ||
+      (a.due_at || "z").localeCompare(b.due_at || "z") ||
+      priorityRank(a.priority) - priorityRank(b.priority)
     );
-  const overdueTasks = selected.filter(
-    (t) => !t.done && t.due_at && dayKey(t.due_at, tz) < today,
-  );
+  });
 
   return {
     todayTasks,

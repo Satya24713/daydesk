@@ -137,7 +137,7 @@ public final class NotificationHelper {
         PendingIntent tapIntent = openMainPendingIntent(
                 ctx,
                 "{\"action\":\"open_today\"}",
-                notifId
+                notifId * 2
         );
 
         Intent doneIntent = new Intent(ctx, TaskReminderReceiver.class);
@@ -145,7 +145,7 @@ public final class NotificationHelper {
         doneIntent.putExtra(TaskReminderReceiver.EXTRA_TASK_ID, taskId);
         PendingIntent donePendingIntent = PendingIntent.getBroadcast(
                 ctx,
-                notifId + 1,
+                notifId * 2 + 1,
                 doneIntent,
                 immutableFlags()
         );

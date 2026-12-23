@@ -44,6 +44,7 @@ import { buildRitualPrompt, getDailyRitualMode } from "@/lib/proactive-insights"
 import { EntryEditor } from "./product/tracker-entry-editor";
 import type { AttachedImage } from "./product/chat-drawer";
 import { Reveal } from "./product/primitives";
+import { PanelErrorBoundary } from "./product/workspace-error-boundary";
 import { MOTION_DURATION } from "@/lib/motion";
 import {
   buildActionSnapshots,
@@ -139,6 +140,10 @@ function prewarmDuringSplash() {
 
 export default function Workspace() {
   const [data, setData] = useState<AppData | null>(null);
+  const dataRef = useRef<AppData | null>(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<View>("today");
@@ -262,6 +267,8 @@ export default function Workspace() {
   }, [data, workspaceLoaded]);
   useEffect(() => {
     return () => {
+      aiAbortRef.current?.abort();
+      aiAbortRef.current = null;
       if (confirmClearTimer.current) clearTimeout(confirmClearTimer.current);
       if (promptFocusTimer.current) clearTimeout(promptFocusTimer.current);
       if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
@@ -930,28 +937,63 @@ export default function Workspace() {
         : prev,
     );
     try {
-      const results = await Promise.all(
+      const settled = await Promise.allSettled(
         updates.map((u) =>
           api<Task>(`tasks/${u.id}`, "PATCH", { due_at: u.due_at }),
         ),
       );
       const reconciledMap = new Map<string, Task>();
-      for (const r of results) {
-        if (r && r.id) reconciledMap.set(r.id, r);
-      }
-      if (reconciledMap.size > 0) {
+      const succeededIds = new Set<string>();
+      const failedIds = new Set<string>();
+      let firstError: string | null = null;
+      settled.forEach((outcome, index) => {
+        const id = updates[index].id;
+        if (outcome.status === "fulfilled") {
+          succeededIds.add(id);
+          if (outcome.value && outcome.value.id) {
+            reconciledMap.set(outcome.value.id, outcome.value);
+          }
+        } else {
+          failedIds.add(id);
+          if (!firstError) {
+            firstError =
+              outcome.reason instanceof Error
+                ? outcome.reason.message
+                : String(outcome.reason);
+          }
+        }
+      });
+      if (reconciledMap.size > 0 || failedIds.size > 0) {
         setData((prev) =>
           prev
             ? {
                 ...prev,
-                tasks: prev.tasks.map((t) => reconciledMap.get(t.id) ?? t),
+                tasks: prev.tasks.map((t) => {
+                  const reconciled = reconciledMap.get(t.id);
+                  if (reconciled) return reconciled;
+                  if (failedIds.has(t.id) && previousMap.has(t.id)) {
+                    return { ...t, due_at: previousMap.get(t.id) ?? t.due_at };
+                  }
+                  return t;
+                }),
               }
             : prev,
         );
       }
+      if (succeededIds.size === 0) {
+        toast.error(firstError || "Couldn't move overdue tasks.");
+        return;
+      }
+      if (failedIds.size > 0) {
+        toast.error(
+          `Moved ${succeededIds.size} of ${updates.length} tasks; ${failedIds.size} failed.`,
+        );
+        return;
+      }
+      const movedPrevious = previousDueById.filter((p) => succeededIds.has(p.id));
       haptic("success");
       toast.success(
-        `Moved ${updates.length} overdue ${updates.length === 1 ? "task" : "tasks"} to Today`,
+        `Moved ${succeededIds.size} overdue ${succeededIds.size === 1 ? "task" : "tasks"} to Today`,
         {
           duration: 5000,
           action: {
@@ -962,69 +1004,62 @@ export default function Workspace() {
                   ? {
                       ...prev,
                       tasks: prev.tasks.map((t) =>
-                        previousMap.has(t.id)
+                        succeededIds.has(t.id) && previousMap.has(t.id)
                           ? { ...t, due_at: previousMap.get(t.id) ?? t.due_at }
                           : t,
                       ),
                     }
                   : prev,
               );
-              void Promise.all(
-                previousDueById.map((p) =>
+              void Promise.allSettled(
+                movedPrevious.map((p) =>
                   api<Task>(`tasks/${p.id}`, "PATCH", { due_at: p.due_at }),
                 ),
-              )
-                .then((restored) => {
-                  const restoredMap = new Map<string, Task>();
-                  for (const r of restored) {
-                    if (r && r.id) restoredMap.set(r.id, r);
+              ).then((undoSettled) => {
+                const restoredMap = new Map<string, Task>();
+                const undoFailedIds = new Set<string>();
+                let undoError: string | null = null;
+                undoSettled.forEach((outcome, index) => {
+                  const id = movedPrevious[index].id;
+                  if (outcome.status === "fulfilled") {
+                    if (outcome.value && outcome.value.id) {
+                      restoredMap.set(outcome.value.id, outcome.value);
+                    }
+                  } else {
+                    undoFailedIds.add(id);
+                    if (!undoError) {
+                      undoError =
+                        outcome.reason instanceof Error
+                          ? outcome.reason.message
+                          : String(outcome.reason);
+                    }
                   }
-                  if (restoredMap.size > 0) {
-                    setData((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            tasks: prev.tasks.map(
-                              (t) => restoredMap.get(t.id) ?? t,
-                            ),
-                          }
-                        : prev,
-                    );
-                  }
-                })
-                .catch((e) => {
+                });
+                if (restoredMap.size > 0 || undoFailedIds.size > 0) {
                   setData((prev) =>
                     prev
                       ? {
                           ...prev,
-                          tasks: prev.tasks.map((t) =>
-                            nextMap.has(t.id)
-                              ? { ...t, due_at: nextMap.get(t.id) ?? t.due_at }
-                              : t,
-                          ),
+                          tasks: prev.tasks.map((t) => {
+                            const restored = restoredMap.get(t.id);
+                            if (restored) return restored;
+                            if (undoFailedIds.has(t.id) && nextMap.has(t.id)) {
+                              return { ...t, due_at: nextMap.get(t.id) ?? t.due_at };
+                            }
+                            return t;
+                          }),
                         }
                       : prev,
                   );
-                  toast.error((e as Error).message);
-                });
+                }
+                if (undoFailedIds.size > 0) {
+                  toast.error(undoError || "Couldn't undo all overdue task changes.");
+                }
+              });
             },
           },
         },
       );
-    } catch (e) {
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              tasks: prev.tasks.map((t) =>
-                previousMap.has(t.id)
-                  ? { ...t, due_at: previousMap.get(t.id) ?? t.due_at }
-                  : t,
-              ),
-            }
-          : prev,
-      );
-      toast.error((e as Error).message);
     } finally {
       setTriagingOverdue(false);
     }
@@ -1596,7 +1631,8 @@ export default function Workspace() {
 
   const handleRegenerateReply = useCallback(
     async (id: string, userText: string, userMessageId?: string | null) => {
-      if (aiRequest.current || aiBusyRef.current || truncatingRef.current) return;
+      const trimmed = userText.trim();
+      if (!trimmed || !data?.aiConfigured || aiRequest.current || aiBusyRef.current || truncatingRef.current) return;
       const truncateId = userMessageId || id;
       const targetUserMsg = userMessageId
         ? data?.messages.find((m) => m.id === userMessageId)
@@ -1623,18 +1659,18 @@ export default function Workspace() {
         if (idx === -1) return current;
         return { ...current, messages: current.messages.slice(0, idx) };
       });
-      void sendPromptTextRef.current(userText, {
+      void sendPromptTextRef.current(trimmed, {
         isResend: true,
         memoryIds: memoryIds ?? [],
       });
     },
-    [data?.messages],
+    [data?.aiConfigured, data?.messages],
   );
 
   const handleEditUserMessage = useCallback(
     async (messageId: string, nextText: string) => {
       const trimmed = nextText.trim();
-      if (!trimmed || aiRequest.current || aiBusyRef.current || truncatingRef.current)
+      if (!trimmed || !data?.aiConfigured || aiRequest.current || aiBusyRef.current || truncatingRef.current)
         return;
       const targetUserMsg = data?.messages.find((m) => m.id === messageId);
       const memoryIds = targetUserMsg?.memories?.map((m) => m.id);
@@ -1658,7 +1694,7 @@ export default function Workspace() {
         memoryIds: memoryIds ?? [],
       });
     },
-    [data?.messages],
+    [data?.aiConfigured, data?.messages],
   );
 
   const handleToggleDismissProposal = useCallback((id: string) => {
@@ -1686,7 +1722,8 @@ export default function Workspace() {
     async (id: string, selectedIndices?: number[]) => {
       if (busyIdsRef.current.has(id) || !startBusy(id)) return;
       try {
-        const message = data?.messages.find((m) => m.id === id);
+        const currentData = dataRef.current;
+        const message = currentData?.messages.find((m) => m.id === id);
         const proposal = message?.proposal || [];
         const indices = selectedIndices
           ? selectedIndices.filter(
@@ -1695,7 +1732,7 @@ export default function Workspace() {
           : proposal.map((_, idx) => idx);
         const appliedSubset = indices.map((idx) => proposal[idx]);
         const snapshots = appliedSubset.length
-          ? buildActionSnapshots(appliedSubset, data, tz, today)
+          ? buildActionSnapshots(appliedSubset, currentData, tz, today)
           : [];
         const applyRes = await api<{
           ok?: boolean;
@@ -1732,7 +1769,7 @@ export default function Workspace() {
         stopBusy(id);
       }
     },
-    [data, saved, startBusy, stopBusy, today, tz],
+    [saved, startBusy, stopBusy, today, tz],
   );
 
   const isScrollLocked =
@@ -1804,34 +1841,36 @@ export default function Workspace() {
           </div>
         </main>
       ) : view === "upcoming" ? (
-        <UpcomingView
-          recovery={recovery}
-          tasks={tasks}
-          upcomingVisibleTasks={upcomingVisibleTasks}
-          upcomingGroups={upcomingGroups}
-          horizon={horizon}
-          horizonDir={horizonDir}
-          calendarDate={calendarDate}
-          tag={tag}
-          tags={tags}
-          tagColorMap={tagColorMap}
-          pendingTagCounts={pendingTagCounts}
-          sort={sort}
-          tz={tz}
-          today={today}
-          now={now}
-          busyIds={busyIds}
-          onOpenSearch={openSearch}
-          onOpenSettings={openSettings}
-          onSelectHorizon={handleSelectHorizon}
-          onSetCalendarDate={setCalendarDate}
-          onSetTag={setTag}
-          onCycleSort={cycleSort}
-          onToggleTask={toggle}
-          onSnoozeTask={snoozeToTomorrow}
-          onEditTask={setEditing}
-          onLoadArchive={loadAllArchivedTasks}
-        />
+        <PanelErrorBoundary panelName="Upcoming">
+          <UpcomingView
+            recovery={recovery}
+            tasks={tasks}
+            upcomingVisibleTasks={upcomingVisibleTasks}
+            upcomingGroups={upcomingGroups}
+            horizon={horizon}
+            horizonDir={horizonDir}
+            calendarDate={calendarDate}
+            tag={tag}
+            tags={tags}
+            tagColorMap={tagColorMap}
+            pendingTagCounts={pendingTagCounts}
+            sort={sort}
+            tz={tz}
+            today={today}
+            now={now}
+            busyIds={busyIds}
+            onOpenSearch={openSearch}
+            onOpenSettings={openSettings}
+            onSelectHorizon={handleSelectHorizon}
+            onSetCalendarDate={setCalendarDate}
+            onSetTag={setTag}
+            onCycleSort={cycleSort}
+            onToggleTask={toggle}
+            onSnoozeTask={snoozeToTomorrow}
+            onEditTask={setEditing}
+            onLoadArchive={loadAllArchivedTasks}
+          />
+        </PanelErrorBoundary>
       ) : (
         <main
           id="main-content"
@@ -1860,24 +1899,27 @@ export default function Workspace() {
           )}
           <Reveal key={view} className="view-enter">
             {view === "tracker" ? (
-              <Suspense
-                fallback={
-                  <div className="loading-state" role="status">
-                    <p>Loading trackers…</p>
-                  </div>
-                }
-              >
-                <TrackerPanel
-                  metrics={metrics}
-                  entries={data?.metricEntries || []}
-                  tasks={tasks}
-                  timezone={tz}
-                  now={now}
-                  openNewTrigger={newTrackerTrigger}
-                  onChange={saved}
-                />
-              </Suspense>
+              <PanelErrorBoundary panelName="Trackers">
+                <Suspense
+                  fallback={
+                    <div className="loading-state" role="status">
+                      <p>Loading trackers…</p>
+                    </div>
+                  }
+                >
+                  <TrackerPanel
+                    metrics={metrics}
+                    entries={data?.metricEntries || []}
+                    tasks={tasks}
+                    timezone={tz}
+                    now={now}
+                    openNewTrigger={newTrackerTrigger}
+                    onChange={saved}
+                  />
+                </Suspense>
+              </PanelErrorBoundary>
             ) : view === "journal" ? (
+              <PanelErrorBoundary panelName="Journal">
               <JournalView
                 journal={journal}
                 totalJournalCount={data?.windowMeta?.totalJournalCount}
@@ -1954,7 +1996,9 @@ export default function Workspace() {
                   });
                 }}
               />
+              </PanelErrorBoundary>
             ) : (
+              <PanelErrorBoundary panelName="Today">
               <TodayView
                 now={now}
                 tz={tz}
@@ -1990,12 +2034,14 @@ export default function Workspace() {
                 onSnoozeTask={snoozeToTomorrow}
                 onEditTask={setEditing}
               />
+              </PanelErrorBoundary>
             )}
           </Reveal>
         </main>
       )}
 
       {aiOpen && (
+        <PanelErrorBoundary panelName="Assistant">
         <Suspense fallback={null}>
           <ChatDrawer
             closing={aiClosing}
@@ -2099,6 +2145,7 @@ export default function Workspace() {
             onToggleDismissProposal={handleToggleDismissProposal}
           />
         </Suspense>
+        </PanelErrorBoundary>
       )}
 
       {catPickerOpen && (

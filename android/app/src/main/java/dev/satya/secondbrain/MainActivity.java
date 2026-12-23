@@ -104,7 +104,7 @@ public class MainActivity extends AppCompatActivity {
             window.setStatusBarColor(Color.parseColor("#FCFCFD"));
         }
 
-        dbHelper = new DatabaseHelper(this);
+        dbHelper = DatabaseHelper.getInstance(getApplicationContext());
 
         FrameLayout root = new FrameLayout(this);
         root.setFitsSystemWindows(true);
@@ -120,7 +120,6 @@ public class MainActivity extends AppCompatActivity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setDatabaseEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowFileAccessFromFileURLs(false);
         settings.setAllowUniversalAccessFromFileURLs(false);
@@ -633,12 +632,18 @@ public class MainActivity extends AppCompatActivity {
                 if (rawIn == null) throw new IOException("No input stream");
                 try (ZipInputStream zis = new ZipInputStream(rawIn)) {
                     ZipEntry entry;
+                    final long maxBackupBytes = 256L * 1024L * 1024L;
                     while ((entry = zis.getNextEntry()) != null) {
                         if (entry.getName().equals(dbName)) {
                             try (FileOutputStream fos = new FileOutputStream(tempDb)) {
                                 byte[] buffer = new byte[8192];
+                                long totalRead = 0L;
                                 int read;
                                 while ((read = zis.read(buffer)) != -1) {
+                                    totalRead += read;
+                                    if (totalRead > maxBackupBytes) {
+                                        throw new IOException("Backup database exceeds maximum safe size");
+                                    }
                                     fos.write(buffer, 0, read);
                                 }
                             }
@@ -670,6 +675,16 @@ public class MainActivity extends AppCompatActivity {
                 try (Cursor c = checkDb.rawQuery("PRAGMA quick_check", null)) {
                     if (!c.moveToFirst() || !"ok".equalsIgnoreCase(c.getString(0))) {
                         throw new IOException("Backup integrity check failed");
+                    }
+                }
+                String[] requiredTables = {"users", "tasks", "metrics", "metric_entries", "journal", "messages"};
+                for (String table : requiredTables) {
+                    try (Cursor tc = checkDb.rawQuery(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+                            new String[]{table})) {
+                        if (!tc.moveToFirst()) {
+                            throw new IOException("Backup is missing required table: " + table);
+                        }
                     }
                 }
                 try (Cursor c = checkDb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
@@ -897,12 +912,32 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         voiceActive = false;
         cancelVoiceRestart();
+        if (fileCallback != null) {
+            try { fileCallback.onReceiveValue(null); } catch (Exception ignored) { }
+            fileCallback = null;
+        }
         if (speechRecognizer != null) {
             try { speechRecognizer.destroy(); } catch (Exception ignored) { }
             speechRecognizer = null;
         }
-        exportExecutor.shutdown();
-        if (bridge != null) bridge.close();
+        exportExecutor.shutdownNow();
+        if (bridge != null) {
+            bridge.close();
+            bridge = null;
+        }
+        if (webView != null) {
+            try {
+                webView.removeJavascriptInterface("AndroidBridge");
+                webView.stopLoading();
+                webView.setWebChromeClient(null);
+                webView.setWebViewClient(new WebViewClient());
+                if (webView.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) webView.getParent()).removeView(webView);
+                }
+                webView.destroy();
+            } catch (Exception ignored) { }
+            webView = null;
+        }
         super.onDestroy();
     }
 }

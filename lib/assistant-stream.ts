@@ -1,44 +1,184 @@
+const HEX4_RE = /^[0-9a-fA-F]{4}$/;
+
+export type ReplyStreamParser = {
+  push(chunk: string): string;
+  current(): string;
+};
+
+/**
+ * O(N) incremental parser that extracts only the top-level `"reply"` JSON string
+ * from streaming model output without rescanning or reparsing the entire buffer
+ * on every chunk. Holds incomplete escape sequences and trailing high surrogates
+ * until the next chunk completes them.
+ */
+export function createReplyStreamParser(): ReplyStreamParser {
+  let raw = "";
+  let depth = 0;
+  let scanPos = 0;
+  let valueStart = -1;
+  let decodePos = -1;
+  let decoded = "";
+  let finished = false;
+  let invalid = false;
+
+  const findReplyValueStart = () => {
+    while (scanPos < raw.length) {
+      const ch = raw[scanPos];
+      if (ch === "{") {
+        depth++;
+        scanPos++;
+      } else if (ch === "}") {
+        depth--;
+        scanPos++;
+      } else if (ch === '"') {
+        const keyStart = scanPos;
+        let i = scanPos + 1;
+        let closed = false;
+        while (i < raw.length) {
+          if (raw[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (raw[i] === '"') {
+            closed = true;
+            break;
+          }
+          i++;
+        }
+        if (!closed) {
+          // Wait for more chunks to complete this string literal.
+          return;
+        }
+        const isReplyKey = depth === 1 && raw.slice(keyStart, i + 1) === '"reply"';
+        if (!isReplyKey) {
+          scanPos = i + 1;
+          continue;
+        }
+        let p = i + 1;
+        while (p < raw.length && /\s/.test(raw[p])) p++;
+        if (p >= raw.length) return; // Wait for ':'
+        if (raw[p] !== ":") {
+          scanPos = p;
+          continue;
+        }
+        p++;
+        while (p < raw.length && /\s/.test(raw[p])) p++;
+        if (p >= raw.length) return; // Wait for '"'
+        if (raw[p] !== '"') {
+          scanPos = p;
+          continue;
+        }
+        valueStart = p + 1;
+        decodePos = valueStart;
+        return;
+      } else {
+        scanPos++;
+      }
+    }
+  };
+
+  const decodeAvailable = () => {
+    if (valueStart === -1 || finished || invalid) return;
+    while (decodePos < raw.length) {
+      const ch = raw[decodePos];
+      if (ch === '"') {
+        finished = true;
+        return;
+      }
+      if (ch === "\\") {
+        if (decodePos + 1 >= raw.length) return; // Incomplete escape
+        const esc = raw[decodePos + 1];
+        switch (esc) {
+          case '"':
+            decoded += '"';
+            decodePos += 2;
+            break;
+          case "\\":
+            decoded += "\\";
+            decodePos += 2;
+            break;
+          case "/":
+            decoded += "/";
+            decodePos += 2;
+            break;
+          case "b":
+            decoded += "\b";
+            decodePos += 2;
+            break;
+          case "f":
+            decoded += "\f";
+            decodePos += 2;
+            break;
+          case "n":
+            decoded += "\n";
+            decodePos += 2;
+            break;
+          case "r":
+            decoded += "\r";
+            decodePos += 2;
+            break;
+          case "t":
+            decoded += "\t";
+            decodePos += 2;
+            break;
+          case "u": {
+            if (decodePos + 6 > raw.length) return; // Wait for 4 hex digits
+            const hex = raw.slice(decodePos + 2, decodePos + 6);
+            if (!HEX4_RE.test(hex)) {
+              invalid = true;
+              return;
+            }
+            decoded += String.fromCharCode(parseInt(hex, 16));
+            decodePos += 6;
+            break;
+          }
+          default:
+            invalid = true;
+            return;
+        }
+      } else {
+        const code = raw.charCodeAt(decodePos);
+        if (code < 0x20) {
+          invalid = true;
+          return;
+        }
+        // Fast-path: copy contiguous unescaped safe run in one slice.
+        let runEnd = decodePos + 1;
+        while (runEnd < raw.length) {
+          const c = raw.charCodeAt(runEnd);
+          if (c === 34 || c === 92 || c < 0x20) break; // '"' or '\\' or control
+          runEnd++;
+        }
+        decoded += raw.slice(decodePos, runEnd);
+        decodePos = runEnd;
+      }
+    }
+  };
+
+  const current = () => {
+    if (!decoded) return "";
+    // Hold a trailing high surrogate until the following chunk completes the emoji.
+    const last = decoded.charCodeAt(decoded.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) return decoded.slice(0, -1);
+    return decoded;
+  };
+
+  return {
+    push(chunk: string): string {
+      if (!chunk || finished || invalid) return current();
+      raw += chunk;
+      if (valueStart === -1) findReplyValueStart();
+      if (valueStart !== -1) decodeAvailable();
+      return current();
+    },
+    current,
+  };
+}
+
 // Read only the top-level reply string from incomplete structured JSON. Never
 // expose proposal JSON or incomplete escape sequences in the chat bubble.
 export function partialReply(raw: string): string {
-  let depth = 0;
-  for (let i = 0; i < raw.length; i++) {
-    if (raw[i] === "{") depth++;
-    else if (raw[i] === "}") depth--;
-    else if (raw[i] === '"') {
-      const start = i;
-      for (i++; i < raw.length; i++) {
-        if (raw[i] === "\\") i++;
-        else if (raw[i] === '"') break;
-      }
-      if (depth !== 1 || raw.slice(start, i + 1) !== '"reply"') continue;
-      let p = i + 1;
-      while (p < raw.length && /\s/.test(raw[p])) p++;
-      if (raw[p] !== ":") continue;
-      p++;
-      while (p < raw.length && /\s/.test(raw[p])) p++;
-      if (raw[p] !== '"') continue;
-      const valueStart = p + 1;
-      let end = valueStart;
-      while (end < raw.length) {
-        if (raw[end] === '"') break;
-        if (raw[end] === "\\") {
-          const size = raw[end + 1] === "u" ? 6 : 2;
-          if (end + size > raw.length) break;
-          end += size;
-        } else end++;
-      }
-      try {
-        let text: string = JSON.parse(`"${raw.slice(valueStart, end)}"`);
-        // Hold a high surrogate until the following chunk completes the emoji.
-        if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
-        return text;
-      } catch {
-        return "";
-      }
-    }
-  }
-  return "";
+  return createReplyStreamParser().push(raw);
 }
 
 // SSE boundaries can span network chunks, including UTF-8 characters and CRLF.

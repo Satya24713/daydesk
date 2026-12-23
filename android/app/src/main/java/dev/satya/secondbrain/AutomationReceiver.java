@@ -30,20 +30,16 @@ public class AutomationReceiver extends BroadcastReceiver {
         final PendingResult pendingResult = goAsync();
         EXECUTOR.execute(() -> {
             try {
-                DatabaseHelper dbHelper = new DatabaseHelper(appContext);
+                DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
                 AlarmScheduler.AutomationRecord rec = null;
                 boolean found = false;
-                try {
-                    JSONObject auto = dbHelper.getAutomation(autoId);
-                    if (auto != null) {
-                        found = true;
-                        rec = AlarmScheduler.AutomationRecord.fromJson(auto);
-                        if (rec != null && rec.enabled) {
-                            AlarmScheduler.scheduleAutomation(appContext, rec);
-                        }
+                JSONObject auto = dbHelper.getAutomation(autoId);
+                if (auto != null) {
+                    found = true;
+                    rec = AlarmScheduler.AutomationRecord.fromJson(auto);
+                    if (rec != null && rec.enabled) {
+                        AlarmScheduler.scheduleAutomation(appContext, rec);
                     }
-                } finally {
-                    dbHelper.close();
                 }
                 if (!found || (rec != null && !rec.enabled)) return;
 
@@ -61,7 +57,7 @@ public class AutomationReceiver extends BroadcastReceiver {
                     scheduled = scheduler.schedule(jobInfo) == JobScheduler.RESULT_SUCCESS;
                 }
                 if (!scheduled) {
-                    executeAutomation(appContext, autoId, false);
+                    android.util.Log.w("DaydeskAuto", "JobScheduler rejected automation job; avoiding ANR in goAsync");
                 }
             } catch (Exception e) {
                 android.util.Log.w("DaydeskAuto", "Failed to schedule automation job: " + e.getMessage());
@@ -78,7 +74,7 @@ public class AutomationReceiver extends BroadcastReceiver {
     }
 
     static void executeAutomation(Context appContext, String autoId, boolean fromAlarm) {
-        DatabaseHelper dbHelper = new DatabaseHelper(appContext);
+        DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
         try {
             JSONObject auto = dbHelper.getAutomation(autoId);
             if (auto == null) return;
@@ -115,7 +111,6 @@ public class AutomationReceiver extends BroadcastReceiver {
                     AlarmScheduler.scheduleAutomation(appContext, rec);
                 }
             }
-            dbHelper.close();
         }
     }
 }

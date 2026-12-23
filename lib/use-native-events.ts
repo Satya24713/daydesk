@@ -35,6 +35,8 @@ export function useNativeEvents({
   const metricsRef = useRef<Metric[]>(metrics);
   const startVoiceRef = useRef(startVoice);
   const onDeepLinkRef = useRef(onDeepLink);
+  const loadRef = useRef(load);
+  const focusPromptSoonRef = useRef(focusPromptSoon);
 
   useEffect(() => {
     startVoiceRef.current = startVoice;
@@ -43,6 +45,14 @@ export function useNativeEvents({
   useEffect(() => {
     onDeepLinkRef.current = onDeepLink;
   }, [onDeepLink]);
+
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  useEffect(() => {
+    focusPromptSoonRef.current = focusPromptSoon;
+  }, [focusPromptSoon]);
 
   useEffect(() => {
     metricsRef.current = metrics;
@@ -63,7 +73,7 @@ export function useNativeEvents({
       const prefill = `Turn this shared note into a task, journal entry, or tracker log:\n\n${sharedText}`;
       setPrompt(prefill);
       setAiOpen(true);
-      focusPromptSoon(60);
+      focusPromptSoonRef.current(60);
     };
 
     const handleWidgetAction = (raw: string | null | undefined) => {
@@ -95,9 +105,9 @@ export function useNativeEvents({
         setView("tracker");
         setNewTrackerTrigger((n) => n + 1);
       } else if (action === "open_ai") {
-        void load();
+        void loadRef.current();
         setAiOpen(true);
-        focusPromptSoon(60);
+        focusPromptSoonRef.current(60);
       } else if (action === "voice_orb") {
         startVoiceRef.current("orb");
       } else if (action === "log_metric" && metricId) {
@@ -131,12 +141,12 @@ export function useNativeEvents({
       handleWidgetAction(action);
     };
     const onRefresh = () => {
-      void load();
+      void loadRef.current();
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         window.AndroidBridge?.flushPendingEvents?.();
-        void load();
+        void loadRef.current();
       }
     };
 
@@ -151,8 +161,6 @@ export function useNativeEvents({
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [
-    focusPromptSoon,
-    load,
     setAiOpen,
     setEditing,
     setLogMetric,

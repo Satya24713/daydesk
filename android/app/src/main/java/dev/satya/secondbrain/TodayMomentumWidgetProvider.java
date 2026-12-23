@@ -28,59 +28,8 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent != null) {
-            String action = intent.getAction();
-            if (ACTION_TOGGLE_TASK.equals(action)) {
-                final Context appContext = context.getApplicationContext();
-                final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
-                final PendingResult pendingResult = goAsync();
-                EXECUTOR.execute(() -> {
-                    try {
-                        completeTask(appContext, taskId);
-                    } finally {
-                        pendingResult.finish();
-                    }
-                });
-                return;
-            }
-            if (ACTION_ITEM_CLICK.equals(action)) {
-                String subAction = intent.getStringExtra(EXTRA_SUB_ACTION);
-                if (SUB_ACTION_TOGGLE.equals(subAction)) {
-                    final Context appContext = context.getApplicationContext();
-                    final String taskId = intent.getStringExtra(EXTRA_TASK_ID);
-                    final PendingResult pendingResult = goAsync();
-                    EXECUTOR.execute(() -> {
-                        try {
-                            completeTask(appContext, taskId);
-                        } finally {
-                            pendingResult.finish();
-                        }
-                    });
-                } else {
-                    WidgetUpdater.launchMainWithAction(context, "open_today", null);
-                }
-                return;
-            }
-        }
+        // Mutating widget actions are routed exclusively through non-exported WidgetActionReceiver.
         super.onReceive(context, intent);
-    }
-
-    private static void completeTask(Context context, String taskId) {
-        if (taskId == null || taskId.trim().isEmpty()) return;
-        Context appContext = context.getApplicationContext();
-        DatabaseHelper dbHelper = new DatabaseHelper(appContext);
-        try {
-            JSONObject patch = new JSONObject();
-            patch.put("done", true);
-            dbHelper.updateTask(taskId, patch);
-            AlarmScheduler.cancelTaskReminder(appContext, taskId);
-            NotificationHelper.cancelTaskNotification(appContext, taskId);
-            WidgetUpdater.markMutated(context);
-        } catch (Exception ignored) {
-        } finally {
-            dbHelper.close();
-        }
-        WidgetUpdater.refreshAll(context);
     }
 
     @Override
@@ -137,8 +86,8 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
         views.setRemoteAdapter(R.id.widget_today_list, serviceIntent);
         views.setEmptyView(R.id.widget_today_list, R.id.widget_today_empty);
 
-        // Explicit mutable PendingIntent template so ListView fill-in extras survive on Android 12-16
-        Intent templateIntent = new Intent(context, TodayMomentumWidgetProvider.class);
+        // Explicit mutable PendingIntent template routed to non-exported WidgetActionReceiver
+        Intent templateIntent = new Intent(context, WidgetActionReceiver.class);
         templateIntent.setAction(ACTION_ITEM_CLICK);
         templateIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
         PendingIntent templatePending = PendingIntent.getBroadcast(
@@ -154,7 +103,7 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
         int unscheduledOpenCount = 0;
         int completedToday = 0;
 
-        DatabaseHelper dbHelper = new DatabaseHelper(context.getApplicationContext());
+        DatabaseHelper dbHelper = DatabaseHelper.getInstance(context.getApplicationContext());
         try {
             SQLiteDatabase db = dbHelper.getReadableDatabase();
             TimeZone tz = WidgetUpdater.getUserTimeZone(db);
@@ -183,8 +132,6 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
                 if (c.moveToFirst()) completedToday = c.getInt(0);
             }
         } catch (Exception ignored) {
-        } finally {
-            dbHelper.close();
         }
 
         int totalToday = openDueCount + completedToday;

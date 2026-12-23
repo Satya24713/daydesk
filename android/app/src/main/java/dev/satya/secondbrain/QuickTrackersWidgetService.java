@@ -60,7 +60,7 @@ public class QuickTrackersWidgetService extends RemoteViewsService {
         @Override
         public void onDataSetChanged() {
             List<TrackerRow> next = new ArrayList<>();
-            DatabaseHelper dbHelper = new DatabaseHelper(context);
+            DatabaseHelper dbHelper = DatabaseHelper.getInstance(context);
             try {
                 SQLiteDatabase db = dbHelper.getReadableDatabase();
                 TimeZone tz = WidgetUpdater.getUserTimeZone(db);
@@ -93,8 +93,6 @@ public class QuickTrackersWidgetService extends RemoteViewsService {
                     }
                 }
             } catch (Exception ignored) {
-            } finally {
-                dbHelper.close();
             }
 
             synchronized (rows) {

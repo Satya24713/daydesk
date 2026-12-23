@@ -1,4 +1,4 @@
-import { partialReply, readSSE } from "./assistant-stream";
+import { createReplyStreamParser, readSSE } from "./assistant-stream";
 import { safeAssistantResult, safeWorkspaceData } from "./assistant-contract.ts";
 import type { Action } from "./types";
 
@@ -16,9 +16,38 @@ type BridgeEvent =
   | { type: "progress" }
   | { type: "done"; result: unknown }
   | { type: "error"; error: string };
+
+let fallbackIdCounter = 0;
+function safeRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    return Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  fallbackIdCounter += 1;
+  return `req-${Date.now()}-${fallbackIdCounter}`;
+}
+
+function isBridgeEvent(value: unknown): value is BridgeEvent {
+  if (!value || typeof value !== "object") return false;
+  const ev = value as Record<string, unknown>;
+  if (ev.type === "progress" || ev.type === "done") return true;
+  if (ev.type === "chunk" || ev.type === "thinking") {
+    return typeof ev.text === "string";
+  }
+  if (ev.type === "error") {
+    return typeof ev.error === "string" || ev.error === undefined;
+  }
+  return false;
+}
+
 let activeAssistantBridgeId: string | null = null;
 const bridgeRequests = new Map<string, (event: BridgeEvent) => void>();
-const dispatchBridgeEvent = (requestId: string, event: BridgeEvent) => {
+const dispatchBridgeEvent = (requestId: string, event: unknown) => {
+  if (!isBridgeEvent(event)) return;
   bridgeRequests.get(requestId)?.(event);
 };
 
@@ -83,11 +112,25 @@ function nativeRequest<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
-    const id = crypto.randomUUID();
+    const id = safeRequestId();
     const chat = path === "assistant" && method === "POST";
-    if (chat) activeAssistantBridgeId = id;
+    if (chat) {
+      if (activeAssistantBridgeId && activeAssistantBridgeId !== id) {
+        cancelActiveAssistant();
+      }
+      activeAssistantBridgeId = id;
+    }
+    if (signal?.aborted) {
+      if (chat) {
+        if (activeAssistantBridgeId === id) activeAssistantBridgeId = null;
+        window.AndroidBridge?.cancelAiRequest?.();
+      }
+      const err = new Error("Cancelled");
+      err.name = "AbortError";
+      reject(err);
+      return;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let deadline: ReturnType<typeof setTimeout> | undefined;
     const cleanup = () => {
       clearTimeout(timer);
       clearTimeout(deadline);
@@ -103,10 +146,6 @@ function nativeRequest<T>(
       reject(err);
     };
     if (signal) {
-      if (signal.aborted) {
-        onAbort();
-        return;
-      }
       signal.addEventListener("abort", onAbort, { once: true });
     }
     const timedOut = () => {
@@ -114,16 +153,18 @@ function nativeRequest<T>(
       if (chat) window.AndroidBridge?.cancelAiRequest?.();
       reject(
         new Error(
-          "The request timed out. Reopen chat to check whether your reply was saved.",
+          chat
+            ? "The request timed out. Reopen chat to check whether your reply was saved."
+            : "The request timed out. Please try again.",
         ),
       );
     };
+    const deadline = setTimeout(timedOut, chat ? 300000 : 240000);
     const touch = () => {
       clearTimeout(timer);
       timer = setTimeout(timedOut, chat ? 45000 : 180000);
     };
     touch();
-    if (chat) deadline = setTimeout(timedOut, 300000);
     if (window.onAndroidApiEvent !== dispatchBridgeEvent) {
       window.onAndroidApiEvent = dispatchBridgeEvent;
     }
@@ -142,8 +183,11 @@ function nativeRequest<T>(
         return;
       }
       cleanup();
-      if (event.type === "error") reject(new Error(event.error));
-      else resolve(event.result as T);
+      if (event.type === "error") {
+        reject(new Error(event.error || "Could not complete the request. Please try again."));
+      } else {
+        resolve(event.result as T);
+      }
     });
     try {
       window.AndroidBridge!.handleApiAsync!(
@@ -206,10 +250,9 @@ export async function streamAssistant(
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     ...context,
   };
-  let raw = "";
+  const replyParser = createReplyStreamParser();
   const onChunk = (chunk: string) => {
-    raw += chunk;
-    const text = partialReply(raw);
+    const text = replyParser.push(chunk);
     if (text) onText(text);
   };
   if (typeof window !== "undefined" && window.AndroidBridge?.handleApiAsync)
@@ -250,12 +293,21 @@ export async function streamAssistant(
   }
   if (!response.body) throw new Error("The reply stream could not be opened.");
   for await (const event of readSSE(response.body)) {
-    const data = JSON.parse(event) as BridgeEvent;
-    if (data.type === "progress") onProgress?.();
-    else if (data.type === "thinking") onThinking?.(data.text);
-    else if (data.type === "chunk") onChunk(data.text);
-    else if (data.type === "error") throw new Error(data.error);
-    else if (data.type === "done") return safeAssistantResult(data.result);
+    const trimmed = event.trim();
+    if (!trimmed || trimmed === "[DONE]") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!isBridgeEvent(parsed)) continue;
+    if (parsed.type === "progress") onProgress?.();
+    else if (parsed.type === "thinking") onThinking?.(parsed.text);
+    else if (parsed.type === "chunk") onChunk(parsed.text);
+    else if (parsed.type === "error") {
+      throw new Error(parsed.error || "Could not complete the reply. Please try again.");
+    } else if (parsed.type === "done") return safeAssistantResult(parsed.result);
   }
   throw new Error("The reply was interrupted. Please try again.");
 }
@@ -266,7 +318,8 @@ export async function api<T = unknown>(
   body?: unknown,
 ): Promise<T> {
   const normalizedMethod = method.toUpperCase();
-  const isWorkspaceGet = path === "workspace" && normalizedMethod === "GET";
+  const normalizedPath = path.replace(/^\/+/, "").split("?")[0];
+  const isWorkspaceGet = normalizedPath === "workspace" && normalizedMethod === "GET";
   if (typeof window !== "undefined" && window.AndroidBridge) {
     if (window.AndroidBridge.handleApiAsync) {
       const result = await nativeRequest<unknown>(path, normalizedMethod, body);
@@ -281,8 +334,8 @@ export async function api<T = unknown>(
         ),
       );
       const result = JSON.parse(responseStr);
-      if (result && typeof result === "object" && "error" in result) {
-        throw new Error(result.error || "Could not save. Please try again.");
+      if (result && typeof result === "object" && "error" in result && result.error != null) {
+        throw new Error(String(result.error) || "Could not save. Please try again.");
       }
       return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
     } catch (e) {

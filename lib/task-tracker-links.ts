@@ -1,21 +1,39 @@
 export const TASK_TRACKER_LINKS_KEY = "daydesk_task_tracker_links";
 
+let cachedLinks: Record<string, string> | null = null;
+let cachedRaw: string | null = null;
+
 export function loadTaskTrackerLinks(): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
     const raw = window.localStorage.getItem(TASK_TRACKER_LINKS_KEY);
-    if (!raw) return {};
+    if (!raw) {
+      cachedRaw = null;
+      cachedLinks = {};
+      return {};
+    }
+    if (cachedLinks && raw === cachedRaw) {
+      return { ...cachedLinks };
+    }
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, string>)
-      : {};
+    const clean: Record<string, string> = Object.create(null);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [k, v] of Object.entries(parsed)) {
+        if (typeof v === "string" && v) clean[k] = v;
+      }
+    }
+    cachedRaw = raw;
+    cachedLinks = clean;
+    return { ...clean };
   } catch {
     return {};
   }
 }
 
 export function getLinkedTrackerId(taskId: string): string {
-  return loadTaskTrackerLinks()[taskId] || "";
+  if (!taskId) return "";
+  const map = loadTaskTrackerLinks();
+  return Object.prototype.hasOwnProperty.call(map, taskId) ? map[taskId] : "";
 }
 
 export function setLinkedTrackerId(taskId: string, metricId: string): void {
@@ -27,7 +45,10 @@ export function setLinkedTrackerId(taskId: string, metricId: string): void {
     } else {
       delete map[taskId];
     }
-    window.localStorage.setItem(TASK_TRACKER_LINKS_KEY, JSON.stringify(map));
+    const serialized = JSON.stringify(map);
+    window.localStorage.setItem(TASK_TRACKER_LINKS_KEY, serialized);
+    cachedRaw = serialized;
+    cachedLinks = { ...map };
   } catch {
     // Ignore storage quota or restriction errors.
   }

@@ -69,6 +69,7 @@ export function AnimatedNumber({
       };
     }
 
+    const scale = 10 ** decimals;
     const start = performance.now();
     const tick = (now: number) => {
       const elapsed = now - start;
@@ -76,7 +77,13 @@ export function AnimatedNumber({
       const eased = easeOutCubic(t);
       const next = from + (to - from) * eased;
       currentRef.current = next;
-      setDisplay(t < 1 ? Math.round(next) || 0 : to);
+      const stepped =
+        t < 1
+          ? decimals > 0
+            ? Math.round(next * scale) / scale
+            : Math.round(next) || 0
+          : to;
+      setDisplay(stepped);
       if (t < 1) {
         rafRef.current = requestAnimationFrame(tick);
       } else {
@@ -92,7 +99,7 @@ export function AnimatedNumber({
         rafRef.current = null;
       }
     };
-  }, [value, duration]);
+  }, [value, duration, decimals]);
 
   const text = (() => {
     if (display === null || !Number.isFinite(display)) return fallback;
@@ -101,9 +108,15 @@ export function AnimatedNumber({
       decimals === 0 || Number.isInteger(display)
         ? Math.round(display) || 0
         : Math.round(display * scale) / scale;
-    return new Intl.NumberFormat(undefined, {
-      maximumFractionDigits: Number.isInteger(formatted) ? 0 : decimals,
-    }).format(formatted);
+    const maxFractionDigits = Number.isInteger(formatted) ? 0 : decimals;
+    let fmt = numberFormatCache.get(maxFractionDigits);
+    if (!fmt) {
+      fmt = new Intl.NumberFormat(undefined, {
+        maximumFractionDigits: maxFractionDigits,
+      });
+      numberFormatCache.set(maxFractionDigits, fmt);
+    }
+    return fmt.format(formatted);
   })();
 
   const classes = ["tabular", "tabular-nums", className]
@@ -112,3 +125,5 @@ export function AnimatedNumber({
 
   return <span className={classes}>{text}</span>;
 }
+
+const numberFormatCache = new Map<number, Intl.NumberFormat>();

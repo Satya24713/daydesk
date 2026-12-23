@@ -1,4 +1,4 @@
-import { safeTimeZone } from "@/lib/dates";
+import { safeTimeZone } from "./dates.ts";
 import {
   entryTimestamp,
   trackingRange,
@@ -6,7 +6,7 @@ import {
   type MetricEntry,
   type MetricInput,
   type TrackerRange,
-} from "@/lib/tracking";
+} from "./tracking.ts";
 
 export const PERIODS: TrackerRange[] = ["day", "week", "month", "year", "custom"];
 export const PERIOD_STORAGE_KEY = "daydesk_tracker_period";
@@ -334,23 +334,28 @@ export function buildScatterData(
 
 export function buildDistribution(selectedEntries: MetricEntry[]) {
   if (!selectedEntries.length) return [];
-  const values = selectedEntries.map((e) => e.value);
-  let low = values[0];
-  let high = values[0];
-  for (let i = 1; i < values.length; i++) {
-    if (values[i] < low) low = values[i];
-    if (values[i] > high) high = values[i];
+  let low = selectedEntries[0].value;
+  let high = selectedEntries[0].value;
+  for (let i = 1; i < selectedEntries.length; i++) {
+    const v = selectedEntries[i].value;
+    if (v < low) low = v;
+    if (v > high) high = v;
   }
-  const step = (high - low) / 5 || 1;
-  return Array.from({ length: high === low ? 1 : 5 }, (_, i) => ({
-    name:
-      high === low
-        ? number(low)
-        : `${number(low + i * step)}–${number(low + (i + 1) * step)}`,
-    count: values.filter(
-      (v) =>
-        v >= low + i * step &&
-        (i === 4 || high === low ? v <= high : v < low + (i + 1) * step),
-    ).length,
+  if (high === low) {
+    return [{ name: number(low), count: selectedEntries.length }];
+  }
+  const bucketCount = 5;
+  const step = (high - low) / bucketCount;
+  const counts = new Int32Array(bucketCount);
+  for (let i = 0; i < selectedEntries.length; i++) {
+    const idx = Math.min(
+      bucketCount - 1,
+      Math.max(0, Math.floor((selectedEntries[i].value - low) / step)),
+    );
+    counts[idx]++;
+  }
+  return Array.from({ length: bucketCount }, (_, i) => ({
+    name: `${number(low + i * step)}–${number(low + (i + 1) * step)}`,
+    count: counts[i],
   }));
 }

@@ -30,7 +30,7 @@ public class TaskReminderReceiver extends BroadcastReceiver {
         final Context appContext = context.getApplicationContext();
         final PendingResult pendingResult = goAsync();
         EXECUTOR.execute(() -> {
-            DatabaseHelper dbHelper = new DatabaseHelper(appContext);
+            DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
             try {
                 if (ACTION_TASK_DUE.equals(action)) {
                     if (!NotificationHelper.isTaskRemindersEnabled(appContext)) return;
@@ -52,7 +52,6 @@ public class TaskReminderReceiver extends BroadcastReceiver {
                     WidgetUpdater.refreshAll(appContext);
                 }
             } finally {
-                dbHelper.close();
                 pendingResult.finish();
             }
         });

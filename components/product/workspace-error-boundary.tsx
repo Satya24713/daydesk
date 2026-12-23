@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, Fragment, type CSSProperties, type ReactNode } from "react";
+import { Component, Fragment, type CSSProperties, type ErrorInfo, type ReactNode } from "react";
 
 type Props = { children: ReactNode };
 type State = { failed: boolean; attempt: number };
@@ -21,6 +21,10 @@ export default class WorkspaceErrorBoundary extends Component<Props, State> {
 
   static getDerivedStateFromError(): Partial<State> {
     return { failed: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[Daydesk:WorkspaceErrorBoundary]", error, info.componentStack);
   }
 
   private retry = () => {
@@ -80,6 +84,61 @@ export default class WorkspaceErrorBoundary extends Component<Props, State> {
           </div>
         </section>
       </main>
+    );
+  }
+}
+
+type PanelProps = {
+  panelName: string;
+  children: ReactNode;
+};
+
+/** Isolates a single tab/panel crash without unmounting the rest of Daydesk. */
+export class PanelErrorBoundary extends Component<PanelProps, State> {
+  state: State = { failed: false, attempt: 0 };
+
+  static getDerivedStateFromError(): Partial<State> {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error(`[Daydesk:Panel:${this.props.panelName}]`, error, info.componentStack);
+  }
+
+  private retry = () => {
+    this.setState(({ attempt }) => ({ failed: false, attempt: attempt + 1 }));
+  };
+
+  render() {
+    if (!this.state.failed) {
+      return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>;
+    }
+    return (
+      <section
+        role="alert"
+        style={{
+          margin: "24px auto",
+          maxWidth: 420,
+          border: "1px solid var(--border, #e6e8ed)",
+          borderRadius: 16,
+          background: "var(--surface, #fff)",
+          padding: 20,
+        }}
+      >
+        <h2 style={{ fontSize: 17, fontWeight: 600, margin: "0 0 8px" }}>
+          Couldn’t display {this.props.panelName}
+        </h2>
+        <p style={{ fontSize: 14, lineHeight: 1.5, color: "var(--muted, #68717e)", margin: "0 0 16px" }}>
+          Your saved data is safe. Retry loading this panel without leaving the app.
+        </p>
+        <button
+          type="button"
+          onClick={this.retry}
+          style={{ ...buttonStyle, color: "#fff", background: "#2563eb", borderColor: "#2563eb" }}
+        >
+          Reload {this.props.panelName}
+        </button>
+      </section>
     );
   }
 }

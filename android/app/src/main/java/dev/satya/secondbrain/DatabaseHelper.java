@@ -35,21 +35,41 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?(Z|[+-]\\d{2}:\\d{2})$"
     );
 
+    private static volatile DatabaseHelper instance;
+    private static final ThreadLocal<SimpleDateFormat> UTC_FORMAT = new ThreadLocal<SimpleDateFormat>() {
+        @Override
+        protected SimpleDateFormat initialValue() {
+            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
+            sdf.setLenient(false);
+            return sdf;
+        }
+    };
+
+    public static DatabaseHelper getInstance(Context context) {
+        DatabaseHelper local = instance;
+        if (local == null) {
+            synchronized (DatabaseHelper.class) {
+                local = instance;
+                if (local == null) {
+                    local = new DatabaseHelper(context.getApplicationContext());
+                    instance = local;
+                }
+            }
+        }
+        return local;
+    }
+
     public DatabaseHelper(Context context) {
-        super(context, DATABASE_NAME, null, DATABASE_VERSION);
+        super(context.getApplicationContext(), DATABASE_NAME, null, DATABASE_VERSION);
     }
 
     private static String formatUtc(long millis) {
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-        return sdf.format(new Date(millis));
+        return UTC_FORMAT.get().format(new Date(millis));
     }
 
     private static long parseUtcMillis(String utcIso) throws Exception {
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-        sdf.setLenient(false);
-        Date parsed = sdf.parse(utcIso);
+        Date parsed = UTC_FORMAT.get().parse(utcIso);
         if (parsed == null) throw new Exception("Choose a valid date and time.");
         return parsed.getTime();
     }
@@ -64,6 +84,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         db.setForeignKeyConstraintsEnabled(true);
         db.enableWriteAheadLogging();
         try (Cursor c = db.rawQuery("PRAGMA busy_timeout=5000", null)) {
+            c.moveToFirst();
+        }
+        try (Cursor c = db.rawQuery("PRAGMA synchronous=NORMAL", null)) {
+            c.moveToFirst();
+        }
+        try (Cursor c = db.rawQuery("PRAGMA temp_store=MEMORY", null)) {
             c.moveToFirst();
         }
     }
@@ -1459,8 +1485,6 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 String summary = limitedText(patch, "summary", 2000).trim();
                 if (summary.isEmpty()) cv.putNull("summary");
                 else cv.put("summary", summary);
-            } else if (patch.has("body")) {
-                cv.putNull("summary");
             }
             if (cv.size() > 0) db.update("journal", cv, "id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
             db.setTransactionSuccessful();
@@ -1887,37 +1911,18 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     new String[]{DEFAULT_USER_ID}));
 
             // Per-metric entry totals and up to 25 newest entries per metric (capped at 250 total)
-            // so one high-frequency metric (e.g. Water) never evicts other trackers' history.
+            // queried per metric via index so high-frequency trackers never starve quieter ones.
             JSONObject entryTotals = new JSONObject();
+            List<String> activeMetricIds = new ArrayList<>();
             try (Cursor tc = db.rawQuery("SELECT metric_id, COUNT(*) FROM metric_entries WHERE user_id = ? GROUP BY metric_id", new String[]{DEFAULT_USER_ID})) {
                 while (tc.moveToNext()) {
-                    entryTotals.put(tc.getString(0), tc.getInt(1));
+                    String mid = tc.getString(0);
+                    entryTotals.put(mid, tc.getInt(1));
+                    activeMetricIds.add(mid);
                 }
             }
             ctx.put("metricEntryTotals", entryTotals);
-
-            JSONArray metricEntries = new JSONArray();
-            Map<String, Integer> perMetricCount = new HashMap<>();
-            try (Cursor ec = db.rawQuery(
-                    "SELECT id,metric_id,value,recorded_at,end_at,substr(notes, 1, 400) AS notes,tags FROM metric_entries WHERE user_id = ? ORDER BY recorded_at DESC LIMIT 1000",
-                    new String[]{DEFAULT_USER_ID})) {
-                while (ec.moveToNext() && metricEntries.length() < 250) {
-                    String metricId = ec.getString(1);
-                    int seen = perMetricCount.getOrDefault(metricId, 0);
-                    if (seen >= 25) continue;
-                    perMetricCount.put(metricId, seen + 1);
-                    JSONObject row = new JSONObject();
-                    row.put("id", ec.getString(0));
-                    row.put("metric_id", metricId);
-                    row.put("value", ec.getDouble(2));
-                    row.put("recorded_at", ec.getString(3));
-                    row.put("end_at", ec.isNull(4) ? JSONObject.NULL : ec.getString(4));
-                    row.put("notes", ec.getString(5));
-                    row.put("tags", ec.getString(6));
-                    metricEntries.put(row);
-                }
-            }
-            ctx.put("metricEntries", metricEntries);
+            ctx.put("metricEntries", queryRecentEntriesPerMetric(db, activeMetricIds, 25, 250));
             ctx.put("memoryCatalog", listMemories(db, false));
 
             db.setTransactionSuccessful();
@@ -2166,34 +2171,16 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                         "SELECT id,title,type,unit,goal,frequency,aggregation,category,tags,substr(notes, 1, 400) AS notes,icon,pinned,created_at,updated_at FROM metrics WHERE user_id = ? ORDER BY created_at DESC",
                         new String[]{DEFAULT_USER_ID}));
                 JSONObject entryTotals = new JSONObject();
+                List<String> activeMetricIds = new ArrayList<>();
                 try (Cursor tc = db.rawQuery("SELECT metric_id, COUNT(*) FROM metric_entries WHERE user_id = ? GROUP BY metric_id", new String[]{DEFAULT_USER_ID})) {
                     while (tc.moveToNext()) {
-                        entryTotals.put(tc.getString(0), tc.getInt(1));
+                        String mid = tc.getString(0);
+                        entryTotals.put(mid, tc.getInt(1));
+                        activeMetricIds.add(mid);
                     }
                 }
                 ctx.put("metricEntryTotals", entryTotals);
-                JSONArray metricEntries = new JSONArray();
-                Map<String, Integer> perMetricCount = new HashMap<>();
-                try (Cursor ec = db.rawQuery(
-                        "SELECT id,metric_id,value,recorded_at,end_at,substr(notes, 1, 400) AS notes,tags FROM metric_entries WHERE user_id = ? ORDER BY recorded_at DESC LIMIT 1000",
-                        new String[]{DEFAULT_USER_ID})) {
-                    while (ec.moveToNext() && metricEntries.length() < 250) {
-                        String metricId = ec.getString(1);
-                        int seen = perMetricCount.getOrDefault(metricId, 0);
-                        if (seen >= 25) continue;
-                        perMetricCount.put(metricId, seen + 1);
-                        JSONObject row = new JSONObject();
-                        row.put("id", ec.getString(0));
-                        row.put("metric_id", metricId);
-                        row.put("value", ec.getDouble(2));
-                        row.put("recorded_at", ec.getString(3));
-                        row.put("end_at", ec.isNull(4) ? JSONObject.NULL : ec.getString(4));
-                        row.put("notes", ec.getString(5));
-                        row.put("tags", ec.getString(6));
-                        metricEntries.put(row);
-                    }
-                }
-                ctx.put("metricEntries", metricEntries);
+                ctx.put("metricEntries", queryRecentEntriesPerMetric(db, activeMetricIds, 25, 250));
             } else {
                 ctx.put("metrics", new JSONArray());
                 ctx.put("metricEntryTotals", new JSONObject());
@@ -2204,13 +2191,23 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             String memoryIdsJson = auto.optString("memory_ids_json", "[]");
             try {
                 JSONArray memIds = new JSONArray(memoryIdsJson);
-                for (int i = 0; i < memIds.length() && i < 20; i++) {
+                List<String> idList = new ArrayList<>();
+                for (int i = 0; i < memIds.length() && idList.size() < 20; i++) {
                     String memId = memIds.optString(i, "").trim();
-                    if (memId.isEmpty()) continue;
-                    JSONArray rows = queryObjects(db,
-                            "SELECT id,filename,title,summary,content,created_at,updated_at FROM memories WHERE id = ? AND user_id = ?",
-                            new String[]{memId, DEFAULT_USER_ID});
-                    if (rows.length() > 0) recalledMemories.put(rows.getJSONObject(0));
+                    if (!memId.isEmpty() && !idList.contains(memId)) idList.add(memId);
+                }
+                if (!idList.isEmpty()) {
+                    StringBuilder placeholders = new StringBuilder();
+                    String[] args = new String[idList.size() + 1];
+                    args[0] = DEFAULT_USER_ID;
+                    for (int i = 0; i < idList.size(); i++) {
+                        if (i > 0) placeholders.append(',');
+                        placeholders.append('?');
+                        args[i + 1] = idList.get(i);
+                    }
+                    recalledMemories = queryObjects(db,
+                            "SELECT id,filename,title,summary,content,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + placeholders + ")",
+                            args);
                 }
             } catch (Exception ignored) { }
             ctx.put("memoryCatalog", new JSONArray());
@@ -2222,5 +2219,37 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } finally {
             db.endTransaction();
         }
+    }
+
+    private static JSONArray queryRecentEntriesPerMetric(
+            SQLiteDatabase db,
+            List<String> metricIds,
+            int perMetricLimit,
+            int totalCap
+    ) throws Exception {
+        JSONArray result = new JSONArray();
+        if (metricIds == null || metricIds.isEmpty()) return result;
+        String limitStr = String.valueOf(perMetricLimit);
+        for (String metricId : metricIds) {
+            if (result.length() >= totalCap) break;
+            try (Cursor ec = db.rawQuery(
+                    "SELECT id,metric_id,value,recorded_at,end_at,substr(notes, 1, 400) AS notes,tags " +
+                            "FROM metric_entries WHERE user_id = ? AND metric_id = ? " +
+                            "ORDER BY recorded_at DESC LIMIT ?",
+                    new String[]{DEFAULT_USER_ID, metricId, limitStr})) {
+                while (ec.moveToNext() && result.length() < totalCap) {
+                    JSONObject row = new JSONObject();
+                    row.put("id", ec.getString(0));
+                    row.put("metric_id", ec.getString(1));
+                    row.put("value", ec.getDouble(2));
+                    row.put("recorded_at", ec.getString(3));
+                    row.put("end_at", ec.isNull(4) ? JSONObject.NULL : ec.getString(4));
+                    row.put("notes", ec.getString(5));
+                    row.put("tags", ec.getString(6));
+                    result.put(row);
+                }
+            }
+        }
+        return result;
     }
 }

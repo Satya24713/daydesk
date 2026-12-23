@@ -290,14 +290,25 @@ export function aggregateEntries(
       return entries.length;
     case "average":
       return entries.reduce((s, e) => s + e.value, 0) / entries.length;
-    case "max":
-      return Math.max(...entries.map((e) => e.value));
-    case "latest":
-      return entries.reduce((last, e) =>
-        Date.parse(entryTimestamp(e)) > Date.parse(entryTimestamp(last))
-          ? e
-          : last,
-      ).value;
+    case "max": {
+      let maxVal = entries[0].value;
+      for (let i = 1; i < entries.length; i++) {
+        if (entries[i].value > maxVal) maxVal = entries[i].value;
+      }
+      return maxVal;
+    }
+    case "latest": {
+      let best = entries[0];
+      let bestTs = Date.parse(entryTimestamp(best)) || 0;
+      for (let i = 1; i < entries.length; i++) {
+        const ts = Date.parse(entryTimestamp(entries[i])) || 0;
+        if (ts > bestTs) {
+          bestTs = ts;
+          best = entries[i];
+        }
+      }
+      return best.value;
+    }
     case "percentage":
       return (entries.filter((e) => e.value > 0).length / entries.length) * 100;
     case "streak":

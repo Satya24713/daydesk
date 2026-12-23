@@ -2109,11 +2109,13 @@
 
 .ai-drawer .voice-inline-wave-bar {
   width: 2px;
-  min-height: 3px;
+  height: 24px;
   border-radius: 9999px;
   background: #1c1917;
   opacity: 0.78;
-  transition: height 70ms linear;
+  transform-origin: center;
+  transition: transform 70ms linear;
+  will-change: transform;
   flex-shrink: 0;
 }
 

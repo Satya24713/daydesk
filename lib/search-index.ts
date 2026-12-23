@@ -92,42 +92,61 @@ function lookupPrefix(root: TrieNode, prefix: string): Set<number> | null {
   return node.docs;
 }
 
-/** Bounded Damerau-Levenshtein distance with early exit at maxDist. */
+/** Bounded Damerau-Levenshtein (OSA) distance with early exit at maxDist. */
 function isWithinEditDistance(a: string, b: string, maxDist: number): boolean {
   if (Math.abs(a.length - b.length) > maxDist) return false;
   const m = a.length;
   const n = b.length;
+  let prevPrev = new Array<number>(n + 1);
   let prev = new Array<number>(n + 1);
   let curr = new Array<number>(n + 1);
-  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let j = 0; j <= n; j++) {
+    prev[j] = j;
+    prevPrev[j] = j;
+  }
 
   for (let i = 1; i <= m; i++) {
     curr[0] = i;
     let rowMin = curr[0];
     const ai = a.charCodeAt(i - 1);
+    const aiPrev = i > 1 ? a.charCodeAt(i - 2) : -1;
     for (let j = 1; j <= n; j++) {
-      const cost = ai === b.charCodeAt(j - 1) ? 0 : 1;
-      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      const bj = b.charCodeAt(j - 1);
+      const cost = ai === bj ? 0 : 1;
+      let val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && ai === b.charCodeAt(j - 2) && aiPrev === bj) {
+        const trans = prevPrev[j - 2] + 1;
+        if (trans < val) val = trans;
+      }
       curr[j] = val;
       if (val < rowMin) rowMin = val;
     }
     if (rowMin > maxDist) return false;
-    const tmp = prev;
+    const tmp = prevPrev;
+    prevPrev = prev;
     prev = curr;
     curr = tmp;
   }
   return prev[n] <= maxDist;
 }
 
+const noteMetaFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function formatNoteMeta(dateIso: string, timezone: string): string {
   const date = new Date(dateIso);
   if (!Number.isFinite(date.getTime())) return "Journal";
-  const label = new Intl.DateTimeFormat("en-US", {
-    timeZone: safeTimeZone(timezone),
-    month: "short",
-    day: "numeric",
-  }).format(date);
-  return `Journal · ${label}`;
+  const tz = safeTimeZone(timezone);
+  let fmt = noteMetaFormatters.get(tz);
+  if (!fmt) {
+    if (noteMetaFormatters.size > 32) noteMetaFormatters.clear();
+    fmt = new Intl.DateTimeFormat("en-US", {
+      timeZone: tz,
+      month: "short",
+      day: "numeric",
+    });
+    noteMetaFormatters.set(tz, fmt);
+  }
+  return `Journal · ${fmt.format(date)}`;
 }
 
 export function buildSearchIndex(
@@ -275,12 +294,14 @@ export function querySearchIndex(
   const queryTokens = tokenize(queryLower);
   const candidateIds = new Set<number>();
 
-  // 1. O(L) Trie prefix lookup for every query token
+  // 1. O(L) Trie prefix lookup for every query token, filtered by active scope
   if (queryTokens.length > 0) {
     for (const tok of queryTokens) {
       const hits = lookupPrefix(index.trie, tok);
       if (hits) {
-        for (const id of hits) candidateIds.add(id);
+        for (const id of hits) {
+          if (allowKind(index.docs[id].kind)) candidateIds.add(id);
+        }
       }
     }
   }

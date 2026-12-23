@@ -352,12 +352,33 @@ final class AssistantTime {
         return Math.round(value * 100.0) / 100.0;
     }
 
+    private static final Pattern NON_ALNUM_PATTERN = Pattern.compile("[^\\p{L}\\p{N}]+");
+    private static final Pattern TASK_TIME_QUESTION_PATTERN = Pattern.compile("\\b(?:time|timing|when)\\b");
+    private static final Pattern CLOCK_EXCLUDE_PATTERN = Pattern.compile(
+        "\\b(?:UTC|GMT|IST|PST|PDT|EST|EDT|CST|CDT|MST|MDT|BST|CET|CEST|EET|EEST|JST|AEST|AEDT|ACST|ACDT|NZST|NZDT|time|timezone|instead|before|after|between|until|from|not)\\b|[A-Za-z_]+/[A-Za-z_]+|[+-]\\d{2}:\\d{2}",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern IN_PLACE_PATTERN = Pattern.compile("\\b[Ii]n\\s+\\p{Lu}");
+    private static final Pattern CLOCK_MENTION_PATTERN = Pattern.compile(
+        "\\b(?:\\d{1,2}:[0-5]\\d(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?|\\d{1,2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?))\\b",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern CLOCK_CAPTURE_PATTERN = Pattern.compile(
+        "\\b(\\d{1,2})(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)\\b",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern CLOCK_AT_PREFIX_PATTERN = Pattern.compile("\\bat\\s*$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLOCK_DAY_SUFFIX_PATTERN = Pattern.compile(
+        "^(?:\\s*(?:today|tomorrow|yesterday))?\\s*[.!?,;]*\\s*$",
+        Pattern.CASE_INSENSITIVE
+    );
+
     private static String words(String value) {
-        return value.toLowerCase(Locale.US).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        return NON_ALNUM_PATTERN.matcher(value.toLowerCase(Locale.US)).replaceAll(" ").trim();
     }
 
     static boolean isTaskTimeQuestion(String message) {
-        return Pattern.compile("\\b(?:time|timing|when)\\b").matcher(words(message)).find();
+        return TASK_TIME_QUESTION_PATTERN.matcher(words(message)).find();
     }
 
     /** Simple exact-title lookups use the saved schedule, without model generation. */
@@ -398,15 +419,15 @@ final class AssistantTime {
     }
 
     private static String requestedClock(String message) {
-        if (Pattern.compile("\\b(?:UTC|GMT|IST|PST|PDT|EST|EDT|CST|CDT|MST|MDT|BST|CET|CEST|EET|EEST|JST|AEST|AEDT|ACST|ACDT|NZST|NZDT|time|timezone|instead|before|after|between|until|from|not)\\b|[A-Za-z_]+/[A-Za-z_]+|[+-]\\d{2}:\\d{2}", Pattern.CASE_INSENSITIVE).matcher(message).find()) return null;
-        if (Pattern.compile("\\b[Ii]n\\s+\\p{Lu}").matcher(message).find()) return null;
-        Matcher mentions = Pattern.compile("\\b(?:\\d{1,2}:[0-5]\\d(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?|\\d{1,2}\\s*(?:a\\.?m\\.?|p\\.?m\\.?))\\b", Pattern.CASE_INSENSITIVE).matcher(message);
+        if (CLOCK_EXCLUDE_PATTERN.matcher(message).find()) return null;
+        if (IN_PLACE_PATTERN.matcher(message).find()) return null;
+        Matcher mentions = CLOCK_MENTION_PATTERN.matcher(message);
         if (!mentions.find() || mentions.find()) return null;
-        Matcher clock = Pattern.compile("\\b(\\d{1,2})(?::([0-5]\\d))?\\s*(a\\.?m\\.?|p\\.?m\\.?)\\b", Pattern.CASE_INSENSITIVE).matcher(message);
+        Matcher clock = CLOCK_CAPTURE_PATTERN.matcher(message);
         if (!clock.find()) return null;
         int hour = Integer.parseInt(clock.group(1));
-        if (hour < 1 || hour > 12 || !Pattern.compile("\\bat\\s*$", Pattern.CASE_INSENSITIVE).matcher(message.substring(0, clock.start())).find()) return null;
-        if (!Pattern.compile("^(?:\\s*(?:today|tomorrow|yesterday))?\\s*[.!?,;]*\\s*$", Pattern.CASE_INSENSITIVE).matcher(message.substring(clock.end())).matches()) return null;
+        if (hour < 1 || hour > 12 || !CLOCK_AT_PREFIX_PATTERN.matcher(message.substring(0, clock.start())).find()) return null;
+        if (!CLOCK_DAY_SUFFIX_PATTERN.matcher(message.substring(clock.end())).matches()) return null;
         return String.format(Locale.US, "%02d:%s", hour % 12 + (clock.group(3).toLowerCase(Locale.US).startsWith("p") ? 12 : 0), clock.group(2) == null ? "00" : clock.group(2));
     }
 

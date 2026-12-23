@@ -29,15 +29,30 @@ export function useVisualViewport(): VisualViewportState {
       const height = Math.round(vv.height);
       const top = Math.round(vv.offsetTop);
       const keyboardOpen = window.innerHeight - height > 100;
-      setState({
-        keyboardOpen,
-        style: keyboardOpen
-          ? {
-              top: `${top}px`,
-              bottom: "auto",
-              height: `${height}px`,
-            }
-          : undefined,
+      const nextTop = `${top}px`;
+      const nextHeight = `${height}px`;
+      setState((prev) => {
+        if (!keyboardOpen && !prev.keyboardOpen && prev.style === undefined) {
+          return prev;
+        }
+        if (
+          keyboardOpen &&
+          prev.keyboardOpen &&
+          prev.style?.top === nextTop &&
+          prev.style?.height === nextHeight
+        ) {
+          return prev;
+        }
+        return {
+          keyboardOpen,
+          style: keyboardOpen
+            ? {
+                top: nextTop,
+                bottom: "auto",
+                height: nextHeight,
+              }
+            : undefined,
+        };
       });
     };
 

@@ -5,6 +5,27 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.0] - 2026-12-23
+
+**Production Security Hardening, Singleton SQLite Concurrency, DSA & Streaming Optimization, and UI Reliability.**
+
+### Security
+- **Non-exported widget actions (`WidgetActionReceiver`)**: Moved mutating home-screen widget actions (`ACTION_TOGGLE_TASK`, `ACTION_ITEM_CLICK`, `ACTION_LOG_QUICK_METRIC`) out of exported `AppWidgetProvider` receivers into an internal `android:exported="false"` `WidgetActionReceiver`.
+- **Zip Slip & Zip Bomb hardening**: Replaced single-pass path sanitization in `lib/backup.ts` with iterative segment filtering, EOCD bounds checks, CRC-32 validation, and bounded deflate decompression (`50 MB` entry / `100 MB` total / `2000` entries); added a `256 MB` cap and required-table schema verification in `MainActivity.restoreBackupZip`.
+- **AI endpoint & SSRF hardening (`AndroidBridge`)**: Enforced same-origin checks before reusing stored API keys, disabled HTTP redirects on OpenAI requests, bounded `/models` responses to `2 MB`, and added model-ID allowlist validation + URI encoding on Gemini requests.
+
+### Performance & Architecture
+- **Process-wide `DatabaseHelper` singleton & SQLite tuning**: Converted `DatabaseHelper` to an application-context singleton across `MainActivity`, `AndroidBridge`, widgets, alarms, and receivers (eliminating cross-thread `close()` races), enabled `PRAGMA synchronous=NORMAL` and `temp_store=MEMORY`, added `ThreadLocal<SimpleDateFormat>` UTC formatters, replaced tracker-starving `LIMIT 1000` queries with indexed per-metric queries, and eliminated N+1 memory lookups in `getAutomationContext`.
+- **$O(N)$ incremental AI stream parser (`lib/assistant-stream.ts`)**: Replaced $O(N^2)$ full-rescan streaming with `createReplyStreamParser()` (strict `\uXXXX` handling + surrogate buffering) and guarded SSE JSON parsing in `lib/client.ts`.
+- **Search, tag colors & analytics DSA**: Upgraded `lib/search-index.ts` to true Damerau-Levenshtein (OSA) and fixed scoped Trie fallback filtering; reduced `tagColors` from $O(K^3)$ to cached single-pass $O(K \log K + K^2)$; switched `buildDistribution` to single-pass `Int32Array`, `filterAndSortTasks` to single-pass epoch-ms bucketing, and hoisted regex `Pattern.compile` constants in `AssistantTime.java`.
+
+### Fixed
+- **Android reliability**: Fixed `NotificationHelper` `PendingIntent` request-code collision, rescheduled alarms on `TIME_SET`/`TIMEZONE_CHANGED`/exact-alarm grant in `BootReceiver`, removed ANR-prone `goAsync()` LLM fallback in `AutomationReceiver`, preserved journal `summary` on body-only updates in `DatabaseHelper.updateJournal`, added full WebView/executor cleanup in `MainActivity.onDestroy`, reduced `AndroidBridge.close()` wait from 20 min to 5s, and narrowed `proguard-rules.pro` so R8 optimizes app classes.
+- **UI & accessibility**: Wrapped main views and `ChatDrawer` in isolated `PanelErrorBoundary` instances, added `Promise.allSettled` partial rollback in `triageOverdueToToday`, stabilized `applyProposal`/`useNativeEvents`/`Reminders` via refs, guarded `JournalReader` active edits against background refreshes, switched `InlineVoiceBar` waveform to GPU `scaleY`, guarded `RulerSlider` smooth-scroll + cached `Intl.NumberFormat`, fixed `AnimatedNumber` decimal truncation, fixed `TrackerPanel` duplicate hydration, restored pinch-zoom in `spa/index.html`, and removed invalid `aria-pressed` on `role="tab"` in `UpcomingView`.
+
+### Changed
+- Bumped app version to `2.6.0` (`versionCode 21`, `versionName 2.6.0`) in `package.json` and `android/app/build.gradle`.
+
 ## [2.5.2] - 2026-12-23
 
 **Isolate chat retry/edit resends from composer state and show tracker unlink cue in pending proposals.**

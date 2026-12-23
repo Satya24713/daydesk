@@ -38,6 +38,14 @@ export function animateSpring({
   if (
     prefersReducedMotion() ||
     typeof requestAnimationFrame === "undefined" ||
+    !Number.isFinite(from) ||
+    !Number.isFinite(to) ||
+    !Number.isFinite(mass) ||
+    mass <= 0 ||
+    !Number.isFinite(stiffness) ||
+    stiffness <= 0 ||
+    !Number.isFinite(damping) ||
+    damping <= 0 ||
     (Math.abs(to - from) < precision && Math.abs(velocity) < precision * 4)
   ) {
     onUpdate(to);
@@ -46,7 +54,7 @@ export function animateSpring({
   }
 
   let position = from;
-  let currentVelocity = velocity;
+  let currentVelocity = Number.isFinite(velocity) ? velocity : 0;
   let lastTime = performance.now();
   let rafId = 0;
   let stopped = false;
@@ -55,17 +63,23 @@ export function animateSpring({
     if (stopped) return;
     const rawDt = now - lastTime;
     lastTime = now;
-    const dt = Math.min(MAX_DT_MS, Math.max(1, rawDt)) / 1000;
+    const totalDt = Math.min(MAX_DT_MS, Math.max(1, rawDt)) / 1000;
+    const subSteps = 2;
+    const dt = totalDt / subSteps;
 
-    const displacement = position - to;
-    const force = -stiffness * displacement - damping * currentVelocity;
-    const accel = force / mass;
-    currentVelocity += accel * dt;
-    position += currentVelocity * dt;
+    for (let s = 0; s < subSteps; s++) {
+      const displacement = position - to;
+      const force = -stiffness * displacement - damping * currentVelocity;
+      const accel = force / mass;
+      currentVelocity += accel * dt;
+      position += currentVelocity * dt;
+    }
 
     if (
-      Math.abs(position - to) < precision &&
-      Math.abs(currentVelocity) < precision * 4
+      !Number.isFinite(position) ||
+      !Number.isFinite(currentVelocity) ||
+      (Math.abs(position - to) < precision &&
+        Math.abs(currentVelocity) < precision * 4)
     ) {
       stopped = true;
       onUpdate(to);

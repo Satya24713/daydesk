@@ -10,6 +10,9 @@ import {
 } from "react";
 
 const TICK_SPACING = 14;
+const RULER_NUM_FMT = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 2,
+});
 
 /**
  * Apple iOS Timer / Measure-inspired horizontal ruler-tick slider.
@@ -163,7 +166,12 @@ export function RulerSlider({
       // Ignore if pointer capture already ended.
     }
     const target = valueToScroll(lastStepRef.current);
+    programScrollRef.current = true;
     el.scrollTo({ left: target, behavior: "smooth" });
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      programScrollRef.current = false;
+    }, 280);
   }
 
   function jumpTo(nextVal: number) {
@@ -209,9 +217,7 @@ export function RulerSlider({
     }
   }
 
-  const formattedVal = new Intl.NumberFormat(undefined, {
-    maximumFractionDigits: 2,
-  }).format(value);
+  const formattedVal = RULER_NUM_FMT.format(value);
 
   return (
     <div className="ruler-slider" aria-label={label}>
@@ -312,9 +318,7 @@ export function RulerSlider({
                   <span className="ruler-tick-bar" />
                   {tick.isMajor && (
                     <span className="ruler-tick-label tabular">
-                      {new Intl.NumberFormat(undefined, {
-                        maximumFractionDigits: 2,
-                      }).format(tick.value)}
+                      {RULER_NUM_FMT.format(tick.value)}
                     </span>
                   )}
                 </button>

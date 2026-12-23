@@ -247,40 +247,36 @@ public final class AlarmScheduler {
     public static void rescheduleAll(Context ctx) {
         if (ctx == null) return;
         Context appContext = ctx.getApplicationContext();
-        DatabaseHelper dbHelper = new DatabaseHelper(appContext);
-        try {
-            JSONArray tasks = dbHelper.listFutureOpenTasks();
-            boolean remindersEnabled = NotificationHelper.isTaskRemindersEnabled(appContext);
-            for (int i = 0; i < tasks.length(); i++) {
-                JSONObject t = tasks.optJSONObject(i);
-                if (t == null) continue;
-                String id = t.optString("id", "");
-                if (id.isEmpty()) continue;
-                if (remindersEnabled && !t.isNull("due_at")) {
-                    scheduleTaskReminder(
-                            appContext,
-                            id,
-                            t.optString("title", ""),
-                            t.optString("due_at", ""),
-                            t.optString("tag", "")
-                    );
-                } else {
-                    cancelTaskReminder(appContext, id);
-                }
+        DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
+        JSONArray tasks = dbHelper.listFutureOpenTasks();
+        boolean remindersEnabled = NotificationHelper.isTaskRemindersEnabled(appContext);
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject t = tasks.optJSONObject(i);
+            if (t == null) continue;
+            String id = t.optString("id", "");
+            if (id.isEmpty()) continue;
+            if (remindersEnabled && !t.isNull("due_at")) {
+                scheduleTaskReminder(
+                        appContext,
+                        id,
+                        t.optString("title", ""),
+                        t.optString("due_at", ""),
+                        t.optString("tag", "")
+                );
+            } else {
+                cancelTaskReminder(appContext, id);
             }
+        }
 
-            JSONArray autos = dbHelper.listAutomations();
-            for (int i = 0; i < autos.length(); i++) {
-                AutomationRecord rec = AutomationRecord.fromJson(autos.optJSONObject(i));
-                if (rec == null) continue;
-                if (rec.enabled) {
-                    scheduleAutomation(appContext, rec);
-                } else {
-                    cancelAutomation(appContext, rec.id);
-                }
+        JSONArray autos = dbHelper.listAutomations();
+        for (int i = 0; i < autos.length(); i++) {
+            AutomationRecord rec = AutomationRecord.fromJson(autos.optJSONObject(i));
+            if (rec == null) continue;
+            if (rec.enabled) {
+                scheduleAutomation(appContext, rec);
+            } else {
+                cancelAutomation(appContext, rec.id);
             }
-        } finally {
-            dbHelper.close();
         }
     }
 }
