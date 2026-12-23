@@ -24,18 +24,15 @@ export function UpcomingCalendar({
 }) {
   const [month, setMonth] = useState(() => (selected || today).slice(0, 7));
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const archiveRequestedRef = useRef(false);
+  const todayMonth = today.slice(0, 7);
   useEffect(() => {
     if (
-      selected &&
-      selected.slice(0, 7) < today.slice(0, 7) &&
-      !archiveRequestedRef.current &&
-      onLoadArchive
+      onLoadArchive &&
+      (month <= todayMonth || (selected && selected.slice(0, 7) <= todayMonth))
     ) {
-      archiveRequestedRef.current = true;
       void onLoadArchive();
     }
-  }, [selected, today, onLoadArchive]);
+  }, [month, selected, todayMonth, onLoadArchive]);
   const [year, monthNumber] = month.split("-").map(Number);
   const first = new Date(Date.UTC(year, monthNumber - 1, 1));
   const offset = (first.getUTCDay() + 6) % 7;
@@ -48,15 +45,13 @@ export function UpcomingCalendar({
   }
   function moveMonth(delta: number) {
     haptic("selection");
-    if (delta < 0 && !archiveRequestedRef.current && onLoadArchive) {
-      archiveRequestedRef.current = true;
+    const nextMonth = new Date(Date.UTC(year, monthNumber - 1 + delta, 1))
+      .toISOString()
+      .slice(0, 7);
+    if (nextMonth <= todayMonth && onLoadArchive) {
       void onLoadArchive();
     }
-    setMonth(
-      new Date(Date.UTC(year, monthNumber - 1 + delta, 1))
-        .toISOString()
-        .slice(0, 7),
-    );
+    setMonth(nextMonth);
   }
   function handleTouchStart(e: React.TouchEvent<HTMLElement>) {
     const t = e.touches[0];

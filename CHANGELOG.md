@@ -5,6 +5,29 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-23
+
+**Chat UX Upgrade, Smart AI Tracker Linking, Hardened Agentic Parser & Native Photo Picker**
+
+### Added
+- **Smart AI tracker auto-linking**: AI task proposals (`task` and `task_update`) now support `metric_id` to automatically link matching trackers (e.g., Study, DSA, Workout, Sleep, Water, Reading), display the linked tracker badge directly in proposal cards, and persist links via `applyProposal` + `setLinkedTrackerId`.
+- **Native Android Photo Picker**: Updated `MainActivity.onShowFileChooser` to launch Android's visual Photo Picker (`MediaStore.ACTION_PICK_IMAGES` on Android 13+, `ACTION_GET_CONTENT` fallback) with multi-select `ClipData` support when attaching chat photos.
+- **Photo thumbnails & auto-compression**: Sent user messages now render attached photo thumbnails directly inside the chat bubble, and large camera photos (>1.5 MB, up to 20 MB) are automatically downscaled on canvas instead of being rejected at 4 MB.
+- **Full chat Markdown rendering**: Added block-level rendering for `###`/`####` headings, unordered/ordered lists (even without blank lines), `>` blockquotes, and `*italic*` inline text in `ChatDrawer`.
+- **In-place Copy, Edit & Retry**: Added Copy and inline Edit actions on sent user messages, plus in-place Retry on every assistant reply via `assistant/truncate` (truncates subsequent turns without duplicating the prompt).
+
+### Changed
+- Bumped app version to `2.5.0` (`versionCode 18`, `versionName 2.5.0`).
+- **Compact horizontal attachment strip & matching tiles**: Replaced vertically stacking composer memory/image chips with a single-row horizontally scrollable strip featuring matching square attachment tiles for both photos and memories in the composer and sent user bubbles (with badge remove buttons in the composer), and prevented horizontal overflow in the attach memory popover.
+- **Hardened multi-model AI parser**: Updated `AndroidBridge.parseModelJson`, `AssistantValidation`, and frontend Zod validation (`lib/validation.ts`) for fenced JSON prefixed by prose, trailing commas, XML `<tool_call>` blocks, task-to-tracker `metric_id` linking, nested action wrappers (`data`/`parameters`/`arguments`), weak-LLM action and field aliases (`create_task`, `dueDate`, `medium` priority, stringified booleans/numbers), clamping >12 actions, and synthesizing a default reply when actions are returned with an empty reply.
+- **Upcoming Tags popover**: Widened and increased max height of `.up-tag-popover` so tags lay out cleanly without cramped scrolling.
+
+### Fixed
+- **Bottom navigation indicator**: Computed exact 5-column `--pager-slot` offset in `TabPager` so the active indicator pill tracks `Today`, `Upcoming`, `Tracker`, and `Journal` smoothly instead of staying stuck on `Today`.
+- **Chat composer clear-on-send**: Cleared attached photos and memories from the composer immediately on send instead of waiting until the AI response completes.
+- **Calendar archive persistence**: Preserved and re-hydrated archived tasks across workspace refreshes, backup restores, and >14-day-old completed tasks within the current month, and removed the local ref in `UpcomingCalendar` that blocked error retries.
+- **Evening wind-down / Morning brief pill**: Auto-dismissed the Today ritual pill once triggered for the day.
+
 ## [2.2.2] - 2026-12-23
 
 **Database, Native Reliability, AI Cancellation & Frontend Fixes**

@@ -34,6 +34,7 @@ import {
   Link2,
   Mic,
   PanelRightClose,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -71,10 +72,13 @@ type View = "today" | "upcoming" | "tracker" | "journal";
 type TagColors = { "--tag-color": string; "--tag-bg": string; "--tag-border": string };
 
 function renderInlineMarkdown(line: string) {
-  const tokens = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const tokens = line.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
   return tokens.map((token, idx) => {
     if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
       return <strong key={idx}>{token.slice(2, -2)}</strong>;
+    }
+    if (token.startsWith("*") && token.endsWith("*") && token.length > 2) {
+      return <em key={idx}>{token.slice(1, -1)}</em>;
     }
     if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
       return <code key={idx}>{token.slice(1, -1)}</code>;
@@ -84,36 +88,125 @@ function renderInlineMarkdown(line: string) {
 }
 
 function renderFormattedMessage(text: string, showCursor = false) {
-  const blocks = text.split(/\n{2,}/);
-  return blocks.map((block, bIdx) => {
-    const isLastBlock = bIdx === blocks.length - 1;
-    const lines = block.split("\n");
-    const isList = lines.every((l) => /^\s*([-*]|\d+\.)\s+/.test(l));
-    if (isList) {
+  const rawLines = text.replace(/\r\n/g, "\n").split("\n");
+  type Block =
+    | { kind: "heading"; level: 3 | 4; text: string }
+    | { kind: "ul"; items: string[] }
+    | { kind: "ol"; items: string[] }
+    | { kind: "quote"; lines: string[] }
+    | { kind: "p"; lines: string[] };
+
+  const blocks: Block[] = [];
+  for (const raw of rawLines) {
+    const line = raw.trimEnd();
+    if (!line.trim()) {
+      blocks.push({ kind: "p", lines: [] });
+      continue;
+    }
+    const headingMatch = line.match(/^\s*(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      blocks.push({
+        kind: "heading",
+        level: headingMatch[1].length >= 4 ? 4 : 3,
+        text: headingMatch[2].trim(),
+      });
+      continue;
+    }
+    const quoteMatch = line.match(/^\s*>\s?(.*)$/);
+    if (quoteMatch) {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === "quote") prev.lines.push(quoteMatch[1]);
+      else blocks.push({ kind: "quote", lines: [quoteMatch[1]] });
+      continue;
+    }
+    const ulMatch = line.match(/^\s*[-*•]\s+(.+)$/);
+    if (ulMatch) {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === "ul") prev.items.push(ulMatch[1]);
+      else blocks.push({ kind: "ul", items: [ulMatch[1]] });
+      continue;
+    }
+    const olMatch = line.match(/^\s*\d+\.\s+(.+)$/);
+    if (olMatch) {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === "ol") prev.items.push(olMatch[1]);
+      else blocks.push({ kind: "ol", items: [olMatch[1]] });
+      continue;
+    }
+    const prev = blocks[blocks.length - 1];
+    if (prev && prev.kind === "p" && prev.lines.length > 0) {
+      prev.lines.push(line);
+    } else {
+      blocks.push({ kind: "p", lines: [line] });
+    }
+  }
+
+  const nonEmpty = blocks.filter((b) => !(b.kind === "p" && b.lines.length === 0));
+  return nonEmpty.map((block, bIdx) => {
+    const isLast = bIdx === nonEmpty.length - 1;
+    const cursor = showCursor && isLast ? (
+      <span className="stream-cursor" aria-hidden="true" />
+    ) : null;
+
+    if (block.kind === "heading") {
+      return block.level === 4 ? (
+        <h4 key={bIdx}>
+          {renderInlineMarkdown(block.text)}
+          {cursor}
+        </h4>
+      ) : (
+        <h3 key={bIdx}>
+          {renderInlineMarkdown(block.text)}
+          {cursor}
+        </h3>
+      );
+    }
+    if (block.kind === "ul") {
       return (
         <ul key={bIdx}>
-          {lines.map((l, lIdx) => (
-            <li key={lIdx}>
-              {renderInlineMarkdown(l.replace(/^\s*([-*]|\d+\.)\s+/, ""))}
-              {showCursor && isLastBlock && lIdx === lines.length - 1 && (
-                <span className="stream-cursor" aria-hidden="true" />
-              )}
+          {block.items.map((item, idx) => (
+            <li key={idx}>
+              {renderInlineMarkdown(item)}
+              {idx === block.items.length - 1 ? cursor : null}
             </li>
           ))}
         </ul>
       );
     }
+    if (block.kind === "ol") {
+      return (
+        <ol key={bIdx}>
+          {block.items.map((item, idx) => (
+            <li key={idx}>
+              {renderInlineMarkdown(item)}
+              {idx === block.items.length - 1 ? cursor : null}
+            </li>
+          ))}
+        </ol>
+      );
+    }
+    if (block.kind === "quote") {
+      return (
+        <blockquote key={bIdx}>
+          {block.lines.map((l, idx) => (
+            <span key={idx}>
+              {idx > 0 && <br />}
+              {renderInlineMarkdown(l)}
+            </span>
+          ))}
+          {cursor}
+        </blockquote>
+      );
+    }
     return (
       <p key={bIdx}>
-        {lines.map((l, lIdx) => (
-          <span key={lIdx}>
-            {lIdx > 0 && <br />}
+        {block.lines.map((l, idx) => (
+          <span key={idx}>
+            {idx > 0 && <br />}
             {renderInlineMarkdown(l)}
           </span>
         ))}
-        {showCursor && isLastBlock && (
-          <span className="stream-cursor" aria-hidden="true" />
-        )}
+        {cursor}
       </p>
     );
   });
@@ -564,6 +657,9 @@ const PendingProposalCard = memo(function PendingProposalCard({
                   ? formatShortDue(existingTask.due_at, tz, todayIso)
                   : "Unscheduled";
             const prio = a.priority ?? existingTask?.priority ?? "normal";
+            const linkedMetric = a.metric_id
+              ? data?.metrics?.find((m) => m.id === a.metric_id)
+              : undefined;
             return (
               <div
                 key={i}
@@ -598,6 +694,13 @@ const PendingProposalCard = memo(function PendingProposalCard({
                       a.done ? "Mark complete" : "Reopen task"
                     ) : (
                       `${newDue}${isDel && taskTag ? ` · ${taskTag}` : ""}`
+                    )}
+                    {linkedMetric && (
+                      <>
+                        {" · "}
+                        <Link2 size={11} strokeWidth={2.2} style={{ display: "inline", verticalAlign: "-1px" }} aria-hidden="true" />{" "}
+                        {linkedMetric.title}
+                      </>
                     )}
                   </span>
                 </div>
@@ -998,6 +1101,7 @@ const PendingProposalCard = memo(function PendingProposalCard({
 type ChatMessageItemProps = {
   message: Message;
   previousUserContent: string | null;
+  previousUserId: string | null;
   data: AppData | null;
   tagColorMap: Map<string, TagColors>;
   tz: string;
@@ -1015,7 +1119,8 @@ type ChatMessageItemProps = {
   deselectedIndices: Set<number> | undefined;
   actionSnapshots: AppliedActionSnapshot[] | undefined;
   onCopy: (id: string, text: string) => void;
-  onRegenerate: (id: string, userText: string) => void;
+  onRegenerate: (id: string, userText: string, userMessageId?: string | null) => void;
+  onEditMessage: (id: string, nextText: string) => void;
   onApplyProposal: (id: string, selectedIndices?: number[]) => void;
   onToggleActionIndex: (messageId: string, idx: number) => void;
   onToggleDismissProposal: (id: string) => void;
@@ -1024,6 +1129,7 @@ type ChatMessageItemProps = {
 const ChatMessageItem = memo(function ChatMessageItem({
   message: m,
   previousUserContent,
+  previousUserId,
   data,
   tagColorMap,
   tz,
@@ -1042,6 +1148,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
   actionSnapshots,
   onCopy,
   onRegenerate,
+  onEditMessage,
   onApplyProposal,
   onToggleActionIndex,
   onToggleDismissProposal,
@@ -1051,21 +1158,134 @@ const ChatMessageItem = memo(function ChatMessageItem({
     [m.content, isStreaming],
   );
   const timeLabel = formatClock(m.created_at, tz) || formatDue(m.created_at, tz);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState(m.content);
 
   if (m.role === "user") {
     return (
       <div className={`msg-user-group ${animateEnter ? "ai-msg-enter" : ""}`}>
-        <div className="msg-user">{m.content}</div>
-        <time className="msg-time tabular" dateTime={m.created_at}>
-          {timeLabel}
-        </time>
+        {!!m.images?.length && (
+          <div className="msg-user-images">
+            {m.images.map((img, idx) => (
+              <img
+                key={`${m.id}-img-${idx}`}
+                src={img.previewUrl}
+                alt={img.name}
+                className="msg-user-thumb"
+              />
+            ))}
+          </div>
+        )}
+        {!!m.memories?.length && (
+          <div className="msg-user-memories">
+            {m.memories.map((mem) => (
+              <span key={`${m.id}-mem-${mem.id}`} className="msg-user-memory">
+                <FileText size={16} strokeWidth={2} aria-hidden="true" />
+                <span className="msg-user-memory-label">{mem.title}</span>
+              </span>
+            ))}
+          </div>
+        )}
+        {isEditing ? (
+          <div className="msg-edit-box">
+            <textarea
+              className="msg-edit-input"
+              value={editDraft}
+              rows={Math.min(6, Math.max(2, editDraft.split("\n").length))}
+              autoFocus
+              onChange={(e) => setEditDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setIsEditing(false);
+                  setEditDraft(m.content);
+                } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                  e.preventDefault();
+                  const next = editDraft.trim();
+                  if (!next || aiBusy) return;
+                  setIsEditing(false);
+                  onEditMessage(m.id, next);
+                }
+              }}
+            />
+            <div className="msg-edit-actions">
+              <button
+                type="button"
+                className="msg-edit-cancel"
+                onClick={() => {
+                  setIsEditing(false);
+                  setEditDraft(m.content);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="msg-edit-save"
+                disabled={aiBusy || !editDraft.trim()}
+                onClick={() => {
+                  const next = editDraft.trim();
+                  if (!next || aiBusy) return;
+                  setIsEditing(false);
+                  onEditMessage(m.id, next);
+                }}
+              >
+                Send
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="msg-user">{m.content}</div>
+        )}
+        {!isEditing && (
+          <div className="msg-footer msg-footer-user">
+            {!!m.content && (
+              <div
+                className={`msg-actions ${isCopied ? "is-visible" : ""}`}
+                role="group"
+                aria-label="Message actions"
+              >
+                {aiConfigured && (
+                  <button
+                    type="button"
+                    className="icon-action"
+                    disabled={aiBusy}
+                    aria-label="Edit message"
+                    title="Edit message"
+                    onClick={() => {
+                      setEditDraft(m.content);
+                      setIsEditing(true);
+                    }}
+                  >
+                    <Pencil size={13.5} strokeWidth={1.9} aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`icon-action ${isCopied ? "is-done" : ""}`}
+                  aria-label={isCopied ? "Copied" : "Copy message"}
+                  title={isCopied ? "Copied" : "Copy message"}
+                  onClick={() => onCopy(m.id, m.content)}
+                >
+                  {isCopied ? (
+                    <Check size={13.5} strokeWidth={2.4} aria-hidden="true" />
+                  ) : (
+                    <Copy size={14} strokeWidth={1.9} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            )}
+            <time className="msg-time tabular" dateTime={m.created_at}>
+              {timeLabel}
+            </time>
+          </div>
+        )}
       </div>
     );
   }
 
   const canShowActions = !isStreaming && !!m.content;
   const showRegenerate =
-    canShowActions && isLastAssistant && !!previousUserContent && aiConfigured;
+    canShowActions && !!previousUserContent && aiConfigured;
 
   return (
     <article className={`turn ${animateEnter ? "ai-msg-enter" : ""}`}>
@@ -1098,7 +1318,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
                 type="button"
                 className="stub-restore"
                 disabled={aiBusy}
-                onClick={() => onRegenerate(m.id, previousUserContent)}
+                onClick={() => onRegenerate(m.id, previousUserContent, previousUserId)}
               >
                 Retry
               </button>
@@ -1177,7 +1397,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
                   disabled={aiBusy}
                   aria-label="Regenerate response"
                   title="Regenerate response"
-                  onClick={() => onRegenerate(m.id, previousUserContent)}
+                  onClick={() => onRegenerate(m.id, previousUserContent, previousUserId)}
                 >
                   <RefreshCw
                     size={13.5}
@@ -1272,7 +1492,8 @@ export type ChatDrawerProps = {
   onSelectModel: (modelId: string) => void;
   onToggleThinking: () => void;
   onCopy: (id: string, text: string) => void;
-  onRegenerate: (id: string, userText: string) => void;
+  onRegenerate: (id: string, userText: string, userMessageId?: string | null) => void;
+  onEditMessage: (id: string, nextText: string) => void;
   onApplyProposal: (id: string, selectedIndices?: number[]) => void;
   onToggleActionIndex: (messageId: string, idx: number) => void;
   onToggleDismissProposal: (id: string) => void;
@@ -1596,6 +1817,7 @@ export function ChatDrawer({
   onToggleThinking,
   onCopy,
   onRegenerate,
+  onEditMessage,
   onApplyProposal,
   onToggleActionIndex,
   onToggleDismissProposal,
@@ -1802,16 +2024,23 @@ export function ChatDrawer({
   const sessionDateLabel = useMemo(() => formatSessionDate(now, tz), [now, tz]);
 
   const threadRows = useMemo(() => {
-    const rows: { message: Message; previousUserContent: string | null }[] = [];
+    const rows: {
+      message: Message;
+      previousUserContent: string | null;
+      previousUserId: string | null;
+    }[] = [];
     let lastUserContent: string | null = null;
+    let lastUserId: string | null = null;
     for (const m of chatMessages) {
       if (m.role === "user") {
         lastUserContent = m.content;
+        lastUserId = m.id;
       }
       if (aiBusy && m.id === streamingReplyId) continue;
       rows.push({
         message: m,
         previousUserContent: m.role === "assistant" ? lastUserContent : null,
+        previousUserId: m.role === "assistant" ? lastUserId : null,
       });
     }
     return rows;
@@ -2104,7 +2333,7 @@ export function ChatDrawer({
                 {sessionDateLabel} · {tz}
               </div>
               <div className="thread">
-                {threadRows.map(({ message: m, previousUserContent }) => (
+                {threadRows.map(({ message: m, previousUserContent, previousUserId }) => (
                   <ChatThreadRow
                     key={m.id}
                     thinkingText={
@@ -2114,6 +2343,7 @@ export function ChatDrawer({
                     }
                     message={m}
                     previousUserContent={previousUserContent}
+                    previousUserId={previousUserId}
                     data={m.proposal?.length ? data : null}
                     tagColorMap={tagColorMap}
                     tz={tz}
@@ -2132,6 +2362,7 @@ export function ChatDrawer({
                     actionSnapshots={appliedSnapshots[m.id]}
                     onCopy={onCopy}
                     onRegenerate={onRegenerate}
+                    onEditMessage={onEditMessage}
                     onApplyProposal={onApplyProposal}
                     onToggleActionIndex={onToggleActionIndex}
                     onToggleDismissProposal={onToggleDismissProposal}
@@ -2282,34 +2513,32 @@ export function ChatDrawer({
               {(!!attachedMemories.length || !!attachedImages.length) && (
                 <div className="composer-chips">
                   {attachedImages.map((img) => (
-                    <span key={img.id} className="img-chip">
+                    <span key={img.id} className="img-chip" title={img.name}>
                       <img src={img.previewUrl} alt={img.name} className="img-chip-thumb" />
-                      <span className="img-chip-name">{img.name}</span>
                       <button
                         type="button"
                         className="mem-chip-x"
                         aria-label={`Remove ${img.name}`}
                         onClick={() => onDetachImage(img.id)}
                       >
-                        <X size={11} strokeWidth={2.4} aria-hidden="true" />
+                        <X size={11} strokeWidth={2.5} aria-hidden="true" />
                       </button>
                     </span>
                   ))}
                   {attachedMemoryItems.map((memory) => (
-                      <span key={memory.id} className="mem-chip">
-                        <FileText size={12} strokeWidth={2} aria-hidden="true" />
-                        <span>{memory.title}</span>
-                        <code>{memory.filename}</code>
-                        <button
-                          type="button"
-                          className="mem-chip-x"
-                          aria-label={`Remove ${memory.title}`}
-                          onClick={() => onDetachMemory(memory.id)}
-                        >
-                          <X size={11} strokeWidth={2.4} aria-hidden="true" />
-                        </button>
-                      </span>
-                    ))}
+                    <span key={memory.id} className="mem-chip" title={memory.filename}>
+                      <FileText size={15} strokeWidth={2} aria-hidden="true" />
+                      <span className="mem-chip-label">{memory.title}</span>
+                      <button
+                        type="button"
+                        className="mem-chip-x"
+                        aria-label={`Remove ${memory.title}`}
+                        onClick={() => onDetachMemory(memory.id)}
+                      >
+                        <X size={11} strokeWidth={2.4} aria-hidden="true" />
+                      </button>
+                    </span>
+                  ))}
                 </div>
               )}
 

@@ -7,6 +7,7 @@ import {
   useRef,
   lazy,
   Suspense,
+  type CSSProperties,
   type FormEvent,
 } from "react";
 import {
@@ -27,7 +28,7 @@ import { createLatestRequest } from "@/lib/request-order";
 import { dayKey, safeTimeZone } from "@/lib/dates";
 import { safeMessages } from "@/lib/assistant-contract";
 import type { AppData, Task, Journal, Message } from "@/lib/types";
-import { getLinkedTrackerId } from "@/lib/task-tracker-links";
+import { getLinkedTrackerId, setLinkedTrackerId } from "@/lib/task-tracker-links";
 import "@/app/tracker.css";
 import "@/app/journal.css";
 import { Reminders } from "./product/reminders";
@@ -182,6 +183,7 @@ export default function Workspace() {
   const [workspaceLoaded] = useState(createLoadedTracker);
   const archiveLoadingRef = useRef(false);
   const archiveDoneRef = useRef(false);
+  const archivedTaskCountRef = useRef(0);
   const confirmClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const promptFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -300,55 +302,10 @@ export default function Workspace() {
     }, MOTION_DURATION.exit);
   }, [catPickerOpen, catPickerClosing]);
 
-  const load = useCallback(async () => {
-    const isCurrent = beginWorkspaceLoad();
-    try {
-      const next = await api<AppData>("workspace");
-      if (!isCurrent()) return;
-      workspaceLoaded.mark();
-      setData((prev) => {
-        const nextMessages = recovery ? [] : safeMessages(next.messages);
-        if (!prev?.journal.length || !next.journal.length) {
-          return { ...next, messages: nextMessages };
-        }
-        const oldestNext = next.journal[next.journal.length - 1]?.created_at;
-        if (!oldestNext) {
-          return { ...next, messages: nextMessages };
-        }
-        const seen = new Set(next.journal.map((j) => j.id));
-        const extraOlder = prev.journal.filter(
-          (j) => !seen.has(j.id) && j.created_at <= oldestNext,
-        );
-        if (!extraOlder.length) {
-          return { ...next, messages: nextMessages };
-        }
-        return {
-          ...next,
-          messages: nextMessages,
-          journal: [...next.journal, ...extraOlder],
-        };
-      });
-      setError("");
-    } catch (e) {
-      if (!isCurrent()) return;
-      const message =
-        (e as Error).message || "Could not load your workspace. Please try again.";
-      if (workspaceLoaded.isPopulated()) toast.error(message);
-      else setError(message);
-    } finally {
-      if (isCurrent()) setLoading(false);
-    }
-  }, [recovery, beginWorkspaceLoad, workspaceLoaded]);
-
-  useEffect(() => {
-    void Promise.resolve().then(load);
-    const timer = setInterval(() => setNow(new Date()), 60000);
-    return () => clearInterval(timer);
-  }, [load]);
-
-  const loadAllArchivedTasks = useCallback(async () => {
+  const loadAllArchivedTasks = useCallback(async (knownArchivedCount?: number) => {
     if (archiveLoadingRef.current || archiveDoneRef.current) return;
-    if ((data?.windowMeta?.archivedTaskCount ?? 0) <= 0) {
+    const count = knownArchivedCount ?? archivedTaskCountRef.current;
+    if (count <= 0) {
       archiveDoneRef.current = true;
       return;
     }
@@ -384,7 +341,60 @@ export default function Workspace() {
     } finally {
       archiveLoadingRef.current = false;
     }
-  }, [data?.windowMeta?.archivedTaskCount]);
+  }, []);
+
+  const load = useCallback(async () => {
+    const isCurrent = beginWorkspaceLoad();
+    try {
+      const next = await api<AppData>("workspace");
+      if (!isCurrent()) return;
+      workspaceLoaded.mark();
+      const nextArchivedCount = next.windowMeta?.archivedTaskCount ?? 0;
+      archivedTaskCountRef.current = nextArchivedCount;
+      const shouldRehydrateArchive = archiveDoneRef.current && nextArchivedCount > 0;
+      archiveDoneRef.current = false;
+      setData((prev) => {
+        const nextMessages = recovery ? [] : safeMessages(next.messages);
+        if (!prev?.journal.length || !next.journal.length) {
+          return { ...next, messages: nextMessages };
+        }
+        const oldestNext = next.journal[next.journal.length - 1]?.created_at;
+        if (!oldestNext) {
+          return { ...next, messages: nextMessages };
+        }
+        const seen = new Set(next.journal.map((j) => j.id));
+        const extraOlder = prev.journal.filter(
+          (j) => !seen.has(j.id) && j.created_at <= oldestNext,
+        );
+        if (!extraOlder.length) {
+          return { ...next, messages: nextMessages };
+        }
+        return {
+          ...next,
+          messages: nextMessages,
+          journal: [...next.journal, ...extraOlder],
+        };
+      });
+      setError("");
+      if (shouldRehydrateArchive) {
+        void loadAllArchivedTasks(nextArchivedCount);
+      }
+    } catch (e) {
+      if (!isCurrent()) return;
+      const message =
+        (e as Error).message || "Could not load your workspace. Please try again.";
+      if (workspaceLoaded.isPopulated()) toast.error(message);
+      else setError(message);
+    } finally {
+      if (isCurrent()) setLoading(false);
+    }
+  }, [recovery, beginWorkspaceLoad, workspaceLoaded, loadAllArchivedTasks]);
+
+  useEffect(() => {
+    void Promise.resolve().then(load);
+    const timer = setInterval(() => setNow(new Date()), 60000);
+    return () => clearInterval(timer);
+  }, [load]);
 
   const closeTour = useCallback(() => {
     try {
@@ -578,8 +588,9 @@ export default function Workspace() {
       timezone: tz,
       now,
     });
+    dismissRitual();
     sendPromptImmediately(promptText);
-  }, [data?.metricEntries, metrics, now, overdueTasks, ritualMode, sendPromptImmediately, today, todayTasks, tz]);
+  }, [data?.metricEntries, dismissRitual, metrics, now, overdueTasks, ritualMode, sendPromptImmediately, today, todayTasks, tz]);
 
   const chatMessages = useMemo(
     () => [...(data?.messages || []), ...pendingChat],
@@ -1110,21 +1121,65 @@ export default function Workspace() {
   const handleAddImages = useCallback((files: FileList) => {
     const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
     const picked = Array.from(files);
-    for (const file of picked) {
-      if (!allowed.has(file.type)) {
-        toast.error("Use JPEG, PNG, WebP, or GIF images.");
-        continue;
-      }
-      if (file.size > 4 * 1024 * 1024) {
-        toast.error(`${file.name} is over 4 MB.`);
-        continue;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === "string" ? reader.result : "";
-        const comma = result.indexOf(",");
-        if (comma < 0) return;
-        const base64 = result.slice(comma + 1);
+
+    const compressImage = (file: File): Promise<{ mimeType: string; data: string; previewUrl: string } | null> =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onerror = () => resolve(null);
+        reader.onload = () => {
+          const dataUrl = typeof reader.result === "string" ? reader.result : "";
+          const comma = dataUrl.indexOf(",");
+          if (comma < 0) return resolve(null);
+          // Skip canvas re-encode for small files or animated GIFs
+          if (file.type === "image/gif" || file.size <= 1.5 * 1024 * 1024) {
+            return resolve({
+              mimeType: file.type,
+              data: dataUrl.slice(comma + 1),
+              previewUrl: dataUrl,
+            });
+          }
+          const img = new Image();
+          img.onerror = () => resolve(null);
+          img.onload = () => {
+            const maxDim = 1600;
+            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return resolve(null);
+            ctx.drawImage(img, 0, 0, w, h);
+            const compressed = canvas.toDataURL("image/jpeg", 0.82);
+            const cIdx = compressed.indexOf(",");
+            if (cIdx < 0) return resolve(null);
+            resolve({
+              mimeType: "image/jpeg",
+              data: compressed.slice(cIdx + 1),
+              previewUrl: compressed,
+            });
+          };
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+
+    void (async () => {
+      for (const file of picked) {
+        if (!allowed.has(file.type)) {
+          toast.error("Use JPEG, PNG, WebP, or GIF images.");
+          continue;
+        }
+        if (file.size > 20 * 1024 * 1024) {
+          toast.error(`${file.name} is too large (max 20 MB).`);
+          continue;
+        }
+        const encoded = await compressImage(file);
+        if (!encoded) {
+          toast.error(`Could not read ${file.name}.`);
+          continue;
+        }
         setAttachedImages((prev) => {
           if (prev.length >= MAX_ATTACHED_IMAGES) return prev;
           return [
@@ -1132,21 +1187,20 @@ export default function Workspace() {
             {
               id: crypto.randomUUID(),
               name: file.name,
-              mimeType: file.type,
-              data: base64,
-              previewUrl: URL.createObjectURL(file),
+              mimeType: encoded.mimeType,
+              data: encoded.data,
+              previewUrl: encoded.previewUrl,
             },
           ];
         });
-      };
-      reader.readAsDataURL(file);
-    }
+      }
+    })();
   }, []);
 
   const handleDetachImage = useCallback((id: string) => {
     setAttachedImages((prev) => {
       const target = prev.find((img) => img.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
+      if (target?.previewUrl.startsWith("blob:")) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((img) => img.id !== id);
     });
   }, []);
@@ -1324,6 +1378,10 @@ export default function Workspace() {
       mimeType,
       data: imgData,
     }));
+    const sentImagePreviews = attachedImages.map(({ name, previewUrl }) => ({
+      name,
+      previewUrl,
+    }));
     if (
       (!trimmed && !imagesToSend.length) ||
       aiRequest.current ||
@@ -1346,17 +1404,27 @@ export default function Workspace() {
     setAiProgress(false);
     setAiError("");
     setPrompt("");
+    setAttachedImages([]);
+    setAttachedMemories([]);
     followChat.current = true;
     const isCurrent = () =>
       aiAbortRef.current === controller && !controller.signal.aborted;
     const validMemoryIds = attachedMemories
       .filter((id) => data.memories?.some((m) => m.id === id))
       .slice(0, MAX_ATTACHED_MEMORIES);
+    const sentMemories = validMemoryIds
+      .map((id) => {
+        const mem = data.memories?.find((m) => m.id === id);
+        return mem ? { id: mem.id, title: mem.title } : null;
+      })
+      .filter((m): m is { id: string; title: string } => m !== null);
     const sentAt = new Date().toISOString();
     const optimisticUser: Message = {
       id: crypto.randomUUID(),
       role: "user",
       content: displayText,
+      ...(sentImagePreviews.length ? { images: sentImagePreviews } : {}),
+      ...(sentMemories.length ? { memories: sentMemories } : {}),
       proposal: null,
       applied: 0,
       created_at: sentAt,
@@ -1464,11 +1532,6 @@ export default function Workspace() {
         };
       });
       setPendingChat([]);
-      setAttachedMemories([]);
-      setAttachedImages((prev) => {
-        prev.forEach((img) => URL.revokeObjectURL(img.previewUrl));
-        return [];
-      });
     } catch (e) {
       if (!isCurrent()) return;
       setPendingChat([]);
@@ -1511,16 +1574,53 @@ export default function Workspace() {
     }, MOTION_DURATION.copyReset);
   }, []);
 
-  const handleRegenerateReply = useCallback((id: string, userText: string) => {
-    if (aiRequest.current) return;
-    setRegenId(id);
-    if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
-    regenSpinTimer.current = setTimeout(() => {
-      regenSpinTimer.current = null;
-      setRegenId((current) => (current === id ? null : current));
-    }, MOTION_DURATION.regenerateSpin);
-    void sendPromptTextRef.current(userText);
-  }, []);
+  const handleRegenerateReply = useCallback(
+    async (id: string, userText: string, userMessageId?: string | null) => {
+      if (aiRequest.current || aiBusyRef.current) return;
+      const truncateId = userMessageId || id;
+      setRegenId(id);
+      if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
+      regenSpinTimer.current = setTimeout(() => {
+        regenSpinTimer.current = null;
+        setRegenId((current) => (current === id ? null : current));
+      }, MOTION_DURATION.regenerateSpin);
+      try {
+        await api("assistant/truncate", "POST", { messageId: truncateId });
+      } catch (e) {
+        toast.error((e as Error).message || "Could not retry reply.");
+        return;
+      }
+      setData((current) => {
+        if (!current) return current;
+        const idx = current.messages.findIndex((m) => m.id === truncateId);
+        if (idx === -1) return current;
+        return { ...current, messages: current.messages.slice(0, idx) };
+      });
+      void sendPromptTextRef.current(userText);
+    },
+    [],
+  );
+
+  const handleEditUserMessage = useCallback(
+    async (messageId: string, nextText: string) => {
+      const trimmed = nextText.trim();
+      if (!trimmed || aiRequest.current || aiBusyRef.current) return;
+      try {
+        await api("assistant/truncate", "POST", { messageId });
+      } catch (e) {
+        toast.error((e as Error).message || "Could not edit message.");
+        return;
+      }
+      setData((current) => {
+        if (!current) return current;
+        const idx = current.messages.findIndex((m) => m.id === messageId);
+        if (idx === -1) return current;
+        return { ...current, messages: current.messages.slice(0, idx) };
+      });
+      void sendPromptTextRef.current(trimmed);
+    },
+    [],
+  );
 
   const handleToggleDismissProposal = useCallback((id: string) => {
     setDismissedProposals((prev) => {
@@ -1558,10 +1658,20 @@ export default function Workspace() {
         const snapshots = appliedSubset.length
           ? buildActionSnapshots(appliedSubset, data, tz, today)
           : [];
-        await api("assistant/apply", "POST", {
+        const applyRes = await api<{
+          ok?: boolean;
+          linkedTrackers?: { taskId: string; metricId: string }[];
+        }>("assistant/apply", "POST", {
           messageId: id,
           ...(selectedIndices ? { selectedIndices } : {}),
         });
+        if (applyRes?.linkedTrackers?.length) {
+          for (const link of applyRes.linkedTrackers) {
+            if (link.taskId) {
+              setLinkedTrackerId(link.taskId, link.metricId || "");
+            }
+          }
+        }
         if (snapshots.length) {
           setAppliedSnapshots((prev) => {
             const next = { ...prev, [id]: snapshots };
@@ -1944,6 +2054,7 @@ export default function Workspace() {
             onToggleThinking={handleToggleThinking}
             onCopy={handleCopyReply}
             onRegenerate={handleRegenerateReply}
+            onEditMessage={handleEditUserMessage}
             onApplyProposal={applyProposal}
             onToggleActionIndex={handleToggleActionIndex}
             onToggleDismissProposal={handleToggleDismissProposal}
@@ -2031,7 +2142,16 @@ export default function Workspace() {
         </div>
       )}
 
-      <nav className="mobile-nav" aria-label="Mobile navigation">
+      <nav
+        className="mobile-nav"
+        aria-label="Mobile navigation"
+        style={
+          {
+            "--pager-slot":
+              view === "today" ? 0 : view === "upcoming" ? 1 : view === "tracker" ? 3 : 4,
+          } as CSSProperties
+        }
+      >
         {WORKSPACE_NAV.slice(0, 2).map((n) => (
           <button
             key={n.id}

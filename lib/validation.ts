@@ -42,7 +42,11 @@ export const profileSchema = z
   .strict();
 export const journalSchema = z.object({ body: text(12000).min(1) }).strict();
 const baseActionSchema = z.discriminatedUnion("type", [
-  taskPatch.extend({ type: z.literal("task_update"), id: text(100).min(1) }),
+  taskPatch.extend({
+    type: z.literal("task_update"),
+    id: text(100).min(1),
+    metric_id: text(100).min(1).optional(),
+  }),
   z.object({ type: z.literal("task_delete"), id: text(100).min(1) }).strict(),
   journalSchema
     .partial()
@@ -86,7 +90,10 @@ const baseActionSchema = z.discriminatedUnion("type", [
     .partial()
     .extend({ type: z.literal("memory_update"), id: text(100).min(1) }),
   z.object({ type: z.literal("memory_delete"), id: text(100).min(1) }).strict(),
-  taskSchema.extend({ type: z.literal("task") }),
+  taskSchema.extend({
+    type: z.literal("task"),
+    metric_id: text(100).min(1).optional(),
+  }),
   z
     .object({
       type: z.literal("journal"),

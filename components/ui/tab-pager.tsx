@@ -39,7 +39,14 @@ function isIgnoredTarget(target: EventTarget | null): boolean {
 function setNavProgress(progress: number) {
   const nav = document.querySelector<HTMLElement>(".mobile-nav");
   if (nav) {
+    const slot =
+      progress <= 1
+        ? progress
+        : progress <= 2
+          ? 1 + (progress - 1) * 2
+          : progress + 1;
     nav.style.setProperty("--pager-progress", String(progress));
+    nav.style.setProperty("--pager-slot", String(slot));
   }
 }
 

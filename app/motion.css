@@ -2309,6 +2309,7 @@
 @media (max-width: 1050px) {
   .mobile-nav {
     --pager-progress: 0;
+    --pager-slot: 0;
   }
 
   .mobile-nav::after {
@@ -2322,16 +2323,7 @@
     background: var(--accent, #2563eb);
     pointer-events: none;
     transition: transform 260ms var(--motion-ease-out);
-    /* Map 0..3 over 5 grid columns (jumping cleanly over center column index 2):
-       0 -> 0%, 1 -> 100%, 2 -> 300%, 3 -> 400% */
-    transform: translate3d(
-      calc(
-        var(--pager-progress, 0) * 100% +
-        clamp(0, (var(--pager-progress, 0) - 1) * 1, 1) * 100%
-      ),
-      0,
-      0
-    ) scaleX(0.45);
+    transform: translate3d(calc(var(--pager-slot, 0) * 100%), 0, 0) scaleX(0.45);
     opacity: 0.9;
   }
 }

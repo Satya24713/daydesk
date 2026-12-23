@@ -1580,6 +1580,39 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
+    public synchronized JSONObject truncateMessagesFrom(String messageId) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            String createdAt = null;
+            long rowId = -1;
+            try (Cursor c = db.rawQuery(
+                "SELECT created_at, rowid FROM messages WHERE id = ? AND user_id = ?",
+                new String[]{messageId, DEFAULT_USER_ID}
+            )) {
+                if (c.moveToFirst()) {
+                    createdAt = c.getString(0);
+                    rowId = c.getLong(1);
+                }
+            }
+            int deleted = 0;
+            if (createdAt != null) {
+                deleted = db.delete(
+                    "messages",
+                    "user_id = ? AND (created_at > ? OR (created_at = ? AND rowid >= ?))",
+                    new String[]{DEFAULT_USER_ID, createdAt, createdAt, String.valueOf(rowId)}
+                );
+            }
+            db.setTransactionSuccessful();
+            JSONObject res = new JSONObject();
+            res.put("ok", true);
+            res.put("deleted", deleted);
+            return res;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
     public synchronized JSONObject applyProposal(String messageId) throws Exception {
         return applyProposal(messageId, null);
     }
@@ -1651,6 +1684,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             HashMap<Integer, Integer> remappedIndices = new HashMap<>();
             JSONArray appliedActions = new JSONArray();
             int appliedCount = 0;
+            JSONArray linkedTrackers = new JSONArray();
             for (int i = 0; i < actions.length(); i++) {
                 if (!selected.contains(i)) continue;
                 JSONObject a = actions.getJSONObject(i);
@@ -1665,8 +1699,25 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 JSONObject fields = new JSONObject(a.toString());
                 fields.remove("type");
                 switch (type) {
-                    case "task": createTask(fields); break;
-                    case "task_update": updateTask(a.getString("id"), fields); break;
+                    case "task": {
+                        JSONObject created = createTask(fields);
+                        String linkedMetric = a.optString("metric_id", "").trim();
+                        if (!linkedMetric.isEmpty()) {
+                            linkedTrackers.put(new JSONObject()
+                                    .put("taskId", created.getString("id"))
+                                    .put("metricId", linkedMetric));
+                        }
+                        break;
+                    }
+                    case "task_update": {
+                        updateTask(a.getString("id"), fields);
+                        if (a.has("metric_id")) {
+                            linkedTrackers.put(new JSONObject()
+                                    .put("taskId", a.getString("id"))
+                                    .put("metricId", a.optString("metric_id", "").trim()));
+                        }
+                        break;
+                    }
                     case "task_delete": deleteTask(a.getString("id")); break;
                     case "journal": createJournal(fields); break;
                     case "journal_update": updateJournal(a.getString("id"), fields); break;
@@ -1709,6 +1760,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             JSONObject res = new JSONObject();
             res.put("ok", true);
             res.put("count", appliedCount);
+            if (linkedTrackers.length() > 0) {
+                res.put("linkedTrackers", linkedTrackers);
+            }
             return res;
         } finally {
             db.endTransaction();

@@ -90,6 +90,8 @@ export type Message = {
   role: "user" | "assistant";
   content: string;
   thinking?: string;
+  images?: { name: string; previewUrl: string }[];
+  memories?: { id: string; title: string }[];
   proposal: Action[] | null;
   proposal_error?: string;
   applied: number;

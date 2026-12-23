@@ -1316,6 +1316,12 @@ public class AndroidBridge {
                 return dbHelper.clearMessages().toString();
             }
 
+            if ("assistant/truncate".equals(route) && "POST".equals(method)) {
+                String messageId = body.optString("messageId", "").trim();
+                if (messageId.isEmpty()) throw new Exception("Choose a message to retry.");
+                return dbHelper.truncateMessagesFrom(messageId).toString();
+            }
+
             return errorJson("Endpoint not found: " + route);
         } catch (CancelledByReloadException cancelled) {
             return errorJson("Request cancelled.");
@@ -1775,7 +1781,7 @@ public class AndroidBridge {
                 "Each action is one flat object: {type:'task',title:'Read',due_at:null}; never nest its fields inside task, data, parameters, arguments or function wrappers. " +
                 "Available actions: task, task_update, task_delete, journal, journal_update, journal_delete, profile, metric, metric_update, metric_delete, metric_entry, metric_entry_update, metric_entry_delete, memory, memory_update, memory_delete. " +
                 "For every update/delete include id copied exactly from context; include ONLY changed fields on updates. Never invent existing IDs. Highlight destructive *_delete actions clearly in your reply. " +
-                "TASKS: title, notes, tag, kind ('task' or 'event'), priority ('normal' for medium, 'high' for urgent, or 'low'), due_at; task_update also supports done (boolean). Avoid duplicates by checking task_buckets and tasks first. Reuse user's own tag words. " +
+                "TASKS: title, notes, tag, kind ('task' or 'event'), priority ('normal' for medium, 'high' for urgent, or 'low'), due_at, metric_id (optional — copy an existing tracker id from metrics[] whenever a task clearly relates to a tracker such as Study, DSA, Workout, Sleep, Water, or Reading so completing the task prompts to log it); task_update also supports done (boolean) and metric_id (tracker id or empty string to unlink). Avoid duplicates by checking task_buckets and tasks first. Reuse user's own tag words. " +
                 "JOURNAL: body and summary. Preserve raw journal writing verbatim in body; put any concise reflection in summary. When updating journal.body, preserve the existing summary (or provide an updated one) unless the user asked to clear it, because omitting summary clears it. journal entries include created_at_local/created_date_local/created_time_local. " +
                 "PROFILE: name, role, context, goals, timezone. Learn role, school/college/work context and goals conversationally. " +
                 "TRACKERS (metrics): title, metric_type ('quantity','duration','count','score','event','yes_no','time_interval'), unit, goal (positive number or null), frequency ('daily','weekly','monthly'), aggregation ('sum','average','count','latest','max','streak','percentage'), category, tags (string), notes, icon (optional Lucide kebab-case ID such as 'droplets','glass-water','scale','dumbbell','book-open','brain','code-2','calculator','moon','smile','sprout','coffee','flame','footprints','target', or single emoji, max 32 chars), pinned (optional boolean — pin high-frequency daily habits to Today's quick-log strip). Use metric_type because type identifies the action. " +
@@ -2182,6 +2188,84 @@ public class AndroidBridge {
         return candidate.optString("finishReason", "");
     }
 
+    private static String stripTrailingJsonCommas(String input) {
+        if (input == null || input.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(input.length());
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (inString) {
+                out.append(c);
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+                out.append(c);
+                continue;
+            }
+            if (c == ',') {
+                int j = i + 1;
+                while (j < input.length() && Character.isWhitespace(input.charAt(j))) j++;
+                if (j < input.length() && (input.charAt(j) == '}' || input.charAt(j) == ']')) {
+                    continue;
+                }
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static JSONObject parseXmlToolCalls(String text, String timezone) throws Exception {
+        java.util.regex.Pattern callPat = java.util.regex.Pattern.compile(
+                "<tool_call>\\s*(.*?)\\s*</tool_call>",
+                java.util.regex.Pattern.DOTALL | java.util.regex.Pattern.CASE_INSENSITIVE
+        );
+        java.util.regex.Pattern argPat = java.util.regex.Pattern.compile(
+                "<arg_key>\\s*(.*?)\\s*</arg_key>\\s*<arg_value>\\s*(.*?)\\s*</arg_value>",
+                java.util.regex.Pattern.DOTALL | java.util.regex.Pattern.CASE_INSENSITIVE
+        );
+        java.util.regex.Matcher m = callPat.matcher(text);
+        JSONArray actions = new JSONArray();
+        while (m.find()) {
+            String inner = m.group(1) == null ? "" : m.group(1).trim();
+            if (inner.isEmpty()) continue;
+            if (inner.startsWith("{") && inner.endsWith("}")) {
+                actions.put(new JSONObject(stripTrailingJsonCommas(inner)));
+                continue;
+            }
+            int firstArg = inner.toLowerCase(Locale.US).indexOf("<arg_key>");
+            String toolType = (firstArg >= 0 ? inner.substring(0, firstArg) : inner).trim();
+            JSONObject act = new JSONObject();
+            if (!toolType.isEmpty()) act.put("type", toolType);
+            java.util.regex.Matcher am = argPat.matcher(inner);
+            while (am.find()) {
+                String k = am.group(1) == null ? "" : am.group(1).trim();
+                String v = am.group(2) == null ? "" : am.group(2).trim();
+                if (k.isEmpty()) continue;
+                if ("null".equalsIgnoreCase(v)) act.put(k, JSONObject.NULL);
+                else if ("true".equalsIgnoreCase(v)) act.put(k, true);
+                else if ("false".equalsIgnoreCase(v)) act.put(k, false);
+                else act.put(k, v);
+            }
+            if (act.length() > 0) actions.put(act);
+        }
+        if (actions.length() == 0) return null;
+        String replyText = callPat.matcher(text).replaceAll("").trim();
+        JSONObject obj = new JSONObject()
+                .put("reply", replyText)
+                .put("actions", actions)
+                .put("recall", new JSONArray());
+        return AssistantValidation.result(obj, timezone);
+    }
+
     private static JSONObject parseModelJson(String rawText, String timezone) throws Exception {
         String cleaned = rawText == null ? "" : rawText.trim();
         // Strip inline <think>...</think> blocks produced by reasoning models.
@@ -2195,15 +2279,29 @@ public class AndroidBridge {
             }
             cleaned = (cleaned.substring(0, thinkStart) + " " + cleaned.substring(thinkEnd + 8)).trim();
         }
-        if (cleaned.startsWith("```")) {
-            int nl = cleaned.indexOf('\n');
-            if (nl >= 0) cleaned = cleaned.substring(nl + 1).trim();
-            if (cleaned.endsWith("```")) cleaned = cleaned.substring(0, cleaned.length() - 3).trim();
+        if (cleaned.toLowerCase(Locale.US).contains("<tool_call>")) {
+            JSONObject xmlResult = parseXmlToolCalls(cleaned, timezone);
+            if (xmlResult != null) return xmlResult;
+        }
+        // Extract fenced JSON block even if a weaker model prefixed conversational text.
+        int fenceStart = cleaned.indexOf("```");
+        if (fenceStart >= 0) {
+            int nl = cleaned.indexOf('\n', fenceStart);
+            int fenceEnd = nl >= 0 ? cleaned.indexOf("```", nl + 1) : -1;
+            if (nl >= 0 && fenceEnd > nl) {
+                String fenced = cleaned.substring(nl + 1, fenceEnd).trim();
+                if (fenced.startsWith("{") && fenced.endsWith("}")) {
+                    cleaned = fenced;
+                }
+            } else if (cleaned.startsWith("```") && nl >= 0) {
+                cleaned = cleaned.substring(nl + 1).trim();
+                if (cleaned.endsWith("```")) cleaned = cleaned.substring(0, cleaned.length() - 3).trim();
+            }
         }
         int firstBrace = cleaned.indexOf('{');
         int lastBrace = cleaned.lastIndexOf('}');
         if (firstBrace >= 0 && lastBrace > firstBrace) {
-            String jsonSlice = cleaned.substring(firstBrace, lastBrace + 1);
+            String jsonSlice = stripTrailingJsonCommas(cleaned.substring(firstBrace, lastBrace + 1));
             try {
                 JSONObject obj = new JSONObject(jsonSlice);
                 if (!obj.has("actions") && obj.has("reply")) {

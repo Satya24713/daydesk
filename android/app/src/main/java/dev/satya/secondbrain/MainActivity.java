@@ -2,6 +2,7 @@ package dev.satya.secondbrain;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -15,6 +16,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -170,11 +172,57 @@ public class MainActivity extends AppCompatActivity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
-                Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                picker.addCategory(Intent.CATEGORY_OPENABLE);
-                picker.setType("*/*");
-                try { startActivityForResult(picker, PICK_MEMORY); }
-                catch (Exception e) { fileCallback.onReceiveValue(null); fileCallback = null; }
+                boolean wantsImages = false;
+                boolean allowMultiple = params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                if (params != null && params.getAcceptTypes() != null) {
+                    for (String type : params.getAcceptTypes()) {
+                        if (type != null && type.trim().toLowerCase(java.util.Locale.US).startsWith("image/")) {
+                            wantsImages = true;
+                            break;
+                        }
+                    }
+                }
+                Intent picker;
+                if (wantsImages) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        picker = new Intent(MediaStore.ACTION_PICK_IMAGES);
+                        picker.setType("image/*");
+                        if (allowMultiple) {
+                            picker.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 4);
+                        }
+                    } else {
+                        picker = new Intent(Intent.ACTION_GET_CONTENT);
+                        picker.addCategory(Intent.CATEGORY_OPENABLE);
+                        picker.setType("image/*");
+                        if (allowMultiple) {
+                            picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        }
+                    }
+                } else {
+                    picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    picker.addCategory(Intent.CATEGORY_OPENABLE);
+                    picker.setType("*/*");
+                    if (allowMultiple) {
+                        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                }
+                try {
+                    startActivityForResult(picker, PICK_MEMORY);
+                } catch (Exception e) {
+                    if (wantsImages) {
+                        // Fallback if system Photo Picker is unavailable on device
+                        Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                        fallback.setType("image/*");
+                        if (allowMultiple) fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        try {
+                            startActivityForResult(fallback, PICK_MEMORY);
+                            return true;
+                        } catch (Exception ignored) { }
+                    }
+                    fileCallback.onReceiveValue(null);
+                    fileCallback = null;
+                }
                 return true;
             }
         });
@@ -775,8 +823,22 @@ public class MainActivity extends AppCompatActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == PICK_MEMORY && fileCallback != null) {
-            Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
-            fileCallback.onReceiveValue(uri == null ? null : new Uri[]{uri});
+            Uri[] resultUris = null;
+            if (resultCode == RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    int count = clip.getItemCount();
+                    java.util.List<Uri> uris = new ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        Uri u = clip.getItemAt(i).getUri();
+                        if (u != null) uris.add(u);
+                    }
+                    if (!uris.isEmpty()) resultUris = uris.toArray(new Uri[0]);
+                } else if (data.getData() != null) {
+                    resultUris = new Uri[]{ data.getData() };
+                }
+            }
+            fileCallback.onReceiveValue(resultUris);
             fileCallback = null;
         }
         if (requestCode == EXPORT_MEMORY) {
