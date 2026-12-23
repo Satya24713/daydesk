@@ -286,7 +286,7 @@
 }
 
 .mobile-nav > button.mobile-add:hover {
-  transform: translate3d(0, -22px, 0) scale(1.04);
+  transform: translate3d(0, -26px, 0) scale(1.04);
 }
 
 .mobile-nav > button.mobile-add:hover::after,
@@ -301,7 +301,7 @@
 }
 
 .mobile-nav > button.mobile-add:active {
-  transform: translate3d(0, -18px, 0) scale(0.93);
+  transform: translate3d(0, -22px, 0) scale(0.93);
   transition-duration: var(--motion-instant);
 }
 
@@ -1407,13 +1407,15 @@
 
 .st-tabs-thumb {
   position: absolute;
-  top: 4px;
-  left: 4px;
-  bottom: 4px;
+  top: 3px;
+  left: 0;
+  bottom: 3px;
   border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-sm);
-  transition: transform 280ms var(--motion-ease-spring-soft);
+  background: var(--bg-surface, #ffffff);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09), 0 1px 1px rgba(15, 23, 42, 0.04);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 0;
   pointer-events: none;
 }
@@ -2348,8 +2350,43 @@
   }
 }
 
+@keyframes taskUncheckPop {
+  0% {
+    transform: scale(0.84);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes taskReopenLift {
+  0% {
+    opacity: 0.86;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0);
+  }
+}
+
 .task-row .check-target {
   position: relative;
+}
+
+.task-row.is-completing {
+  transition: transform 220ms var(--motion-ease-out), opacity 220ms var(--motion-ease-out);
+  transform: scale(0.985);
+}
+
+.task-row.is-completing .task-check {
+  background: var(--success) !important;
+  border-color: var(--success) !important;
+  color: #ffffff !important;
+  animation: taskCheckPop 260ms var(--motion-ease-spring);
 }
 
 .task-row.is-completing .check-target::after {
@@ -2360,7 +2397,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-pill);
-  border: 2px solid var(--accent, var(--accent));
+  border: 2px solid var(--success);
   pointer-events: none;
   animation: taskInkBurst 240ms var(--motion-ease-out) forwards;
 }
@@ -2368,6 +2405,11 @@
 .task-row .task-title {
   position: relative;
   display: inline-block;
+}
+
+.task-row.is-completing .task-title {
+  color: var(--text-muted);
+  transition: color 180ms ease;
 }
 
 .task-row.is-completing .task-title::after {
@@ -2381,17 +2423,38 @@
   transform-origin: left center;
   transform: scaleX(0);
   pointer-events: none;
-  animation: taskStrikeIn 220ms var(--motion-ease-out) forwards;
+  animation: taskStrikeIn 210ms var(--motion-ease-out) forwards;
+}
+
+.task-row.is-reopening {
+  animation: taskReopenLift 180ms var(--motion-ease-out) forwards;
+}
+
+.task-row.is-reopening .task-check {
+  background: var(--bg-surface) !important;
+  border-color: var(--accent) !important;
+  animation: taskUncheckPop 200ms var(--motion-ease-spring);
+}
+
+.task-row.is-reopening .task-title {
+  text-decoration: none !important;
+  color: var(--text-primary) !important;
+  transition: color 150ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .tab-pager-track,
-  .mobile-nav::after {
+  .mobile-nav::after,
+  .st-tabs-thumb {
     transition: none !important;
   }
   .task-row.is-completing .check-target::after,
-  .task-row.is-completing .task-title::after {
+  .task-row.is-completing .task-title::after,
+  .task-row.is-reopening {
     animation: none !important;
+  }
+  .task-row.is-completing .check-target::after,
+  .task-row.is-completing .task-title::after {
     opacity: 0;
   }
 }

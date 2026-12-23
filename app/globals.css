@@ -588,11 +588,39 @@ select {
   color: var(--text-primary, var(--text-primary));
 }
 .empty-state p {
-  font-size: var(--text-meta);
-  color: #939caa;
+  font-size: 0.8125rem;
+  color: var(--text-secondary, #57534e);
   max-width: 305px;
   margin: 8px auto 0;
-  line-height: 1.7;
+  line-height: 1.65;
+}
+.empty-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--ink-primary, #18181b);
+  color: #faf9f6;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.14);
+  transition: transform 120ms ease, background 150ms ease;
+}
+.empty-action-btn:active {
+  transform: scale(0.97);
+}
+.momentum-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
 }
 .text-button {
   display: inline-flex;

@@ -110,6 +110,7 @@ export function SearchSheet({
   const [typingTick, setTypingTick] = useState(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [ftsPayload, setFtsPayload] = useState<RemoteFtsPayload | null>(null);
+  const [ftsPending, setFtsPending] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -157,14 +158,16 @@ export function SearchSheet({
   );
 
   useEffect(() => {
-    setFtsPayload(null);
     const trimmed = query.trim();
     const isNative =
       typeof window !== "undefined" && Boolean(window.AndroidBridge);
     if (!open || !isNative || !trimmed || scope === "tag") {
+      setFtsPayload(null);
+      setFtsPending(false);
       return;
     }
     let cancelled = false;
+    setFtsPending(true);
     const timer = window.setTimeout(() => {
       const ftsScope = scope === "task" || scope === "note" ? scope : "all";
       api<RemoteFtsPayload>(
@@ -188,7 +191,10 @@ export function SearchSheet({
           }
         })
         .catch(() => {
-          // Keep instant local matches on transient bridge failure.
+          if (!cancelled) setFtsPayload(null);
+        })
+        .finally(() => {
+          if (!cancelled) setFtsPending(false);
         });
     }, 120);
     return () => {
@@ -522,7 +528,7 @@ export function SearchSheet({
                 </div>
               )}
             </div>
-          ) : results.total === 0 ? (
+          ) : results.total === 0 && !ftsPending ? (
             <div className="ss-empty">
               <div className="ss-empty-icon" aria-hidden="true">
                 <Search size={18} />

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -88,6 +88,32 @@ export function SettingsSheet({
     value: boolean;
   } | null>(null);
   const [tab, setTab] = useState<(typeof SETTINGS_TABS)[number]>(initialTab);
+  const tabsNavRef = useRef<HTMLElement | null>(null);
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [thumb, setThumb] = useState<{ x: number; width: number; ready: boolean }>({
+    x: 0,
+    width: 0,
+    ready: false,
+  });
+
+  const memoriesCount = data.memories?.length ?? 0;
+  useLayoutEffect(() => {
+    const measure = () => {
+      const btn = tabBtnRefs.current[tab];
+      if (!btn) return;
+      setThumb({
+        x: btn.offsetLeft,
+        width: btn.offsetWidth,
+        ready: true,
+      });
+    };
+    measure();
+    const nav = tabsNavRef.current;
+    if (!nav || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [tab, memoriesCount]);
   const [cachedAutomations, setCachedAutomations] = useState<AutomationItem[] | null>(
     () => getCachedAutomations(),
   );
@@ -266,11 +292,10 @@ export function SettingsSheet({
       const result = await exportWorkspaceBackup(data, (id) =>
         api<Memory>(`memories/${id}`, "GET"),
       );
-      await onSaved(
-        result.mode === "native"
-          ? "Choose where to save backup"
-          : `Backup saved (${result.filename})`,
-      );
+      // On native Android, SAF opens immediately and MainActivity displays the "Backup saved" toast on completion.
+      if (result.mode !== "native") {
+        await onSaved(`Backup saved (${result.filename})`);
+      }
     } catch (err) {
       setError((err as Error).message || "Could not export backup.");
     } finally {
@@ -340,19 +365,25 @@ export function SettingsSheet({
           </div>
 
           <nav
+            ref={tabsNavRef}
             className="st-tabs"
             role="tablist"
             aria-label="Workspace sections"
           >
-            <span
-              className="st-tabs-thumb"
-              aria-hidden="true"
-              style={{
-                width: `calc((100% - 8px) / ${SETTINGS_TABS.length})`,
-                transform: `translate3d(${SETTINGS_TABS.indexOf(tab) * 100}%, 0, 0)`,
-              }}
-            />
+            {thumb.ready && (
+              <span
+                className="st-tabs-thumb"
+                aria-hidden="true"
+                style={{
+                  width: `${thumb.width}px`,
+                  transform: `translate3d(${thumb.x}px, 0, 0)`,
+                }}
+              />
+            )}
             <button
+              ref={(el) => {
+                tabBtnRefs.current.memories = el;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "memories"}
@@ -363,9 +394,14 @@ export function SettingsSheet({
               }}
             >
               <span>Memories</span>
-              <span className="st-tab-count">{data.memories?.length || 0}</span>
+              {(data.memories?.length ?? 0) > 0 && (
+                <span className="st-tab-count">{data.memories?.length}</span>
+              )}
             </button>
             <button
+              ref={(el) => {
+                tabBtnRefs.current.automations = el;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "automations"}
@@ -378,6 +414,9 @@ export function SettingsSheet({
               <span>Automations</span>
             </button>
             <button
+              ref={(el) => {
+                tabBtnRefs.current.profile = el;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "profile"}
@@ -390,6 +429,9 @@ export function SettingsSheet({
               <span>Profile</span>
             </button>
             <button
+              ref={(el) => {
+                tabBtnRefs.current.model = el;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "model"}
@@ -402,6 +444,9 @@ export function SettingsSheet({
               <span>Model</span>
             </button>
             <button
+              ref={(el) => {
+                tabBtnRefs.current.app = el;
+              }}
               type="button"
               role="tab"
               aria-selected={tab === "app"}

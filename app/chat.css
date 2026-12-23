@@ -2263,12 +2263,12 @@
 }
 
 .ai-drawer .attach-btn {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
-  border: 1px solid var(--chat-border-hairline);
-  background: var(--chat-bg-canvas);
-  color: var(--chat-ink-secondary);
+  border: 1px solid var(--border-subtle, #e5e0d8);
+  background: var(--bg-canvas, #f7f5f0);
+  color: var(--text-secondary, #57534e);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2319,8 +2319,8 @@
 }
 
 .ai-drawer .send-btn {
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
   border: 0;
   background: var(--chat-ink);

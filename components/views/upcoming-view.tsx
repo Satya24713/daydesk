@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   CalendarDays,
+  Plus,
   Search,
   Settings,
   X,
@@ -52,6 +53,7 @@ export const UpcomingView = memo(function UpcomingView({
   busyIds,
   onOpenSearch,
   onOpenSettings,
+  onNewTask,
   onSelectHorizon,
   onSetCalendarDate,
   onSetTag,
@@ -79,6 +81,7 @@ export const UpcomingView = memo(function UpcomingView({
   busyIds: Set<string>;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  onNewTask: () => void;
   onSelectHorizon: (id: Horizon) => void;
   onSetCalendarDate: (d: string) => void;
   onSetTag: (t: string) => void;
@@ -161,6 +164,17 @@ export const UpcomingView = memo(function UpcomingView({
                 }}
               >
                 <Settings size={17} />
+              </button>
+              <button
+                type="button"
+                className="new-task-btn"
+                aria-label="Add task"
+                onClick={() => {
+                  haptic("light");
+                  onNewTask();
+                }}
+              >
+                <Plus size={18} strokeWidth={2.3} />
               </button>
             </div>
           </header>
@@ -469,10 +483,33 @@ export const UpcomingView = memo(function UpcomingView({
                       ? "No tasks on this date"
                       : "No upcoming tasks"
                 }
+                action={
+                  tag ? (
+                    <button
+                      type="button"
+                      className="empty-action-btn"
+                      onClick={() => onSetTag("")}
+                    >
+                      Clear filter
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="empty-action-btn"
+                      onClick={() => {
+                        haptic("light");
+                        onNewTask();
+                      }}
+                    >
+                      <Plus size={16} strokeWidth={2.4} />
+                      <span>Add task</span>
+                    </button>
+                  )
+                }
               >
                 {tag
                   ? "Try another search or clear your filter."
-                  : "Choose another date or add a task from Today."}
+                  : "Pick another date or capture a new task right here."}
               </Empty>
             )}
           </div>

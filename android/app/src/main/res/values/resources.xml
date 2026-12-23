@@ -1,5 +1,5 @@
 <resources>
-  <color name="canvas">#FCFCFD</color>
+  <color name="canvas">#F7F5F0</color>
   <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
     <item name="android:fontFamily">sans</item>
     <item name="android:windowLightStatusBar">true</item>

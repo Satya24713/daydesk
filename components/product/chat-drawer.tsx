@@ -1376,8 +1376,13 @@ const ThinkingBlock = memo(function ThinkingBlock({
   const userToggledRef = useRef(false);
   const prevStreamingRef = useRef(streaming);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const formattedText = text ? (
-    <AssistantMarkdown content={text.replace(/\\n/g, "\n")} compact />
+  const cleanedThought = text
+    ? text
+        .replace(/\\n/g, "\n")
+        .replace(/\b\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}):\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g, "$1")
+    : "";
+  const formattedText = cleanedThought ? (
+    <AssistantMarkdown content={cleanedThought} compact />
   ) : null;
 
   useEffect(() => {

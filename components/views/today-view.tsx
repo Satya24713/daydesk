@@ -151,36 +151,43 @@ export const TodayView = memo(function TodayView({
           className="summary-card"
           aria-label="Today's momentum and quick habits"
         >
-          <div className="momentum-block">
-            <div className="momentum-top">
+          {todayTasksCount === 0 && overdueCount === 0 ? (
+            <div className="momentum-compact">
               <span className="momentum-label">Today’s momentum</span>
-              <span className="momentum-meta tabular">
-                {pending} left · {overdueCount} overdue
-              </span>
+              <span className="momentum-meta tabular">All clear · 0 open</span>
             </div>
-            <div className="momentum-stat-row">
-              <span className="momentum-pct tabular">
-                <AnimatedNumber value={progress} decimals={0} />%
-              </span>
-              <span className="momentum-frac tabular">
-                (<AnimatedNumber value={completed} decimals={0} />/
-                {todayTasksCount})
-              </span>
-            </div>
-            <div
-              className="progress-track"
-              role="progressbar"
-              aria-label="Today’s task progress"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={progress}
-            >
+          ) : (
+            <div className="momentum-block">
+              <div className="momentum-top">
+                <span className="momentum-label">Today’s momentum</span>
+                <span className="momentum-meta tabular">
+                  {pending} left · {overdueCount} overdue
+                </span>
+              </div>
+              <div className="momentum-stat-row">
+                <span className="momentum-pct tabular">
+                  <AnimatedNumber value={progress} decimals={0} />%
+                </span>
+                <span className="momentum-frac tabular">
+                  (<AnimatedNumber value={completed} decimals={0} />/
+                  {todayTasksCount})
+                </span>
+              </div>
               <div
-                className={`progress-fill ${progress === 100 && todayTasksCount > 0 ? "complete" : ""}`}
-                style={{ width: `${progress}%` }}
-              />
+                className="progress-track"
+                role="progressbar"
+                aria-label="Today’s task progress"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress}
+              >
+                <div
+                  className={`progress-fill ${progress === 100 && todayTasksCount > 0 ? "complete" : ""}`}
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <QuickHabitsStrip metrics={pinnedMetrics} onLog={onLogMetric} />
 
@@ -358,10 +365,33 @@ export const TodayView = memo(function TodayView({
               <Empty
                 icon={<Sun size={25} strokeWidth={1.4} />}
                 heading={tag ? "No matching tasks" : "All clear for today"}
+                action={
+                  tag ? (
+                    <button
+                      type="button"
+                      className="empty-action-btn"
+                      onClick={onClearTag}
+                    >
+                      Clear filter
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="empty-action-btn"
+                      onClick={() => {
+                        haptic("light");
+                        onNewTask();
+                      }}
+                    >
+                      <Plus size={16} strokeWidth={2.4} />
+                      <span>Add task</span>
+                    </button>
+                  )
+                }
               >
                 {tag
                   ? "Try another search or clear your filter."
-                  : "Tap + above to capture what needs doing."}
+                  : "Capture what needs doing today."}
               </Empty>
             </div>
           )}

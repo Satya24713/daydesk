@@ -1868,6 +1868,7 @@ export default function Workspace() {
             busyIds={busyIds}
             onOpenSearch={openSearch}
             onOpenSettings={openSettings}
+            onNewTask={openNewTask}
             onSelectHorizon={handleSelectHorizon}
             onSetCalendarDate={setCalendarDate}
             onSetTag={setTag}
@@ -2250,17 +2251,17 @@ export default function Workspace() {
           <div className="mobile-nav-notch">
             <svg
               width="116"
-              height="36"
-              viewBox="0 0 116 36"
+              height="42"
+              viewBox="0 0 116 42"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
             >
               <path
-                d="M0 0.5H8C22 0.5 28 33 58 33C88 33 94 0.5 108 0.5H116V36H0V0.5Z"
+                d="M0 0.5H15.24A10 10 0 0 1 25.18 9.45A33 33 0 0 0 90.82 9.45A10 10 0 0 1 100.76 0.5H116V42H0V0.5Z"
                 fill="rgba(255, 255, 255, 0.97)"
               />
               <path
-                d="M0 0.5H8C22 0.5 28 33 58 33C88 33 94 0.5 108 0.5H116"
+                d="M0 0.5H15.24A10 10 0 0 1 25.18 9.45A33 33 0 0 0 90.82 9.45A10 10 0 0 1 100.76 0.5H116"
                 stroke="var(--border-subtle)"
                 strokeWidth="1"
               />
@@ -2295,7 +2296,7 @@ export default function Workspace() {
             setAiOpen(true);
           }}
         >
-          <AiOrbLogo size={52} />
+          <AiOrbLogo size={54} />
         </button>
         {WORKSPACE_NAV.slice(2).map((n) => (
           <button

@@ -6,6 +6,8 @@ import type { Task } from "@/lib/types";
 import { relativeTaskDate, dayKey } from "@/lib/dates";
 import { captureMorphOrigin } from "@/lib/shared-transition";
 
+import { haptic } from "@/lib/haptics";
+
 type TaskRowProps = {
   task: Task;
   tags: string[];
@@ -42,43 +44,55 @@ export const TaskRow = memo(
     const showTime =
       !hideTime && !!((task.done && task.completed_at) || task.due_at);
     const showNotes = !!(task.notes && !task.due_at);
-    const [completing, setCompleting] = useState(false);
-    const completeTimerRef = useRef<number | null>(null);
+    const [phase, setPhase] = useState<"idle" | "completing" | "reopening">("idle");
+    const phaseTimerRef = useRef<number | null>(null);
     useEffect(() => {
       return () => {
-        if (completeTimerRef.current != null) {
-          window.clearTimeout(completeTimerRef.current);
+        if (phaseTimerRef.current != null) {
+          window.clearTimeout(phaseTimerRef.current);
         }
       };
     }, []);
     const handleToggle = () => {
-      if (!task.done) {
-        setCompleting(true);
-        if (completeTimerRef.current != null) {
-          window.clearTimeout(completeTimerRef.current);
-        }
-        completeTimerRef.current = window.setTimeout(() => {
-          setCompleting(false);
-        }, 280);
+      if (busy || phase !== "idle") return;
+      if (phaseTimerRef.current != null) {
+        window.clearTimeout(phaseTimerRef.current);
       }
-      onToggle();
+      if (!task.done) {
+        haptic("success");
+        setPhase("completing");
+        phaseTimerRef.current = window.setTimeout(() => {
+          setPhase("idle");
+          onToggle();
+        }, 235);
+      } else {
+        haptic("light");
+        setPhase("reopening");
+        phaseTimerRef.current = window.setTimeout(() => {
+          setPhase("idle");
+          onToggle();
+        }, 180);
+      }
     };
+    const visuallyChecked =
+      phase === "completing" ? true : phase === "reopening" ? false : !!task.done;
     return (
       <div
-        className={`task-row ${task.tag ? "tagged-task" : ""} ${task.done ? "is-done" : ""} ${completing ? "is-completing" : ""}`}
+        className={`task-row ${task.tag ? "tagged-task" : ""} ${overdue ? "is-overdue" : ""} ${task.done ? "is-done" : ""} ${phase === "completing" ? "is-completing" : ""} ${phase === "reopening" ? "is-reopening" : ""}`}
         style={
           task.tag ? (tagColors(task.tag, tags) as CSSProperties) : undefined
         }
       >
         <button
           className="check-target"
+          data-haptic="custom"
           aria-label={`${task.done ? "Reopen" : "Complete"} ${task.title}`}
-          aria-pressed={!!task.done}
+          aria-pressed={visuallyChecked}
           onClick={handleToggle}
-          disabled={busy}
+          disabled={busy || phase !== "idle"}
         >
           <span className="task-check">
-            {!!task.done && <Check size={13} strokeWidth={3} />}
+            {visuallyChecked && <Check size={13} strokeWidth={3} />}
           </span>
         </button>
         <button

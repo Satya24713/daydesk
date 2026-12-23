@@ -5,6 +5,30 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.5] - 2026-12-24
+
+﻿**Tactile editorial Paper & Ink visual overhaul, AI orb nav redesign, polished task/tab motion, widget refinements, and repository CI & health files.**
+
+### Added
+- `AiOrbLogo` SVG component used in the mobile bottom navigation bar, workspace sidebar, and AI chat drawer header/empty state.
+- Notched SVG backdrop for the floating mobile bottom nav bar framing the central AI orb button.
+- Quick-add (`+`) header button on the Upcoming view and `Add task` / `Clear filter` action buttons inside Today and Upcoming empty states.
+- Repository CI workflow (`.github/workflows/ci.yml`), issue/PR templates, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `.gitattributes`, and README badges.
+
+### Changed
+- Updated global CSS design tokens (`app/tokens.css`, `app/task-workspace.css`, `app/tracker.css`, `app/journal.css`, `app/globals.css`) to the warm Paper & Ink palette (`#f7f5f0` canvas, `#18181b` ink, `#e5e0d8` borders) with expanded elevation and z-index ladders; aligned `resources.xml` and `spa/index.html` boot shell.
+- Refreshed launch splash styling (`app/splash.css`) with the warm canvas, editorial serif wordmark, and transparent container background.
+- Enhanced task check/reopen animations (`app/motion.css`, `components/product/task-row.tsx`) with staged completion/reopening phases, green check pop & ink burst, strikethrough transition, reopen lift, and haptic feedback.
+- Switched the Settings sheet tab indicator thumb to dynamic width/offset measurement via `ResizeObserver` and hid the Memories count badge when zero.
+- Enlarged AI chat drawer attach and send buttons (`38px`) and simplified ISO timestamps in thinking blocks to `HH:MM`.
+- Compacted Today's momentum card when no tasks are open or overdue.
+- Refined Android home-screen widgets (`widget_today.xml`, `widget_quick_log.xml`) with roomier padding, stronger contrast, clearer empty-state hints, and a concise `+ Add` button.
+
+### Fixed
+- Prevented Search sheet from flashing the empty state while native Android FTS queries are still pending.
+- Removed duplicate toast on native Android backup exports where `MainActivity` already reports completion after SAF finishes.
+- Removed root HTML mockups from tracking and ignored local PDF/patch artifacts in `.gitignore`.
+
 ## [2.7.0] - 2026-12-24
 
 ﻿**AI reliability overhaul, ChatGPT-grade Markdown rendering in chat, generic OpenAI-compatible provider setup, and unified serif empty states.**
