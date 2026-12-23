@@ -35,6 +35,7 @@
   --font-sans: Inter, Arial, sans-serif;
   --font-display: Inter, Arial, sans-serif;
   --font-editorial: "Instrument Serif", Georgia, serif;
+  --font-empty-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
   --text-page-title: 26px;
   --text-section: 16px;
   --text-card-title: 15px;

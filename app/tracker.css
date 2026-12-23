@@ -526,10 +526,11 @@
   margin-bottom: 20px;
 }
 .tracker-welcome h3 {
-  font-family: var(--font-display);
-  font-size: 27px;
+  font-family: var(--font-empty-serif, Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif);
+  font-size: 25px;
   font-weight: 400;
-  letter-spacing: -0.3px;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 .tracker-welcome > p {
   font-size: 0.75rem;

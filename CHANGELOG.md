@@ -5,6 +5,28 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-24
+
+﻿**AI reliability overhaul, ChatGPT-grade Markdown rendering in chat, generic OpenAI-compatible provider setup, and unified serif empty states.**
+
+### Added
+- 1-shot validation and referential-integrity self-correction loop (`findMissingActionIds` + `PlanValidationException`) for AI action plans, plus `reset_stream` events for clean live Round 2/3 streaming after memory recall.
+- 1-round memory recall support for background automations and clearer logging when an automation returns an empty reply.
+- Live inline `<think>` tag streaming for reasoning models, increased reasoning token budgets, and provider-aware OpenAI-compatible thinking payloads (`openAiThinkingPayload`).
+- Full Markdown rendering in chat via `react-markdown` + `remark-gfm` (`assistant-markdown.tsx`) with headings, nested lists, task checkboxes, dark-slate code blocks with language headers and Copy buttons, horizontally scrollable tables, XSS-safe links, and streaming-safe code fences.
+- Safe HTTPS redirect handling (up to 4 hops), `User-Agent` header, flexible JSON parsing, and `supportsThinking` metadata for `/models` fetching.
+
+### Changed
+- Rewrote the assistant system prompt into a static, cache-friendly, contradiction-free format and moved dynamic workspace context (`<workspace_context>`) into the final user turn with deduplicated tasks/trackers and capped raw entries.
+- Removed NVIDIA NIM defaults, links, and presets in favor of a clean generic OpenAI-compatible configuration and updated the Settings guide.
+- Disabled the chat thinking toggle on models reporting `supportsThinking: false` and auto-collapsed finished thought blocks.
+- Unified Journal editorial serif empty-state typography (`--font-empty-serif`) across Today, Upcoming, and Tracker empty states.
+
+### Fixed
+- Gemini 3.x/4.x off-state thinking now sends `MINIMAL` instead of `LOW`.
+- `/models` no longer caches empty model lists and refreshes automatically when opening Settings.
+- Stored proposal validation now respects the user profile timezone, and `time_interval` metric entries allow omitted/null values when `end_at` is provided.
+
 ## [2.6.1] - 2026-12-23
 
 **Stability, security, and performance hardening across Android backup/search, voice sessions, tracking insights, and UI overlays.**

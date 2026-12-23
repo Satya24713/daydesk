@@ -61,13 +61,16 @@ public class AssistantTimeTest extends InstrumentationTestCase {
         String question = "Upcoming tasks call Raj Bhai timing !";
         JSONObject request = AndroidBridge.assistantRequest(question, context);
         String instructions = request.getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text");
+        String userTurn = request.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text");
         assertTrue(instructions.contains("SAVED TASK TIMES"));
-        assertTrue(instructions.contains("\"due_at_local\":\"2026-10-02T19:00:00+05:30\""));
-        assertTrue(instructions.contains("\"due_date_local\":\"2026-10-02\""));
-        assertTrue(instructions.contains("\"due_time_local\":\"7:00 PM\""));
         assertTrue(instructions.contains("never the raw UTC clock"));
+        assertFalse("System instruction must stay static for prompt caching", instructions.contains("raj-fixture"));
+        assertTrue(userTurn.contains("<workspace_context>"));
+        assertTrue(userTurn.contains("\"due_at_local\":\"2026-10-02T19:00:00+05:30\""));
+        assertTrue(userTurn.contains("\"due_date\":\"2026-10-02\"") || userTurn.contains("\"due_date_local\":\"2026-10-02\""));
+        assertTrue(userTurn.contains("\"due_time\":\"7:00 PM\"") || userTurn.contains("\"due_time_local\":\"7:00 PM\""));
         assertFalse("An old debugging example must not bias timing answers", instructions.contains("today at 1:30 PM means"));
-        assertEquals(question, request.getJSONArray("contents").getJSONObject(0).getJSONArray("parts").getJSONObject(0).getString("text"));
+        assertTrue(userTurn.contains("<user_message>\n" + question + "\n</user_message>"));
         assertEquals("2026-10-02T13:30:00Z", task.getString("due_at"));
     }
 

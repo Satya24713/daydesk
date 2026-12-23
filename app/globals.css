@@ -581,10 +581,11 @@ select {
   margin: 0 auto 16px;
 }
 .empty-state h3 {
-  font-family: var(--font-display);
-  font-size: 1.6rem;
+  font-family: var(--font-empty-serif, Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif);
+  font-size: 1.5rem;
   font-weight: 400;
-  color: #626d82;
+  line-height: 1.25;
+  color: var(--text-primary, #111827);
 }
 .empty-state p {
   font-size: 0.75rem;

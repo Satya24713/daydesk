@@ -1,9 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { geminiThinkingConfig, openAiThinkingKwargs, GEMINI_THINKING_BUDGET_ON } from "../lib/thinking-config.ts";
-import { safeMessages, safeAssistantResult, hasUnbackedMutationClaim } from "../lib/assistant-contract.ts";
+import {
+  geminiThinkingConfig,
+  openAiThinkingKwargs,
+  openAiThinkingPayload,
+  GEMINI_THINKING_BUDGET_ON,
+} from "../lib/thinking-config.ts";
+import { safeMessages, safeAssistantResult, hasUnbackedMutationClaim, readProposal } from "../lib/assistant-contract.ts";
+import { streamAssistant } from "../lib/client.ts";
 
-test("geminiThinkingConfig uses thinkingBudget for 2.5 and thinkingLevel for 3.x / flash-latest", () => {
+test("geminiThinkingConfig uses thinkingBudget for 2.5 and MINIMAL/MEDIUM thinkingLevel for 3.x / flash-latest", () => {
   // Gemini 2.5: budget form
   assert.deepEqual(geminiThinkingConfig("gemini-2.5-flash", false), {
     includeThoughts: false,
@@ -14,10 +20,10 @@ test("geminiThinkingConfig uses thinkingBudget for 2.5 and thinkingLevel for 3.x
     thinkingBudget: GEMINI_THINKING_BUDGET_ON,
   });
 
-  // Gemini flash-latest / 3.x: level form, NEVER thinkingBudget (prevents INVALID_ARGUMENT)
+  // Gemini flash-latest / 3.x: level form, MINIMAL when off, MEDIUM when on
   const latestOff = geminiThinkingConfig("gemini-flash-latest", false);
   assert.equal(latestOff.includeThoughts, false);
-  assert.equal(latestOff.thinkingLevel, "LOW");
+  assert.equal(latestOff.thinkingLevel, "MINIMAL");
   assert.equal("thinkingBudget" in latestOff, false);
 
   const latestOn = geminiThinkingConfig("gemini-flash-latest", true);
@@ -26,7 +32,7 @@ test("geminiThinkingConfig uses thinkingBudget for 2.5 and thinkingLevel for 3.x
   assert.equal("thinkingBudget" in latestOn, false);
 });
 
-test("openAiThinkingKwargs sets both enable_thinking and thinking for NVIDIA/vLLM compatibility", () => {
+test("openAiThinkingKwargs and openAiThinkingPayload adapt per provider host", () => {
   assert.deepEqual(openAiThinkingKwargs(false), {
     enable_thinking: false,
     thinking: false,
@@ -35,6 +41,107 @@ test("openAiThinkingKwargs sets both enable_thinking and thinking for NVIDIA/vLL
     enable_thinking: true,
     thinking: true,
   });
+
+  // vLLM / SGLang: uses chat_template_kwargs
+  assert.deepEqual(
+    openAiThinkingPayload("https://vllm.example.com/v1", "qwen/qwen3-32b", true),
+    { chat_template_kwargs: { enable_thinking: true, thinking: true } },
+  );
+
+  // Strict OpenAI endpoint: never sends chat_template_kwargs, uses reasoning_effort for reasoning models
+  assert.deepEqual(
+    openAiThinkingPayload("https://api.openai.com/v1", "o3-mini", true, true),
+    { reasoning_effort: "medium" },
+  );
+  assert.deepEqual(
+    openAiThinkingPayload("https://api.openai.com/v1", "gpt-4o", true, false),
+    {},
+  );
+
+  // OpenRouter: uses reasoning.enabled
+  assert.deepEqual(
+    openAiThinkingPayload("https://openrouter.ai/api/v1", "deepseek/deepseek-r1", false, true),
+    { reasoning: { enabled: false } },
+  );
+
+  // Unknown host: omits provider-specific kwargs to avoid HTTP 400
+  assert.deepEqual(
+    openAiThinkingPayload("https://api.example-proxy.com/v1", "custom-model", true, true),
+    {},
+  );
+});
+
+test("time_interval metric_entry accepts omitted value when end_at is present, and rejects omitted value without end_at", () => {
+  const validInterval = readProposal([
+    {
+      type: "metric_entry",
+      metric_id: "m-sleep",
+      recorded_at: "2026-12-23T23:30:00+05:30",
+      end_at: "2026-12-24T07:00:00+05:30",
+    },
+  ]);
+  assert.equal(validInterval.error, undefined);
+  assert.equal(validInterval.actions.length, 1);
+
+  const missingValueNoInterval = readProposal([
+    {
+      type: "metric_entry",
+      metric_id: "m-water",
+      recorded_at: "2026-12-24T09:00:00+05:30",
+    },
+  ]);
+  assert.ok(missingValueNoInterval.error);
+});
+
+test("streamAssistant resets reply parser on reset_stream so Round 2 after recall streams live", async () => {
+  const prevWindow = globalThis.window;
+  const streamedTexts = [];
+  try {
+    globalThis.window = {
+      AndroidBridge: {
+        handleApiAsync(requestId) {
+          setTimeout(() => {
+            // Round 1: memory recall with empty reply
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "chunk",
+              text: '{"reply":"","actions":[],"recall":["mem-1"]}',
+            });
+            // Round 2 starts: reset_stream clears finished parser
+            globalThis.window.onAndroidApiEvent(requestId, { type: "reset_stream" });
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "chunk",
+              text: '{"reply":"Found your ',
+            });
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "chunk",
+              text: 'study notes.","actions":[],"recall":[]}',
+            });
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "done",
+              result: {
+                id: "msg-2",
+                reply: "Found your study notes.",
+                actions: [],
+              },
+            });
+          }, 0);
+        },
+        handleApi() {
+          return "{}";
+        },
+      },
+    };
+
+    const result = await streamAssistant("Check my notes", (text) => {
+      streamedTexts.push(text);
+    });
+    assert.equal(result.reply, "Found your study notes.");
+    assert.ok(streamedTexts.includes("Found your "));
+    assert.ok(streamedTexts.includes("Found your study notes."));
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
 });
 
 test("safeMessages and safeAssistantResult preserve persisted thinking across reload", () => {

@@ -18,6 +18,14 @@ final class AssistantValidation {
     private static final Set<String> TIMEZONES = new HashSet<>(Arrays.asList(TimeZone.getAvailableIDs()));
     private AssistantValidation() {}
 
+    static final class PlanValidationException extends Exception {
+        final String detail;
+        PlanValidationException(String detail, Throwable cause) {
+            super(INVALID_PLAN, cause);
+            this.detail = detail == null ? INVALID_PLAN : detail;
+        }
+    }
+
     static String timezone(String value) throws Exception {
         if (value == null || value.length() > 100 || !TIMEZONES.contains(value))
             throw new Exception("Choose a valid timezone.");
@@ -64,13 +72,19 @@ final class AssistantValidation {
                 throw new Exception("Finish memory recall before proposing changes");
             normalized.put("recall", recall);
             return normalized;
+        } catch (PlanValidationException already) {
+            throw already;
         } catch (Exception invalid) {
             Log.w("DaydeskAI", "Plan validation rejected: " + invalid.getMessage(), invalid);
-            throw new Exception(INVALID_PLAN, invalid);
+            throw new PlanValidationException(invalid.getMessage(), invalid);
         }
     }
 
     static JSONArray storedProposal(String raw) throws Exception {
+        return storedProposal(raw, TimeZone.getDefault().getID());
+    }
+
+    static JSONArray storedProposal(String raw, String timezone) throws Exception {
         if (raw == null || raw.trim().isEmpty()) return null;
         try {
             JSONArray values;
@@ -80,7 +94,8 @@ final class AssistantValidation {
                 if (!(envelope.opt("actions") instanceof JSONArray)) throw new Exception("Missing actions");
                 values = envelope.getJSONArray("actions");
             }
-            return actions(values, true, TimeZone.getDefault().getID());
+            String tz = (timezone == null || timezone.trim().isEmpty()) ? TimeZone.getDefault().getID() : timezone;
+            return actions(values, true, tz);
         } catch (Exception invalid) { throw new Exception(UNAVAILABLE_PLAN, invalid); }
     }
 
@@ -161,7 +176,8 @@ final class AssistantValidation {
     private static JSONArray actions(JSONArray raw, boolean allowLegacyTracker, String timezone) throws Exception {
         try {
             if (raw == null) return new JSONArray();
-            int limit = Math.min(raw.length(), 12);
+            if (raw.length() > 12) throw new Exception("Too many actions (" + raw.length() + "); maximum is 12 per turn");
+            int limit = raw.length();
             JSONArray normalized = new JSONArray();
             for (int i = 0; i < limit; i++) {
                 if (!(raw.get(i) instanceof JSONObject)) throw new Exception("Each action must be an object");
@@ -189,6 +205,9 @@ final class AssistantValidation {
                         if (!update) {
                             action.remove("id");
                             action.remove("done");
+                            if (action.optString("metric_id", "").trim().isEmpty()) {
+                                action.remove("metric_id");
+                            }
                         }
                         break;
                     case "tracker":
@@ -240,8 +259,11 @@ final class AssistantValidation {
                             if (update || action.has("metric_id") || index != Math.floor(index) || index < 0 || index >= i
                                 || !"metric".equals(normalized.getJSONObject((int) index).getString("type"))) throw new Exception("Invalid metric reference");
                         } else if (!update && !action.has("metric_id")) throw new Exception("An entry needs a tracker");
-                        if (!update || action.has("value")) number(action, "value");
                         date(action, "recorded_at", !update, false, timezone); date(action, "end_at", false, true, timezone);
+                        if (!update && (!action.has("value") || action.isNull("value")) && action.has("end_at") && !action.isNull("end_at")) {
+                            action.put("value", 0);
+                        }
+                        if (!update || action.has("value")) number(action, "value");
                         if (action.has("recorded_at") && !action.isNull("end_at") && action.has("end_at")
                             && action.getString("end_at").compareTo(action.getString("recorded_at")) <= 0) throw new Exception("Invalid interval end");
                         optionalText(action, "notes", 5000); optionalText(action, "tags", 500);
@@ -263,7 +285,7 @@ final class AssistantValidation {
             return normalized;
         } catch (Exception invalid) {
             Log.w("DaydeskAI", "Action validation rejected: " + invalid.getMessage(), invalid);
-            throw new Exception(INVALID_PLAN, invalid);
+            throw new PlanValidationException(invalid.getMessage(), invalid);
         }
     }
 

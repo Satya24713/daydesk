@@ -32,7 +32,7 @@ import {
 import { AutomationsSettings } from "./automations-settings";
 
 const SETTINGS_TABS = ["memories", "automations", "profile", "model", "app"] as const;
-const DEFAULT_AI_BASE_URL = "https://integrate.api.nvidia.com/v1";
+const OPENAI_BASE_URL_PLACEHOLDER = "https://api.example.com/v1";
 
 const COMMON_TIMEZONES = [
   "Asia/Kolkata",
@@ -70,7 +70,7 @@ export function SettingsSheet({
   const [draftProfile, setDraftProfile] = useState<Profile | null>(null);
   const profile = draftProfile ?? data.profile;
   const [draftBaseUrl, setDraftBaseUrl] = useState<string | null>(null);
-  const baseUrl = draftBaseUrl ?? data.aiBaseUrl ?? DEFAULT_AI_BASE_URL;
+  const baseUrl = draftBaseUrl ?? data.aiBaseUrl ?? "";
   const [geminiKey, setGeminiKey] = useState("");
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [confirmGeminiDisconnect, setConfirmGeminiDisconnect] = useState(false);
@@ -96,9 +96,9 @@ export function SettingsSheet({
   );
   const [closing, setClosing] = useState(false);
   const [confirmImport, setConfirmImport] = useState<File | "native" | null>(null);
-  const [guideOpen, setGuideOpen] = useState<{ gemini: boolean; nvidia: boolean }>({
+  const [guideOpen, setGuideOpen] = useState<{ gemini: boolean; openai: boolean }>({
     gemini: false,
-    nvidia: false,
+    openai: false,
   });
   const [expandedModelCard, setExpandedModelCard] = useState<
     Record<"gemini" | "openai" | "advanced", boolean>
@@ -740,7 +740,7 @@ export function SettingsSheet({
                     <div>
                       <h3 className="st-gemini-title">OpenAI-compatible</h3>
                       <p className="st-gemini-sub">
-                        NVIDIA, OpenRouter, Groq, or custom URL
+                        OpenRouter, Groq, or any custom /v1 URL
                       </p>
                     </div>
                   </div>
@@ -775,7 +775,7 @@ export function SettingsSheet({
                     type="url"
                     value={baseUrl}
                     onChange={(e) => setDraftBaseUrl(e.target.value)}
-                    placeholder={DEFAULT_AI_BASE_URL}
+                    placeholder={OPENAI_BASE_URL_PLACEHOLDER}
                     autoComplete="off"
                     spellCheck={false}
                   />
@@ -835,54 +835,29 @@ export function SettingsSheet({
                   <button
                     type="button"
                     className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] font-medium text-[var(--foreground)]"
-                    aria-expanded={guideOpen.nvidia}
+                    aria-expanded={guideOpen.openai}
                     onClick={() =>
-                      setGuideOpen((prev) => ({ ...prev, nvidia: !prev.nvidia }))
+                      setGuideOpen((prev) => ({ ...prev, openai: !prev.openai }))
                     }
                   >
-                    <span>How to get an NVIDIA NIM API key</span>
+                    <span>How to connect an OpenAI-compatible API</span>
                     <ChevronDown
                       size={14}
-                      className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${guideOpen.nvidia ? "rotate-180" : ""}`}
+                      className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${guideOpen.openai ? "rotate-180" : ""}`}
                       aria-hidden="true"
                     />
                   </button>
-                  {guideOpen.nvidia && (
+                  {guideOpen.openai && (
                     <div className="border-t border-[var(--border)] px-3 py-2.5 text-[12px] text-[var(--muted-foreground)]">
                       <ol className="list-decimal space-y-1 pl-4">
-                        <li>Create/verify free NVIDIA account</li>
                         <li>
-                          Click &ldquo;Generate API Key&rdquo; (<code>nvapi-...</code>)
+                          Enter your provider&apos;s base URL ending in <code>/v1</code>
                         </li>
-                        <li>Select NVIDIA preset &amp; paste above</li>
+                        <li>Paste your API key from your provider&apos;s dashboard</li>
+                        <li>
+                          Tap Connect &mdash; Daydesk loads available models automatically from <code>/models</code>
+                        </li>
                       </ol>
-                      <div className="mt-2.5 flex flex-wrap items-center gap-3">
-                        <a
-                          href="https://build.nvidia.com/settings/api-keys"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
-                        >
-                          Get NVIDIA Key
-                          <ExternalLink size={12} aria-hidden="true" />
-                        </a>
-                        <a
-                          href="https://docs.api.nvidia.com/nim/docs/api-quickstart"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
-                        >
-                          Official Docs
-                          <ExternalLink size={12} aria-hidden="true" />
-                        </a>
-                        <button
-                          type="button"
-                          className="ml-auto rounded-md border border-[var(--border)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--foreground)]"
-                          onClick={() => setDraftBaseUrl(DEFAULT_AI_BASE_URL)}
-                        >
-                          Use NVIDIA URL
-                        </button>
-                      </div>
                     </div>
                   )}
                 </div>

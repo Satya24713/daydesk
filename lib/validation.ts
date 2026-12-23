@@ -77,6 +77,7 @@ const baseActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("metric_delete"), id: text(100).min(1) }).strict(),
   entrySchema.extend({
     type: z.literal("metric_entry"),
+    value: z.number().finite().optional(),
     metric_id: text(100).min(1).optional(),
     metric_ref: z.number().int().min(0).max(11).optional(),
   }),
@@ -123,6 +124,13 @@ export const actionSchema = baseActionSchema.superRefine((action, ctx) => {
         code: z.ZodIssueCode.custom,
         message: "Provide either metric_id or metric_ref, not both.",
         path: hasId ? ["metric_ref"] : ["metric_id"],
+      });
+    }
+    if (action.value === undefined && !action.end_at) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Provide a numeric value or an end_at interval timestamp.",
+        path: ["value"],
       });
     }
   }

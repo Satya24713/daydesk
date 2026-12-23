@@ -58,6 +58,7 @@ import { hasUnbackedMutationClaim } from "@/lib/assistant-contract";
 import type { Action, AppData, Message } from "@/lib/types";
 import { SheetSelect } from "@/components/ui/native-pickers";
 import { TrackerIcon } from "./tracker-icon-picker";
+import { AssistantMarkdown } from "./assistant-markdown";
 
 const MAX_ATTACHED_MEMORIES = 20;
 const MAX_ATTACHED_IMAGES = 4;
@@ -71,146 +72,7 @@ export type AttachedImage = ChatImagePayload & {
 type View = "today" | "upcoming" | "tracker" | "journal";
 type TagColors = { "--tag-color": string; "--tag-bg": string; "--tag-border": string };
 
-function renderInlineMarkdown(line: string) {
-  const tokens = line.split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`)/g);
-  return tokens.map((token, idx) => {
-    if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
-      return <strong key={idx}>{token.slice(2, -2)}</strong>;
-    }
-    if (token.startsWith("*") && token.endsWith("*") && token.length > 2) {
-      return <em key={idx}>{token.slice(1, -1)}</em>;
-    }
-    if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
-      return <code key={idx}>{token.slice(1, -1)}</code>;
-    }
-    return token;
-  });
-}
 
-function renderFormattedMessage(text: string, showCursor = false) {
-  const rawLines = text.replace(/\r\n/g, "\n").split("\n");
-  type Block =
-    | { kind: "heading"; level: 3 | 4; text: string }
-    | { kind: "ul"; items: string[] }
-    | { kind: "ol"; items: string[] }
-    | { kind: "quote"; lines: string[] }
-    | { kind: "p"; lines: string[] };
-
-  const blocks: Block[] = [];
-  for (const raw of rawLines) {
-    const line = raw.trimEnd();
-    if (!line.trim()) {
-      blocks.push({ kind: "p", lines: [] });
-      continue;
-    }
-    const headingMatch = line.match(/^\s*(#{1,4})\s+(.+)$/);
-    if (headingMatch) {
-      blocks.push({
-        kind: "heading",
-        level: headingMatch[1].length >= 4 ? 4 : 3,
-        text: headingMatch[2].trim(),
-      });
-      continue;
-    }
-    const quoteMatch = line.match(/^\s*>\s?(.*)$/);
-    if (quoteMatch) {
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev.kind === "quote") prev.lines.push(quoteMatch[1]);
-      else blocks.push({ kind: "quote", lines: [quoteMatch[1]] });
-      continue;
-    }
-    const ulMatch = line.match(/^\s*[-*•]\s+(.+)$/);
-    if (ulMatch) {
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev.kind === "ul") prev.items.push(ulMatch[1]);
-      else blocks.push({ kind: "ul", items: [ulMatch[1]] });
-      continue;
-    }
-    const olMatch = line.match(/^\s*\d+\.\s+(.+)$/);
-    if (olMatch) {
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev.kind === "ol") prev.items.push(olMatch[1]);
-      else blocks.push({ kind: "ol", items: [olMatch[1]] });
-      continue;
-    }
-    const prev = blocks[blocks.length - 1];
-    if (prev && prev.kind === "p" && prev.lines.length > 0) {
-      prev.lines.push(line);
-    } else {
-      blocks.push({ kind: "p", lines: [line] });
-    }
-  }
-
-  const nonEmpty = blocks.filter((b) => !(b.kind === "p" && b.lines.length === 0));
-  return nonEmpty.map((block, bIdx) => {
-    const isLast = bIdx === nonEmpty.length - 1;
-    const cursor = showCursor && isLast ? (
-      <span className="stream-cursor" aria-hidden="true" />
-    ) : null;
-
-    if (block.kind === "heading") {
-      return block.level === 4 ? (
-        <h4 key={bIdx}>
-          {renderInlineMarkdown(block.text)}
-          {cursor}
-        </h4>
-      ) : (
-        <h3 key={bIdx}>
-          {renderInlineMarkdown(block.text)}
-          {cursor}
-        </h3>
-      );
-    }
-    if (block.kind === "ul") {
-      return (
-        <ul key={bIdx}>
-          {block.items.map((item, idx) => (
-            <li key={idx}>
-              {renderInlineMarkdown(item)}
-              {idx === block.items.length - 1 ? cursor : null}
-            </li>
-          ))}
-        </ul>
-      );
-    }
-    if (block.kind === "ol") {
-      return (
-        <ol key={bIdx}>
-          {block.items.map((item, idx) => (
-            <li key={idx}>
-              {renderInlineMarkdown(item)}
-              {idx === block.items.length - 1 ? cursor : null}
-            </li>
-          ))}
-        </ol>
-      );
-    }
-    if (block.kind === "quote") {
-      return (
-        <blockquote key={bIdx}>
-          {block.lines.map((l, idx) => (
-            <span key={idx}>
-              {idx > 0 && <br />}
-              {renderInlineMarkdown(l)}
-            </span>
-          ))}
-          {cursor}
-        </blockquote>
-      );
-    }
-    return (
-      <p key={bIdx}>
-        {block.lines.map((l, idx) => (
-          <span key={idx}>
-            {idx > 0 && <br />}
-            {renderInlineMarkdown(l)}
-          </span>
-        ))}
-        {cursor}
-      </p>
-    );
-  });
-}
 
 function resolveReferencedMetric(action: Action, proposal?: Action[] | null) {
   if (typeof action.metric_ref !== "number") return undefined;
@@ -1155,10 +1017,9 @@ const ChatMessageItem = memo(function ChatMessageItem({
   onToggleActionIndex,
   onToggleDismissProposal,
 }: ChatMessageItemProps) {
-  const formattedContent = useMemo(
-    () => (m.content ? renderFormattedMessage(m.content, isStreaming) : null),
-    [m.content, isStreaming],
-  );
+  const formattedContent = m.content ? (
+    <AssistantMarkdown content={m.content} streaming={isStreaming} />
+  ) : null;
   const timeLabel = formatClock(m.created_at, tz) || formatDue(m.created_at, tz);
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(m.content);
@@ -1511,11 +1372,19 @@ const ThinkingBlock = memo(function ThinkingBlock({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const userToggledRef = useRef(false);
+  const prevStreamingRef = useRef(streaming);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const formattedText = useMemo(
-    () => (text ? renderFormattedMessage(text.replace(/\\n/g, "\n")) : null),
-    [text],
-  );
+  const formattedText = text ? (
+    <AssistantMarkdown content={text.replace(/\\n/g, "\n")} compact />
+  ) : null;
+
+  useEffect(() => {
+    if (prevStreamingRef.current && !streaming && !userToggledRef.current) {
+      setOpen(false);
+    }
+    prevStreamingRef.current = streaming;
+  }, [streaming]);
 
   useEffect(() => {
     if (streaming && open && bodyRef.current) {
@@ -1530,7 +1399,10 @@ const ThinkingBlock = memo(function ThinkingBlock({
         type="button"
         className="thinking-toggle"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          userToggledRef.current = true;
+          setOpen((v) => !v);
+        }}
       >
         <span className="thinking-toggle-left">
           {streaming ? (
@@ -2575,10 +2447,17 @@ export function ChatDrawer({
 
                   <button
                     type="button"
-                    className={`think-toggle-btn ${thinkingEnabled ? "is-on" : ""}`}
-                    aria-pressed={thinkingEnabled}
+                    className={`think-toggle-btn ${thinkingEnabled && (!activeModel || activeModel.supportsThinking !== false) ? "is-on" : ""}`}
+                    aria-pressed={thinkingEnabled && (!activeModel || activeModel.supportsThinking !== false)}
                     aria-label="Toggle thinking"
-                    title={thinkingEnabled ? "Thinking mode on" : "Thinking mode off"}
+                    disabled={Boolean(activeModel && activeModel.supportsThinking === false)}
+                    title={
+                      activeModel && activeModel.supportsThinking === false
+                        ? "Thinking is not supported by the selected model"
+                        : thinkingEnabled
+                          ? "Thinking mode on"
+                          : "Thinking mode off"
+                    }
                     onClick={onToggleThinking}
                   >
                     <Brain size={15} strokeWidth={2} aria-hidden="true" />

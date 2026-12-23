@@ -1,4 +1,4 @@
-import { createReplyStreamParser, readSSE } from "./assistant-stream";
+import { createReplyStreamParser, readSSE } from "./assistant-stream.ts";
 import { safeAssistantResult, safeWorkspaceData } from "./assistant-contract.ts";
 import type { Action } from "./types";
 
@@ -6,6 +6,7 @@ type AssistantResult = {
   id: string;
   userId?: string;
   reply: string;
+  thinking?: string;
   actions?: Action[];
   proposal?: Action[];
   proposal_error?: string;
@@ -13,6 +14,7 @@ type AssistantResult = {
 type BridgeEvent =
   | { type: "chunk"; text: string }
   | { type: "thinking"; text: string }
+  | { type: "reset_stream" }
   | { type: "progress" }
   | { type: "done"; result: unknown }
   | { type: "error"; error: string };
@@ -34,7 +36,7 @@ function safeRequestId(): string {
 function isBridgeEvent(value: unknown): value is BridgeEvent {
   if (!value || typeof value !== "object") return false;
   const ev = value as Record<string, unknown>;
-  if (ev.type === "progress" || ev.type === "done") return true;
+  if (ev.type === "progress" || ev.type === "done" || ev.type === "reset_stream") return true;
   if (ev.type === "chunk" || ev.type === "thinking") {
     return typeof ev.text === "string";
   }
@@ -110,6 +112,7 @@ function nativeRequest<T>(
   onProgress?: () => void,
   onThinking?: (text: string) => void,
   signal?: AbortSignal,
+  onResetStream?: () => void,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const id = safeRequestId();
@@ -172,6 +175,10 @@ function nativeRequest<T>(
       touch();
       if (event.type === "progress") {
         onProgress?.();
+        return;
+      }
+      if (event.type === "reset_stream") {
+        onResetStream?.();
         return;
       }
       if (event.type === "thinking") {
@@ -250,7 +257,11 @@ export async function streamAssistant(
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     ...context,
   };
-  const replyParser = createReplyStreamParser();
+  let replyParser = createReplyStreamParser();
+  const onResetStream = () => {
+    replyParser = createReplyStreamParser();
+    onText("");
+  };
   const onChunk = (chunk: string) => {
     const text = replyParser.push(chunk);
     if (text) onText(text);
@@ -265,6 +276,7 @@ export async function streamAssistant(
         onProgress,
         onThinking,
         signal,
+        onResetStream,
       ),
     );
   if (typeof window !== "undefined" && window.AndroidBridge)
@@ -303,6 +315,7 @@ export async function streamAssistant(
     }
     if (!isBridgeEvent(parsed)) continue;
     if (parsed.type === "progress") onProgress?.();
+    else if (parsed.type === "reset_stream") onResetStream();
     else if (parsed.type === "thinking") onThinking?.(parsed.text);
     else if (parsed.type === "chunk") onChunk(parsed.text);
     else if (parsed.type === "error") {

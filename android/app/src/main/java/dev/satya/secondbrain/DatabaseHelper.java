@@ -1292,10 +1292,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         requireExists(db, "metrics", metricId);
         ContentValues cv = new ContentValues();
         cv.put("metric_id", metricId);
-        double value = finiteNumber(json, "value");
         JSONObject metric = queryObjects(db, "SELECT type,unit FROM metrics WHERE id = ? AND user_id = ?", new String[]{metricId, DEFAULT_USER_ID}).getJSONObject(0);
         String type = metric.getString("type");
         validateIntervalUnit(type, metric.optString("unit", ""));
+        double value = ("time_interval".equals(type) && (!json.has("value") || json.isNull("value")))
+                ? 0.0
+                : finiteNumber(json, "value");
         if (("count".equals(type) || "event".equals(type)) && (value < 0 || value != Math.floor(value))) throw new Exception("Counts must be whole numbers of zero or more.");
         if ("yes_no".equals(type) && value != 0 && value != 1) throw new Exception("Use 1 for yes or 0 for no.");
         if ("duration".equals(type) && value < 0) throw new Exception("Duration cannot be negative.");
@@ -1648,12 +1650,50 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return saveConversation(message, reply, actions, sentAt, null);
     }
 
+    private String getProfileTimezone(SQLiteDatabase db) {
+        try (Cursor u = db.rawQuery("SELECT timezone FROM users WHERE id = ?", new String[]{DEFAULT_USER_ID})) {
+            if (u.moveToFirst()) {
+                String tz = displayTimezone(u.getString(0));
+                if (tz != null && !tz.trim().isEmpty()) return tz;
+            }
+        } catch (Exception ignored) { }
+        return TimeZone.getDefault().getID();
+    }
+
+    public List<String> findMissingActionIds(JSONArray actions) {
+        List<String> missing = new ArrayList<>();
+        if (actions == null || actions.length() == 0) return missing;
+        SQLiteDatabase db = getReadableDatabase();
+        for (int i = 0; i < actions.length(); i++) {
+            JSONObject a = actions.optJSONObject(i);
+            if (a == null) continue;
+            String type = a.optString("type", "");
+            String table = null;
+            if ("task_update".equals(type) || "task_delete".equals(type)) table = "tasks";
+            else if ("journal_update".equals(type) || "journal_delete".equals(type)) table = "journal";
+            else if ("metric_update".equals(type) || "metric_delete".equals(type)) table = "metrics";
+            else if ("metric_entry_update".equals(type) || "metric_entry_delete".equals(type)) table = "metric_entries";
+            else if ("memory_update".equals(type) || "memory_delete".equals(type)) table = "memories";
+            if (table == null) continue;
+            String id = a.optString("id", "").trim();
+            if (id.isEmpty()) {
+                missing.add(type + " (empty id)");
+                continue;
+            }
+            try (Cursor c = db.rawQuery("SELECT 1 FROM " + table + " WHERE id = ? AND user_id = ? LIMIT 1", new String[]{id, DEFAULT_USER_ID})) {
+                if (!c.moveToFirst()) missing.add(type + " id=" + id);
+            } catch (Exception ignored) { }
+        }
+        return missing;
+    }
+
     public synchronized JSONObject saveConversation(String message, String reply, JSONArray actions, String sentAt, String thinking) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        String profileTz = getProfileTimezone(db);
         // Never persist model output that could crash a future workspace render.
-        actions = AssistantValidation.result(new JSONObject().put("reply", reply).put("actions", actions)).getJSONArray("actions");
+        actions = AssistantValidation.result(new JSONObject().put("reply", reply).put("actions", actions), profileTz).getJSONArray("actions");
         String userCreatedAt = validTimestamp(sentAt);
         long sentMillis = parseUtcMillis(userCreatedAt);
-        SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
             String userId = insertMessage(db, "user", message, null, userCreatedAt);
@@ -1758,7 +1798,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
 
             // Revalidate the whole proposal before making any changes, including historical rows.
-            JSONArray actions = AssistantValidation.storedProposal(proposalStr);
+            JSONArray actions = AssistantValidation.storedProposal(proposalStr, getProfileTimezone(db));
             Set<Integer> selected = new HashSet<>();
             if (selectedIndices == null) {
                 for (int i = 0; i < actions.length(); i++) selected.add(i);

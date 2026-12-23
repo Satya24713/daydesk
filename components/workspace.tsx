@@ -1119,7 +1119,7 @@ export default function Workspace() {
   }, []);
 
   useEffect(() => {
-    if (!aiOpen || !data?.aiConfigured) return;
+    if ((!aiOpen && !settings) || !data?.aiConfigured) return;
     let cancelled = false;
     api<{ models?: AiModelOption[] }>("assistant/models", "GET")
       .then((res) => {
@@ -1133,7 +1133,7 @@ export default function Workspace() {
     return () => {
       cancelled = true;
     };
-  }, [aiOpen, data?.aiConfigured, data?.geminiConfigured, data?.openAiConfigured, data?.aiBaseUrl]);
+  }, [aiOpen, settings, data?.aiConfigured, data?.geminiConfigured, data?.openAiConfigured, data?.aiBaseUrl]);
 
   const handleToggleThinking = useCallback(() => {
     setThinkingEnabled((prev) => {
@@ -1542,10 +1542,11 @@ export default function Workspace() {
       );
       if (!isCurrent()) return;
       streamChannel.finish();
-      if (streamedThinking.trim()) {
+      const finalThinking = result.thinking || (streamedThinking.trim() ? streamedThinking : undefined);
+      if (finalThinking) {
         setThinkingByMessageId((prev) => ({
           ...prev,
-          [result.id]: streamedThinking,
+          [result.id]: finalThinking,
         }));
       }
       const actions = result.actions || result.proposal || [];
@@ -1567,6 +1568,7 @@ export default function Workspace() {
           ...optimisticReply,
           id: result.id,
           content: result.reply,
+          ...(finalThinking ? { thinking: finalThinking } : {}),
           proposal: actions,
           proposal_error: result.proposal_error,
         };

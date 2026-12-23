@@ -40,7 +40,7 @@ test("SSE decodes split UTF-8, CRLF, comments, multiline data and a final event"
 const source = (
   await readFile(new URL("../lib/client.ts", import.meta.url), "utf8")
 ).replace(
-  '"./assistant-stream"',
+  '"./assistant-stream.ts"',
   JSON.stringify(new URL("../lib/assistant-stream.ts", import.meta.url).href),
 ).replace(
   '"./assistant-contract.ts"',

@@ -93,7 +93,10 @@ public class AutomationReceiver extends BroadcastReceiver {
             String reply = result.optString("reply", "").trim();
             JSONArray actions = result.optJSONArray("actions");
             if (actions == null) actions = new JSONArray();
-            if (reply.isEmpty()) return;
+            if (reply.isEmpty()) {
+                android.util.Log.w("DaydeskAuto", "Automation '" + name + "' returned empty reply (recall=" + result.optJSONArray("recall") + "); skipping notification.");
+                return;
+            }
 
             String labeledPrompt = "[" + name + "]\n" + prompt;
             dbHelper.saveConversation(labeledPrompt, reply, actions, nowIso);
