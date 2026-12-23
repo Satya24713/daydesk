@@ -5,6 +5,22 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] - 2026-12-23
+
+**Backup Safety, Background Automations & Windowed State Fixes**
+
+### Changed
+- Bumped app version to `2.2.1` (`versionCode 16`, `versionName 2.2.1`).
+- **Background automations**: Added `AutomationJobService` (`BIND_JOB_SERVICE`) to execute automation LLM runs outside `BroadcastReceiver.goAsync()`; `AutomationReceiver.onReceive` now immediately reschedules recurring alarms before scheduling the job (with direct fallback only when `JobScheduler` fails).
+- **Backup stat pills**: Updated Settings backup counts to use `windowMeta` totals (`archivedTaskCount`, `totalMetricEntryCount`, `totalJournalCount`).
+
+### Fixed
+- **Backup & SQLite WAL integrity**: Serialized backup/restore against `AndroidBridge.dbExecutor` (`runSerializedDbTask`) + `synchronized (dbHelper)`, executed `PRAGMA wal_checkpoint(TRUNCATE)` on export and live DB pre-swap, snapshotted DB before streaming zip output, and removed `LIMIT 40` from non-windowed `getWorkspaceData(false)` so `manifest.json` reports full message counts.
+- **Restore validation & rollback**: Validated backup zips before touching the live DB (rejecting newer schema versions and non-`"ok"` `PRAGMA quick_check`), opened `tempDb` with `OPEN_READWRITE | NO_LOCALIZED_COLLATORS` for WAL-mode compatibility, checkpointed `tempDb`, cleaned up temp `-wal`/`-shm` files, logged export/restore errors (`DaydeskBackup`), cancelled active AI requests before swapping, and rescheduled alarms/refreshed widgets before reloading the WebView.
+- **Database `onOpen` DDL**: Replaced DDL and `seedDefaultAutomationsIfEmpty` calls in `DatabaseHelper.onOpen` with a read-only `sqlite_master` check for `search_fts`.
+- **Widget task completion**: Cancelled task reminders and notifications when completing tasks from `TodayMomentumWidgetProvider`.
+- **Windowed state, pagination & FTS search**: Added `beforeId` tie-breaking to `listJournalPage` / `journal/page`, clamped `totalJournalCount` when no older entries remain, preserved paginated older journal entries on refresh, reset `fullHydratingRef` on cleanup and filtered `hydratedEntries` outside the 35-day window in `TrackerPanel`, deduplicated chat messages by `id` in `sendPromptText`, and cleared stale FTS results immediately on query change in `SearchSheet`.
+
 ## [2.2.0] - 2026-12-23
 
 **120Hz Fluidity & Instant Engine**
