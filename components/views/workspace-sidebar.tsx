@@ -1,7 +1,8 @@
 "use client";
 import { memo } from "react";
-import { Search, Settings, Sparkles } from "lucide-react";
+import { Search, Settings } from "lucide-react";
 import type { View } from "@/lib/workspace-helpers";
+import { AiOrbLogo } from "../ui/ai-orb-logo";
 import { WORKSPACE_NAV, type TagColorStyle } from "./view-types";
 
 export const WorkspaceSidebar = memo(function WorkspaceSidebar({
@@ -109,7 +110,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           data-ai-busy={aiBusy ? "true" : undefined}
           onClick={onOpenAi}
         >
-          <Sparkles size={16} />
+          <AiOrbLogo size={20} />
           <span>AI companion</span>
         </button>
 

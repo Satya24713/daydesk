@@ -1,4 +1,5 @@
 "use client";
+import { AiOrbLogo } from "../ui/ai-orb-logo";
 
 import {
   memo,
@@ -2017,7 +2018,7 @@ export function ChatDrawer({
         <header className="chat-header">
           <div className="header-identity">
             <span className="brand-mark" aria-hidden="true">
-              <Sparkles size={17} strokeWidth={1.95} />
+              <AiOrbLogo size={34} />
             </span>
             <div className="header-copy" ref={modelWrapRef}>
               <button
@@ -2178,7 +2179,7 @@ export function ChatDrawer({
           {!chatMessages.length ? (
             <section className="empty-state" aria-label="Start conversation">
               <span className="empty-mark" aria-hidden="true">
-                <Sparkles size={20} strokeWidth={1.9} />
+                <AiOrbLogo size={44} />
               </span>
               <h3>Ready for {viewLabel.toLowerCase()}</h3>
               <p>

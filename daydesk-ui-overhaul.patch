@@ -1,0 +1,891 @@
+diff --git a/android/app/src/main/res/layout/widget_quick_log.xml b/android/app/src/main/res/layout/widget_quick_log.xml
+index 99f07d9..a4ccdbc 100644
+--- a/android/app/src/main/res/layout/widget_quick_log.xml
++++ b/android/app/src/main/res/layout/widget_quick_log.xml
+@@ -6,10 +6,10 @@
+     android:background="@drawable/widget_bg"
+     android:gravity="top"
+     android:orientation="vertical"
+-    android:paddingStart="12dp"
+-    android:paddingTop="12dp"
+-    android:paddingEnd="12dp"
+-    android:paddingBottom="10dp">
++    android:paddingStart="16dp"
++    android:paddingTop="14dp"
++    android:paddingEnd="16dp"
++    android:paddingBottom="14dp">
+ 
+     <LinearLayout
+         android:layout_width="match_parent"
+@@ -35,15 +35,17 @@
+         <TextView
+             android:id="@+id/widget_trackers_add"
+             android:layout_width="wrap_content"
+-            android:layout_height="28dp"
++            android:layout_height="30dp"
+             android:background="@drawable/widget_pill_btn"
+             android:contentDescription="New tracker"
++            android:ellipsize="none"
+             android:gravity="center"
+-            android:paddingStart="12dp"
+-            android:paddingEnd="12dp"
+-            android:text="+ New tracker"
++            android:paddingStart="11dp"
++            android:paddingEnd="11dp"
++            android:singleLine="true"
++            android:text="+ Add"
+             android:textColor="#FAF8F3"
+-            android:textSize="11.5sp"
++            android:textSize="12sp"
+             android:textStyle="bold" />
+     </LinearLayout>
+ 
+@@ -73,8 +75,8 @@
+             android:paddingTop="8dp"
+             android:paddingEnd="6dp"
+             android:paddingBottom="8dp"
+-            android:text="Add a tracker in Daydesk"
+-            android:textColor="#75716A"
++            android:text="Tap + Add to create your first tracker"
++            android:textColor="#57534E"
+             android:textSize="13sp"
+             android:visibility="gone" />
+     </FrameLayout>
+diff --git a/android/app/src/main/res/layout/widget_today.xml b/android/app/src/main/res/layout/widget_today.xml
+index be25fb3..63f643b 100644
+--- a/android/app/src/main/res/layout/widget_today.xml
++++ b/android/app/src/main/res/layout/widget_today.xml
+@@ -6,10 +6,10 @@
+     android:background="@drawable/widget_bg"
+     android:gravity="top"
+     android:orientation="vertical"
+-    android:paddingStart="14dp"
+-    android:paddingTop="12dp"
+-    android:paddingEnd="14dp"
+-    android:paddingBottom="12dp">
++    android:paddingStart="16dp"
++    android:paddingTop="14dp"
++    android:paddingEnd="16dp"
++    android:paddingBottom="14dp">
+ 
+     <LinearLayout
+         android:layout_width="match_parent"
+@@ -87,8 +87,8 @@
+             android:paddingTop="6dp"
+             android:paddingEnd="2dp"
+             android:paddingBottom="6dp"
+-            android:text="All caught up for today"
+-            android:textColor="#75716A"
++            android:text="All caught up · Tap + to add a task"
++            android:textColor="#57534E"
+             android:textSize="13sp"
+             android:visibility="gone" />
+     </FrameLayout>
+diff --git a/android/app/src/main/res/values/resources.xml b/android/app/src/main/res/values/resources.xml
+index 37bc5cb..db740a9 100644
+--- a/android/app/src/main/res/values/resources.xml
++++ b/android/app/src/main/res/values/resources.xml
+@@ -1,5 +1,5 @@
+ <resources>
+-  <color name="canvas">#FCFCFD</color>
++  <color name="canvas">#F7F5F0</color>
+   <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
+     <item name="android:fontFamily">sans</item>
+     <item name="android:windowLightStatusBar">true</item>
+diff --git a/app/chat.css b/app/chat.css
+index 0aa81e7..7d420d3 100644
+--- a/app/chat.css
++++ b/app/chat.css
+@@ -2263,12 +2263,12 @@
+ }
+ 
+ .ai-drawer .attach-btn {
+-  width: 32px;
+-  height: 32px;
++  width: 38px;
++  height: 38px;
+   border-radius: 50%;
+-  border: 1px solid var(--chat-border-hairline);
+-  background: var(--chat-bg-canvas);
+-  color: var(--chat-ink-secondary);
++  border: 1px solid var(--border-subtle, #e5e0d8);
++  background: var(--bg-canvas, #f7f5f0);
++  color: var(--text-secondary, #57534e);
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+@@ -2319,8 +2319,8 @@
+ }
+ 
+ .ai-drawer .send-btn {
+-  width: 32px;
+-  height: 32px;
++  width: 38px;
++  height: 38px;
+   border-radius: 50%;
+   border: 0;
+   background: var(--chat-ink);
+diff --git a/app/globals.css b/app/globals.css
+index 99af88e..0a80572 100644
+--- a/app/globals.css
++++ b/app/globals.css
+@@ -588,11 +588,39 @@ select {
+   color: var(--text-primary, #111827);
+ }
+ .empty-state p {
+-  font-size: 0.75rem;
+-  color: #939caa;
++  font-size: 0.8125rem;
++  color: var(--text-secondary, #57534e);
+   max-width: 305px;
+   margin: 8px auto 0;
+-  line-height: 1.7;
++  line-height: 1.65;
++}
++.empty-action-btn {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 6px;
++  margin-top: 16px;
++  min-height: 44px;
++  padding: 0 18px;
++  border-radius: 999px;
++  border: 0;
++  background: var(--ink-primary, #18181b);
++  color: #faf9f6;
++  font-size: 0.84rem;
++  font-weight: 600;
++  cursor: pointer;
++  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.14);
++  transition: transform 120ms ease, background 150ms ease;
++}
++.empty-action-btn:active {
++  transform: scale(0.97);
++}
++.momentum-compact {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 2px 0;
+ }
+ .text-button {
+   display: inline-flex;
+diff --git a/app/splash.css b/app/splash.css
+index c4e190a..b6b81c8 100644
+--- a/app/splash.css
++++ b/app/splash.css
+@@ -4,7 +4,7 @@
+ 
+ .daydesk-launch-splash {
+   --brand-blue: #1D62E8;
+-  --app-bg: #F4F6FB;
++  --app-bg: #F7F5F0;
+   --speed: 1;
+   --s: min(368px, 92vw, 80vh);
+   --ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
+@@ -19,7 +19,8 @@
+   height: 100%;
+   height: 100dvh;
+   overflow: hidden;
+-  background: var(--brand-blue);
++  /* Transparent container prevents blue flash-back when .splash-layer fades out */
++  background: transparent;
+   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+   user-select: none;
+   -webkit-user-select: none;
+@@ -101,10 +102,10 @@
+   top: 82%;
+   opacity: 0;
+   text-align: center;
+-  font-size: 17px;
++  font-size: 18px;
+   font-weight: 700;
+-  letter-spacing: 0.04em;
+-  color: rgba(255, 241, 208, 0.92);
++  letter-spacing: 0.03em;
++  color: #FFFFFF;
+ }
+ 
+ .daydesk-launch-splash .bloom {
+@@ -136,18 +137,19 @@
+ }
+ 
+ .daydesk-launch-splash .bw-title {
+-  font-size: 40px;
+-  font-weight: 800;
+-  letter-spacing: -0.03em;
+-  color: #102042;
++  font-family: var(--font-editorial, "Instrument Serif", Georgia, serif);
++  font-size: 46px;
++  font-weight: 400;
++  letter-spacing: -0.02em;
++  color: #18181B;
+   line-height: 1;
+ }
+ 
+ .daydesk-launch-splash .bw-sub {
+   margin-top: 10px;
+   font-size: 15px;
+-  font-weight: 600;
+-  color: #C27400;
++  font-weight: 500;
++  color: #57534E;
+ }
+ 
+ /* Timeline: squash .1s, launch .28s, rings .5s, burst 1.3s, wordmark 1.6s, exit 2.6s */
+diff --git a/app/task-workspace.css b/app/task-workspace.css
+index cbfb54a..a08099c 100644
+--- a/app/task-workspace.css
++++ b/app/task-workspace.css
+@@ -301,10 +301,12 @@
+ 
+ .top-mobile-btn {
+   display: none;
+-  width: 36px;
+-  height: 36px;
+-  border-radius: 10px;
+-  border: 1px solid var(--border-hairline);
++  width: 40px;
++  height: 40px;
++  min-width: 40px;
++  min-height: 40px;
++  border-radius: 12px;
++  border: 1px solid var(--border-subtle);
+   background: var(--bg-surface);
+   color: var(--text-secondary);
+   align-items: center;
+@@ -324,31 +326,31 @@
+ }
+ 
+ .new-task-btn {
+-  width: 36px;
+-  height: 36px;
++  width: 40px;
++  height: 40px;
++  min-width: 40px;
++  min-height: 40px;
+   margin-left: 2px;
+   border-radius: 999px;
+-  background: rgba(37, 99, 235, 0.13);
+-  color: var(--accent);
++  background: var(--ink-primary);
++  color: #faf9f6;
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+   cursor: pointer;
+-  border: 1.5px solid rgba(37, 99, 235, 0.34);
++  border: 1px solid var(--ink-primary);
+   flex-shrink: 0;
+-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.07);
+-  transition: transform 140ms var(--ease), background 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease);
++  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.16);
++  transition: transform 140ms var(--ease), background 160ms var(--ease), box-shadow 160ms var(--ease);
+ }
+ 
+ .new-task-btn:hover {
+-  background: rgba(37, 99, 235, 0.19);
+-  border-color: rgba(37, 99, 235, 0.48);
+-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.1);
++  background: #27272a;
++  box-shadow: 0 4px 10px rgba(24, 24, 27, 0.22);
+ }
+ 
+ .new-task-btn:active {
+-  transform: scale(0.92);
+-  background: rgba(37, 99, 235, 0.22);
++  transform: scale(0.94);
+ }
+ 
+ /* Unified Today Pulse + Quick Log */
+@@ -626,9 +628,15 @@
+ 
+ .task-surface .task-row.tagged-task,
+ .completed-surface .task-row.tagged-task {
+-  background: var(--tag-bg, var(--bg-subtle));
+-  border-left: 4px solid var(--tag-color, var(--accent));
+-  padding-left: 10px;
++  background: var(--bg-surface);
++  border-left: 3px solid var(--tag-border, var(--border-strong));
++  padding-left: 11px;
++}
++
++.task-surface .task-row.is-overdue {
++  background: #fef7f6;
++  border-left: 3px solid var(--high);
++  padding-left: 11px;
+ }
+ 
+ .task-surface .task-row:last-child,
+@@ -2538,19 +2546,19 @@ textarea,
+   .mobile-nav > button.mobile-add {
+     display: grid;
+     place-items: center;
+-    width: 40px;
+-    height: 40px;
+-    min-width: 40px;
+-    min-height: 40px;
++    width: 46px;
++    height: 46px;
++    min-width: 46px;
++    min-height: 46px;
+     gap: 0;
+     padding: 0;
+-    margin: 0;
+-    border: 1.5px solid rgba(37, 99, 235, 0.34);
++    margin: -12px 0 0;
++    border: 3px solid var(--bg-canvas);
+     border-radius: 999px;
+-    background: rgba(37, 99, 235, 0.13);
+-    color: var(--accent);
+-    box-shadow: 0 0 0 5px rgba(37, 99, 235, 0.07);
+-    transition: transform 140ms var(--ease), background 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease);
++    background: var(--ink-primary);
++    color: #faf9f6;
++    box-shadow: 0 4px 12px rgba(24, 24, 27, 0.18);
++    transition: transform 140ms var(--ease), background 160ms var(--ease), box-shadow 160ms var(--ease);
+   }
+   .mobile-nav > button.mobile-add svg {
+     display: block;
+@@ -3252,9 +3260,15 @@ textarea,
+ }
+ 
+ #upcomingView .up-day-list .task-row.tagged-task {
+-  background: var(--tag-bg, var(--bg-subtle));
+-  border-left: 4px solid var(--tag-color, var(--accent));
+-  padding-left: 10px;
++  background: var(--bg-surface);
++  border-left: 3px solid var(--tag-border, var(--border-strong));
++  padding-left: 11px;
++}
++
++#upcomingView .up-day-list .task-row.is-overdue {
++  background: #fef7f6;
++  border-left: 3px solid var(--high);
++  padding-left: 11px;
+ }
+ 
+ #upcomingView .up-day-list .task-row:last-child {
+@@ -4181,39 +4195,43 @@ textarea,
+ 
+ .st-tabs {
+   margin-top: 14px;
+-  display: grid;
+-  grid-template-columns: repeat(5, minmax(0, 1fr));
+-  gap: 0;
++  display: flex;
++  align-items: center;
++  gap: 4px;
+   padding: 4px;
+   background: var(--bg-subtle);
+   border-radius: 12px;
++  overflow-x: auto;
++  scrollbar-width: none;
++  -webkit-overflow-scrolling: touch;
++}
++
++.st-tabs::-webkit-scrollbar {
++  display: none;
+ }
+ 
+ .st-tab {
+-  min-width: 0;
+-  height: 34px;
+-  padding: 0 4px;
++  flex: 1 0 auto;
++  min-height: 38px;
++  padding: 0 12px;
+   border: 0;
+   border-radius: 9px;
+   background: transparent;
+   font-family: inherit;
+-  font-size: 11px;
++  font-size: 12.5px;
+   font-weight: 500;
+   color: var(--text-secondary);
+   display: inline-flex;
+   align-items: center;
+   justify-content: center;
+-  gap: 3px;
++  gap: 5px;
+   white-space: nowrap;
+-  overflow: hidden;
+   cursor: pointer;
+   transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+ }
+ 
+ .st-tab > span:first-child {
+-  min-width: 0;
+-  overflow: hidden;
+-  text-overflow: ellipsis;
++  white-space: nowrap;
+ }
+ 
+ .st-tab:hover:not([aria-selected="true"]) {
+@@ -5097,7 +5115,7 @@ button.st-select {
+     padding-bottom: 0;
+   }
+   .today-scroll-list {
+-    padding: 0 14px calc(96px + env(safe-area-inset-bottom));
++    padding: 0 14px calc(116px + env(safe-area-inset-bottom));
+   }
+   .today-sticky-header {
+     margin: 0 -14px;
+@@ -5120,7 +5138,7 @@ button.st-select {
+     padding: 8px 14px 0;
+   }
+   .up-scroll-list {
+-    padding-bottom: calc(96px + env(safe-area-inset-bottom));
++    padding-bottom: calc(116px + env(safe-area-inset-bottom));
+   }
+ }
+ 
+diff --git a/app/tokens.css b/app/tokens.css
+index e06eb1b..855dcbe 100644
+--- a/app/tokens.css
++++ b/app/tokens.css
+@@ -7,55 +7,56 @@
+ :root {
+   color-scheme: light;
+ 
+-  /* Core shadcn / Tailwind semantic tokens */
+-  --background: #f7f7f5;
+-  --foreground: #111827;
+-  --card: #fff;
+-  --card-foreground: #252832;
+-  --popover: #fff;
+-  --popover-foreground: #252832;
+-  --primary: #2563eb;
+-  --primary-foreground: #fff;
+-  --secondary: #f4f5f7;
+-  --secondary-foreground: #3c4351;
+-  --muted: #f5f6f8;
+-  --muted-foreground: #68717e;
++  /* Core shadcn / Tailwind semantic tokens — Tactile Editorial Paper & Ink */
++  --background: #f7f5f0;
++  --foreground: #18181b;
++  --card: #ffffff;
++  --card-foreground: #18181b;
++  --popover: #ffffff;
++  --popover-foreground: #18181b;
++  --primary: #18181b;
++  --primary-foreground: #faf9f6;
++  --secondary: #efece5;
++  --secondary-foreground: #3f3f46;
++  --muted: #efece5;
++  --muted-foreground: #57534e;
+   --accent: #2563eb;
+-  --accent-foreground: #294cdd;
+-  --destructive: #b23b42;
+-  --border: #e6e8ed;
+-  --input: #dce0e7;
+-  --ring: #294cdd;
++  --accent-foreground: #1d4ed8;
++  --destructive: #dc2626;
++  --border: #e5e0d8;
++  --input: #d6cfc3;
++  --ring: #2563eb;
+   --radius: 0.75rem;
+-  --canvas: #f7f7f5;
+-  --sidebar: #f8fafc;
++  --canvas: #f7f5f0;
++  --sidebar: #f3f0e8;
+   --blue-soft: #eff4fe;
+ 
+   /* Typography */
+-  --font-sans: Inter, Arial, sans-serif;
+-  --font-display: Inter, Arial, sans-serif;
++  --font-sans: Inter, system-ui, -apple-system, sans-serif;
++  --font-display: Inter, system-ui, -apple-system, sans-serif;
+   --font-editorial: "Instrument Serif", Georgia, serif;
+-  --font-empty-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
++  --font-empty-serif: "Instrument Serif", Georgia, "Iowan Old Style", serif;
++  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+   --text-page-title: 26px;
+   --text-section: 16px;
+   --text-card-title: 15px;
+   --text-meta: 12.5px;
+ 
+   /* Shared surfaces, borders & ink */
+-  --bg-canvas: #f7f7f5;
++  --bg-canvas: #f7f5f0;
+   --bg-surface: #ffffff;
+-  --bg-elevated: #fcfcfd;
+-  --bg-subtle: #f1f2ef;
+-  --bg-hover: #f8f9fa;
+-  --border-subtle: #e6e8ed;
+-  --border-hairline: rgba(15, 23, 42, 0.08);
+-  --border-strong: rgba(15, 23, 42, 0.15);
++  --bg-elevated: #fcfbf8;
++  --bg-subtle: #efece5;
++  --bg-hover: #f5f2eb;
++  --border-subtle: #e5e0d8;
++  --border-hairline: rgba(24, 24, 27, 0.08);
++  --border-strong: rgba(24, 24, 27, 0.16);
+ 
+-  --ink-primary: #111827;
+-  --ink-muted: #68717e;
+-  --text-primary: #111827;
+-  --text-secondary: #525d6f;
+-  --text-muted: #8b95a5;
++  --ink-primary: #18181b;
++  --ink-muted: #57534e;
++  --text-primary: #18181b;
++  --text-secondary: #57534e;
++  --text-muted: #78716c;
+ 
+   /* Accent & semantic status */
+   --accent-hover: #1d4ed8;
+diff --git a/components/product/chat-drawer.tsx b/components/product/chat-drawer.tsx
+index 36ac295..b0548f4 100644
+--- a/components/product/chat-drawer.tsx
++++ b/components/product/chat-drawer.tsx
+@@ -1375,8 +1375,13 @@ const ThinkingBlock = memo(function ThinkingBlock({
+   const userToggledRef = useRef(false);
+   const prevStreamingRef = useRef(streaming);
+   const bodyRef = useRef<HTMLDivElement | null>(null);
+-  const formattedText = text ? (
+-    <AssistantMarkdown content={text.replace(/\\n/g, "\n")} compact />
++  const cleanedThought = text
++    ? text
++        .replace(/\\n/g, "\n")
++        .replace(/\b\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}):\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g, "$1")
++    : "";
++  const formattedText = cleanedThought ? (
++    <AssistantMarkdown content={cleanedThought} compact />
+   ) : null;
+ 
+   useEffect(() => {
+diff --git a/components/product/search-sheet.tsx b/components/product/search-sheet.tsx
+index 161d8b6..4954722 100644
+--- a/components/product/search-sheet.tsx
++++ b/components/product/search-sheet.tsx
+@@ -110,6 +110,7 @@ export function SearchSheet({
+   const [typingTick, setTypingTick] = useState(0);
+   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+   const [ftsPayload, setFtsPayload] = useState<RemoteFtsPayload | null>(null);
++  const [ftsPending, setFtsPending] = useState(false);
+   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+   const inputRef = useRef<HTMLInputElement>(null);
+   const bodyRef = useRef<HTMLDivElement>(null);
+@@ -157,14 +158,16 @@ export function SearchSheet({
+   );
+ 
+   useEffect(() => {
+-    setFtsPayload(null);
+     const trimmed = query.trim();
+     const isNative =
+       typeof window !== "undefined" && Boolean(window.AndroidBridge);
+     if (!open || !isNative || !trimmed || scope === "tag") {
++      setFtsPayload(null);
++      setFtsPending(false);
+       return;
+     }
+     let cancelled = false;
++    setFtsPending(true);
+     const timer = window.setTimeout(() => {
+       const ftsScope = scope === "task" || scope === "note" ? scope : "all";
+       api<RemoteFtsPayload>(
+@@ -188,7 +191,10 @@ export function SearchSheet({
+           }
+         })
+         .catch(() => {
+-          // Keep instant local matches on transient bridge failure.
++          if (!cancelled) setFtsPayload(null);
++        })
++        .finally(() => {
++          if (!cancelled) setFtsPending(false);
+         });
+     }, 120);
+     return () => {
+@@ -522,7 +528,7 @@ export function SearchSheet({
+                 </div>
+               )}
+             </div>
+-          ) : results.total === 0 ? (
++          ) : results.total === 0 && !ftsPending ? (
+             <div className="ss-empty">
+               <div className="ss-empty-icon" aria-hidden="true">
+                 <Search size={18} />
+diff --git a/components/product/settings-sheet.tsx b/components/product/settings-sheet.tsx
+index bcae043..4d2b450 100644
+--- a/components/product/settings-sheet.tsx
++++ b/components/product/settings-sheet.tsx
+@@ -266,11 +266,10 @@ export function SettingsSheet({
+       const result = await exportWorkspaceBackup(data, (id) =>
+         api<Memory>(`memories/${id}`, "GET"),
+       );
+-      await onSaved(
+-        result.mode === "native"
+-          ? "Choose where to save backup"
+-          : `Backup saved (${result.filename})`,
+-      );
++      // On native Android, SAF opens immediately and MainActivity displays the "Backup saved" toast on completion.
++      if (result.mode !== "native") {
++        await onSaved(`Backup saved (${result.filename})`);
++      }
+     } catch (err) {
+       setError((err as Error).message || "Could not export backup.");
+     } finally {
+@@ -344,14 +343,6 @@ export function SettingsSheet({
+             role="tablist"
+             aria-label="Workspace sections"
+           >
+-            <span
+-              className="st-tabs-thumb"
+-              aria-hidden="true"
+-              style={{
+-                width: `calc((100% - 8px) / ${SETTINGS_TABS.length})`,
+-                transform: `translate3d(${SETTINGS_TABS.indexOf(tab) * 100}%, 0, 0)`,
+-              }}
+-            />
+             <button
+               type="button"
+               role="tab"
+@@ -363,7 +354,9 @@ export function SettingsSheet({
+               }}
+             >
+               <span>Memories</span>
+-              <span className="st-tab-count">{data.memories?.length || 0}</span>
++              {(data.memories?.length ?? 0) > 0 && (
++                <span className="st-tab-count">{data.memories?.length}</span>
++              )}
+             </button>
+             <button
+               type="button"
+diff --git a/components/product/task-row.tsx b/components/product/task-row.tsx
+index 20498f6..35ddb25 100644
+--- a/components/product/task-row.tsx
++++ b/components/product/task-row.tsx
+@@ -65,7 +65,7 @@ export const TaskRow = memo(
+     };
+     return (
+       <div
+-        className={`task-row ${task.tag ? "tagged-task" : ""} ${task.done ? "is-done" : ""} ${completing ? "is-completing" : ""}`}
++        className={`task-row ${task.tag ? "tagged-task" : ""} ${overdue ? "is-overdue" : ""} ${task.done ? "is-done" : ""} ${completing ? "is-completing" : ""}`}
+         style={
+           task.tag ? (tagColors(task.tag, tags) as CSSProperties) : undefined
+         }
+diff --git a/components/views/today-view.tsx b/components/views/today-view.tsx
+index 22d39ff..f38499d 100644
+--- a/components/views/today-view.tsx
++++ b/components/views/today-view.tsx
+@@ -151,36 +151,43 @@ export const TodayView = memo(function TodayView({
+           className="summary-card"
+           aria-label="Today's momentum and quick habits"
+         >
+-          <div className="momentum-block">
+-            <div className="momentum-top">
++          {todayTasksCount === 0 && overdueCount === 0 ? (
++            <div className="momentum-compact">
+               <span className="momentum-label">Today’s momentum</span>
+-              <span className="momentum-meta tabular">
+-                {pending} left · {overdueCount} overdue
+-              </span>
+-            </div>
+-            <div className="momentum-stat-row">
+-              <span className="momentum-pct tabular">
+-                <AnimatedNumber value={progress} decimals={0} />%
+-              </span>
+-              <span className="momentum-frac tabular">
+-                (<AnimatedNumber value={completed} decimals={0} />/
+-                {todayTasksCount})
+-              </span>
++              <span className="momentum-meta tabular">All clear · 0 open</span>
+             </div>
+-            <div
+-              className="progress-track"
+-              role="progressbar"
+-              aria-label="Today’s task progress"
+-              aria-valuemin={0}
+-              aria-valuemax={100}
+-              aria-valuenow={progress}
+-            >
++          ) : (
++            <div className="momentum-block">
++              <div className="momentum-top">
++                <span className="momentum-label">Today’s momentum</span>
++                <span className="momentum-meta tabular">
++                  {pending} left · {overdueCount} overdue
++                </span>
++              </div>
++              <div className="momentum-stat-row">
++                <span className="momentum-pct tabular">
++                  <AnimatedNumber value={progress} decimals={0} />%
++                </span>
++                <span className="momentum-frac tabular">
++                  (<AnimatedNumber value={completed} decimals={0} />/
++                  {todayTasksCount})
++                </span>
++              </div>
+               <div
+-                className={`progress-fill ${progress === 100 && todayTasksCount > 0 ? "complete" : ""}`}
+-                style={{ width: `${progress}%` }}
+-              />
++                className="progress-track"
++                role="progressbar"
++                aria-label="Today’s task progress"
++                aria-valuemin={0}
++                aria-valuemax={100}
++                aria-valuenow={progress}
++              >
++                <div
++                  className={`progress-fill ${progress === 100 && todayTasksCount > 0 ? "complete" : ""}`}
++                  style={{ width: `${progress}%` }}
++                />
++              </div>
+             </div>
+-          </div>
++          )}
+ 
+           <QuickHabitsStrip metrics={pinnedMetrics} onLog={onLogMetric} />
+ 
+@@ -358,10 +365,33 @@ export const TodayView = memo(function TodayView({
+               <Empty
+                 icon={<Sun size={25} strokeWidth={1.4} />}
+                 heading={tag ? "No matching tasks" : "All clear for today"}
++                action={
++                  tag ? (
++                    <button
++                      type="button"
++                      className="empty-action-btn"
++                      onClick={onClearTag}
++                    >
++                      Clear filter
++                    </button>
++                  ) : (
++                    <button
++                      type="button"
++                      className="empty-action-btn"
++                      onClick={() => {
++                        haptic("light");
++                        onNewTask();
++                      }}
++                    >
++                      <Plus size={16} strokeWidth={2.4} />
++                      <span>Add task</span>
++                    </button>
++                  )
++                }
+               >
+                 {tag
+                   ? "Try another search or clear your filter."
+-                  : "Tap + above to capture what needs doing."}
++                  : "Capture what needs doing today."}
+               </Empty>
+             </div>
+           )}
+diff --git a/components/views/upcoming-view.tsx b/components/views/upcoming-view.tsx
+index 25aaae6..2fd010f 100644
+--- a/components/views/upcoming-view.tsx
++++ b/components/views/upcoming-view.tsx
+@@ -10,6 +10,7 @@ import {
+ } from "react";
+ import {
+   CalendarDays,
++  Plus,
+   Search,
+   Settings,
+   X,
+@@ -52,6 +53,7 @@ export const UpcomingView = memo(function UpcomingView({
+   busyIds,
+   onOpenSearch,
+   onOpenSettings,
++  onNewTask,
+   onSelectHorizon,
+   onSetCalendarDate,
+   onSetTag,
+@@ -79,6 +81,7 @@ export const UpcomingView = memo(function UpcomingView({
+   busyIds: Set<string>;
+   onOpenSearch: () => void;
+   onOpenSettings: () => void;
++  onNewTask: () => void;
+   onSelectHorizon: (id: Horizon) => void;
+   onSetCalendarDate: (d: string) => void;
+   onSetTag: (t: string) => void;
+@@ -162,6 +165,17 @@ export const UpcomingView = memo(function UpcomingView({
+               >
+                 <Settings size={17} />
+               </button>
++              <button
++                type="button"
++                className="new-task-btn"
++                aria-label="Add task"
++                onClick={() => {
++                  haptic("light");
++                  onNewTask();
++                }}
++              >
++                <Plus size={18} strokeWidth={2.3} />
++              </button>
+             </div>
+           </header>
+ 
+@@ -469,10 +483,33 @@ export const UpcomingView = memo(function UpcomingView({
+                       ? "No tasks on this date"
+                       : "No upcoming tasks"
+                 }
++                action={
++                  tag ? (
++                    <button
++                      type="button"
++                      className="empty-action-btn"
++                      onClick={() => onSetTag("")}
++                    >
++                      Clear filter
++                    </button>
++                  ) : (
++                    <button
++                      type="button"
++                      className="empty-action-btn"
++                      onClick={() => {
++                        haptic("light");
++                        onNewTask();
++                      }}
++                    >
++                      <Plus size={16} strokeWidth={2.4} />
++                      <span>Add task</span>
++                    </button>
++                  )
++                }
+               >
+                 {tag
+                   ? "Try another search or clear your filter."
+-                  : "Choose another date or add a task from Today."}
++                  : "Pick another date or capture a new task right here."}
+               </Empty>
+             )}
+           </div>
+diff --git a/components/workspace.tsx b/components/workspace.tsx
+index 5d8f472..e073f6b 100644
+--- a/components/workspace.tsx
++++ b/components/workspace.tsx
+@@ -1867,6 +1867,7 @@ export default function Workspace() {
+             busyIds={busyIds}
+             onOpenSearch={openSearch}
+             onOpenSettings={openSettings}
++            onNewTask={openNewTask}
+             onSelectHorizon={handleSelectHorizon}
+             onSetCalendarDate={setCalendarDate}
+             onSetTag={setTag}
+diff --git a/spa/index.html b/spa/index.html
+index ccaa117..ef07b5a 100644
+--- a/spa/index.html
++++ b/spa/index.html
+@@ -7,10 +7,10 @@
+     <title>Daydesk — A little more headspace</title>
+     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+     <style>
+-      html, body { margin: 0; background: #f7f7f5; color: #111827; font-family: system-ui, -apple-system, sans-serif; }
+-      .boot-shell { min-height: 100vh; padding: 20px 18px; box-sizing: border-box; background: #f7f7f5; }
+-      .boot-bar { height: 22px; width: 42%; border-radius: 8px; background: #e9eaee; margin-bottom: 18px; }
+-      .boot-card { height: 64px; border-radius: 14px; background: #fff; border: 1px solid #e6e8ed; margin-bottom: 10px; }
++      html, body { margin: 0; background: #f7f5f0; color: #18181b; font-family: system-ui, -apple-system, sans-serif; }
++      .boot-shell { min-height: 100vh; padding: 20px 18px; box-sizing: border-box; background: #f7f5f0; }
++      .boot-bar { height: 22px; width: 42%; border-radius: 8px; background: #e7e2d9; margin-bottom: 18px; }
++      .boot-card { height: 64px; border-radius: 16px; background: #ffffff; border: 1px solid #e5e0d8; margin-bottom: 10px; }
+     </style>
+   </head>
+   <body class="antialiased">

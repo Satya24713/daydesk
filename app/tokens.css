@@ -31,31 +31,45 @@
   --sidebar: #f8fafc;
   --blue-soft: #eff4fe;
 
-  /* Typography */
+  /* Typography — 6-step modular scale */
   --font-sans: Inter, Arial, sans-serif;
   --font-display: Inter, Arial, sans-serif;
   --font-editorial: "Instrument Serif", Georgia, serif;
-  --font-empty-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
-  --text-page-title: 26px;
+  --font-empty-serif: "Instrument Serif", Georgia, "Iowan Old Style", serif;
+  --text-display: 28px;
+  --text-page-title: 24px;
   --text-section: 16px;
   --text-card-title: 15px;
-  --text-meta: 12.5px;
+  --text-body: 14px;
+  --text-meta: 12px;
+  --text-micro: 11px;
 
-  /* Shared surfaces, borders & ink */
+  /* 8pt spatial rhythm */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Shared surfaces, borders & ink (single warm-neutral ramp) */
   --bg-canvas: #f7f7f5;
   --bg-surface: #ffffff;
   --bg-elevated: #fcfcfd;
   --bg-subtle: #f1f2ef;
-  --bg-hover: #f8f9fa;
+  --bg-hover: #f3f3f0;
   --border-subtle: #e6e8ed;
-  --border-hairline: rgba(15, 23, 42, 0.08);
-  --border-strong: rgba(15, 23, 42, 0.15);
+  --border-muted: #d4d7de;
+  --border-hairline: rgba(17, 24, 39, 0.08);
+  --border-strong: rgba(17, 24, 39, 0.15);
 
   --ink-primary: #111827;
-  --ink-muted: #68717e;
+  --ink-muted: #666e7a;
   --text-primary: #111827;
-  --text-secondary: #525d6f;
-  --text-muted: #8b95a5;
+  --text-secondary: #525b68;
+  --text-muted: #666e7a;
+  --text-subtle: #8b95a5;
 
   /* Accent & semantic status */
   --accent-hover: #1d4ed8;
@@ -68,24 +82,31 @@
   --success: #059669;
   --success-soft: rgba(5, 150, 105, 0.1);
 
-  /* Radii */
+  /* Radii (4-step concentric scale) */
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-pill: 999px;
 
-  /* Elevation & overlays */
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.02);
-  --shadow-float: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --overlay-bg: rgba(15, 23, 42, 0.38);
+  /* Elevation & overlays (3-tier ladder: hairline -> sm -> md -> float) */
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.04), 0 1px 3px rgba(17, 24, 39, 0.02);
+  --shadow-md: 0 2px 6px rgba(17, 24, 39, 0.05), 0 8px 20px -10px rgba(17, 24, 39, 0.08);
+  --shadow-float: 0 12px 32px rgba(17, 24, 39, 0.12), 0 2px 6px rgba(17, 24, 39, 0.04);
+  --overlay-bg: rgba(17, 24, 39, 0.38);
 
-  /* Z-index layers */
+  /* Z-index layers (strict semantic stacking ladder) */
   --z-base: 0;
   --z-sticky: 20;
   --z-header: 30;
   --z-drawer: 40;
   --z-modal: 50;
   --z-toast: 60;
+  --z-sheet: 70;
+  --z-drawer-overlay: 85;
+  --z-dialog: 90;
+  --z-nested-modal: 120;
+  --z-picker: 130;
+  --z-voice: 150;
 
   /* Easing curves */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);

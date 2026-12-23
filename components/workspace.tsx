@@ -44,6 +44,7 @@ import { buildRitualPrompt, getDailyRitualMode } from "@/lib/proactive-insights"
 import { EntryEditor } from "./product/tracker-entry-editor";
 import type { AttachedImage } from "./product/chat-drawer";
 import { Reveal } from "./product/primitives";
+import { AiOrbLogo } from "./ui/ai-orb-logo";
 import { PanelErrorBoundary } from "./product/workspace-error-boundary";
 import { MOTION_DURATION } from "@/lib/motion";
 import {
@@ -2244,6 +2245,30 @@ export default function Workspace() {
           } as CSSProperties
         }
       >
+        <div className="mobile-nav-backdrop" aria-hidden="true">
+          <div className="mobile-nav-wing" />
+          <div className="mobile-nav-notch">
+            <svg
+              width="116"
+              height="36"
+              viewBox="0 0 116 36"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M0 0.5H8C22 0.5 28 33 58 33C88 33 94 0.5 108 0.5H116V36H0V0.5Z"
+                fill="rgba(255, 255, 255, 0.97)"
+              />
+              <path
+                d="M0 0.5H8C22 0.5 28 33 58 33C88 33 94 0.5 108 0.5H116"
+                stroke="var(--border-subtle)"
+                strokeWidth="1"
+              />
+            </svg>
+            <div className="mobile-nav-notch-fill" />
+          </div>
+          <div className="mobile-nav-wing" />
+        </div>
         {WORKSPACE_NAV.slice(0, 2).map((n) => (
           <button
             key={n.id}
@@ -2270,7 +2295,7 @@ export default function Workspace() {
             setAiOpen(true);
           }}
         >
-          <Sparkles size={20} strokeWidth={2} />
+          <AiOrbLogo size={52} />
         </button>
         {WORKSPACE_NAV.slice(2).map((n) => (
           <button
