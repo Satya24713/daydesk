@@ -92,14 +92,27 @@ function lookupPrefix(root: TrieNode, prefix: string): Set<number> | null {
   return node.docs;
 }
 
-/** Bounded Damerau-Levenshtein (OSA) distance with early exit at maxDist. */
+let dlBufA = new Int32Array(64);
+let dlBufB = new Int32Array(64);
+let dlBufC = new Int32Array(64);
+
+function ensureDlBuffers(minLen: number) {
+  if (dlBufA.length >= minLen) return;
+  const nextLen = Math.max(minLen, dlBufA.length * 2);
+  dlBufA = new Int32Array(nextLen);
+  dlBufB = new Int32Array(nextLen);
+  dlBufC = new Int32Array(nextLen);
+}
+
+/** Bounded Damerau-Levenshtein (OSA) distance with early exit and zero-alloc scratch buffers. */
 function isWithinEditDistance(a: string, b: string, maxDist: number): boolean {
   if (Math.abs(a.length - b.length) > maxDist) return false;
   const m = a.length;
   const n = b.length;
-  let prevPrev = new Array<number>(n + 1);
-  let prev = new Array<number>(n + 1);
-  let curr = new Array<number>(n + 1);
+  ensureDlBuffers(n + 1);
+  let prevPrev = dlBufA;
+  let prev = dlBufB;
+  let curr = dlBufC;
   for (let j = 0; j <= n; j++) {
     prev[j] = j;
     prevPrev[j] = j;

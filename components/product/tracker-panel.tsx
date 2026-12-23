@@ -878,20 +878,31 @@ export function TrackerPanel({
     if (!hydratedEntries || !hydratedEntries.length) return propEntries;
     const cutoffIso = propEntries.length
       ? propEntries[propEntries.length - 1].recorded_at
-      : new Date(now.getTime() - 35 * 86_400_000).toISOString();
+      : new Date(Date.parse(`${today}T12:00:00Z`) - 35 * 86_400_000).toISOString();
     const byId = new Map<string, MetricEntry>();
     for (const e of hydratedEntries) {
       if (e.recorded_at < cutoffIso) byId.set(e.id, e);
     }
     for (const e of propEntries) byId.set(e.id, e);
     return Array.from(byId.values());
-  }, [hydratedEntries, propEntries, now]);
+  }, [hydratedEntries, propEntries, today]);
+  const entriesRefreshSeqRef = useRef(0);
+  const trackerMountedRef = useRef(true);
+  useEffect(() => {
+    trackerMountedRef.current = true;
+    return () => {
+      trackerMountedRef.current = false;
+    };
+  }, []);
   const handleEntriesChanged = useCallback(
     async (message: string) => {
       if (fullHydratedRef.current) {
+        const seq = ++entriesRefreshSeqRef.current;
         try {
           const all = await api<MetricEntry[]>("metric-entries?days=0");
-          if (Array.isArray(all)) setHydratedEntries(all);
+          if (trackerMountedRef.current && seq === entriesRefreshSeqRef.current && Array.isArray(all)) {
+            setHydratedEntries(all);
+          }
         } catch {
           // Ignore refresh failure; workspace refresh still runs.
         }

@@ -677,7 +677,7 @@ public class MainActivity extends AppCompatActivity {
                         throw new IOException("Backup integrity check failed");
                     }
                 }
-                String[] requiredTables = {"users", "tasks", "metrics", "metric_entries", "journal", "messages"};
+                String[] requiredTables = {"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"};
                 for (String table : requiredTables) {
                     try (Cursor tc = checkDb.rawQuery(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
@@ -699,27 +699,53 @@ public class MainActivity extends AppCompatActivity {
             }
 
             File dbFile = getDatabasePath(dbName);
-            File backupOld = new File(getCacheDir(), dbName + ".bak");
+            File dbDir = dbFile.getParentFile();
+            if (dbDir != null && !dbDir.exists()) {
+                dbDir.mkdirs();
+            }
+            File stagedDb = new File(dbDir != null ? dbDir : getCacheDir(), dbName + ".restore-staging");
+            File backupOld = new File(dbDir != null ? dbDir : getCacheDir(), dbName + ".pre-restore");
+            copyFile(tempDb, stagedDb);
             AndroidBridge.ThrowingRunnable swapTask = () -> {
                 synchronized (dbHelper) {
                     try (Cursor c = dbHelper.getWritableDatabase().rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
                         c.moveToFirst();
                     }
                     dbHelper.close();
-                    if (dbFile.exists()) {
-                        copyFile(dbFile, backupOld);
-                    }
+                    if (backupOld.exists()) backupOld.delete();
                     new File(dbFile.getPath() + "-wal").delete();
                     new File(dbFile.getPath() + "-shm").delete();
+                    boolean movedOld = false;
+                    if (dbFile.exists()) {
+                        movedOld = dbFile.renameTo(backupOld);
+                        if (!movedOld) {
+                            copyFile(dbFile, backupOld);
+                            dbFile.delete();
+                            movedOld = true;
+                        }
+                    }
                     try {
-                        copyFile(tempDb, dbFile);
-                        backupOld.delete();
+                        if (!stagedDb.renameTo(dbFile)) {
+                            copyFile(stagedDb, dbFile);
+                            stagedDb.delete();
+                        }
+                        // Verify the swapped database opens cleanly before removing rollback copy
+                        dbHelper.getWritableDatabase();
+                        if (backupOld.exists()) backupOld.delete();
                     } catch (Exception e) {
-                        if (backupOld.exists()) {
-                            copyFile(backupOld, dbFile);
-                            backupOld.delete();
+                        dbHelper.close();
+                        new File(dbFile.getPath() + "-wal").delete();
+                        new File(dbFile.getPath() + "-shm").delete();
+                        if (dbFile.exists()) dbFile.delete();
+                        if (movedOld && backupOld.exists()) {
+                            if (!backupOld.renameTo(dbFile)) {
+                                copyFile(backupOld, dbFile);
+                                backupOld.delete();
+                            }
                         }
                         throw e;
+                    } finally {
+                        if (stagedDb.exists()) stagedDb.delete();
                     }
                 }
             };
@@ -745,6 +771,10 @@ public class MainActivity extends AppCompatActivity {
             while ((read = in.read(buf)) != -1) {
                 out.write(buf, 0, read);
             }
+            out.flush();
+            try {
+                out.getFD().sync();
+            } catch (IOException ignored) { }
         }
     }
 

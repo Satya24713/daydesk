@@ -10,11 +10,7 @@ import android.widget.RemoteViews;
 
 import org.json.JSONObject;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
 public class QuickHabitWidgetProvider extends AppWidgetProvider {
-    private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     public static final String ACTION_LOG_QUICK_METRIC = "dev.satya.secondbrain.widget.ACTION_LOG_QUICK_METRIC";
     public static final String ACTION_ITEM_CLICK = "dev.satya.secondbrain.widget.ACTION_TRACKER_ITEM_CLICK";
     public static final String EXTRA_METRIC_ID = "metric_id";

@@ -30,10 +30,12 @@ export const entrySchema = z
     recorded_at: z
       .string()
       .datetime({ offset: true })
+      .refine((v) => Number.isFinite(Date.parse(v)), "Invalid date.")
       .transform((v) => new Date(v).toISOString()),
     end_at: z
       .string()
       .datetime({ offset: true })
+      .refine((v) => Number.isFinite(Date.parse(v)), "Invalid date.")
       .nullable()
       .default(null)
       .transform((v) => (v ? new Date(v).toISOString() : null)),

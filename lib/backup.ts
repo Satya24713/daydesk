@@ -268,10 +268,29 @@ export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Arra
     if (crc32(entryBytes) !== expectedCrc) {
       throw new Error(`Backup archive entry "${name}" failed integrity check.`);
     }
+    if (entryBytes.byteLength !== uncompressedSize) {
+      throw new Error(`Backup archive entry "${name}" size mismatch.`);
+    }
+    if (files.has(name)) {
+      throw new Error(`Backup archive contains duplicate entry "${name}".`);
+    }
     totalUncompressed += entryBytes.byteLength;
     files.set(name, entryBytes);
   }
   return files;
+}
+
+const UNSAFE_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function stripUnsafeKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripUnsafeKeys);
+  if (!value || typeof value !== "object") return value;
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (UNSAFE_OBJECT_KEYS.has(k)) continue;
+    clean[k] = stripUnsafeKeys(v);
+  }
+  return clean;
 }
 
 export async function readBackupZip(fileBytes: Uint8Array): Promise<Record<string, unknown>> {
@@ -290,7 +309,7 @@ export async function readBackupZip(fileBytes: Uint8Array): Promise<Record<strin
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("Invalid workspace backup format.");
   }
-  const obj = parsed as Record<string, unknown>;
+  const obj = stripUnsafeKeys(parsed) as Record<string, unknown>;
   if (Array.isArray(obj.memories)) {
     obj.memories = obj.memories.map((m) => {
       if (!m || typeof m !== "object") return m;

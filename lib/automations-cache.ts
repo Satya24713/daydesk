@@ -109,21 +109,27 @@ let cachedNotificationSettings: NotificationSettings | null = null;
 let prefetchStarted = false;
 
 export function getCachedAutomations(): AutomationItem[] | null {
-  return cachedAutomations;
+  return cachedAutomations ? cachedAutomations.map((item) => ({ ...item, days: [...item.days] })) : null;
 }
 
 export function setCachedAutomations(items: AutomationItem[]): void {
-  cachedAutomations = items;
+  cachedAutomations = items.map((item) => ({ ...item, days: [...item.days] }));
 }
 
 export function getCachedNotificationSettings(): NotificationSettings | null {
-  return cachedNotificationSettings;
+  return cachedNotificationSettings ? { ...cachedNotificationSettings } : null;
 }
 
 export function setCachedNotificationSettings(
   settings: NotificationSettings,
 ): void {
-  cachedNotificationSettings = settings;
+  cachedNotificationSettings = { ...settings };
+}
+
+export function invalidateAutomationsCache(): void {
+  cachedAutomations = null;
+  cachedNotificationSettings = null;
+  prefetchStarted = false;
 }
 
 /**
@@ -133,9 +139,9 @@ export function setCachedNotificationSettings(
  */
 export function prefetchAutomationsAndNotifications(): void {
   if (typeof window === "undefined" || prefetchStarted) return;
-  prefetchStarted = true;
   const bridge = window.AndroidBridge;
   if (!bridge) return;
+  prefetchStarted = true;
 
   if (typeof bridge.listAutomations === "function") {
     try {

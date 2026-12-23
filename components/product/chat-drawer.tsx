@@ -1576,6 +1576,10 @@ function FluidStreamingText({
   useEffect(() => {
     targetRef.current = text;
     if (text.length < shownRef.current) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
       shownRef.current = text.length;
       setShown(text.length);
       setPrevTailStart(text.length);

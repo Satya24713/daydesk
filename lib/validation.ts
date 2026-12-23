@@ -4,6 +4,7 @@ const text = (max: number) => z.string().trim().max(max);
 export const dueSchema = z
   .string()
   .datetime({ offset: true })
+  .refine((value) => Number.isFinite(Date.parse(value)), "Invalid date.")
   .nullable()
   .transform((value) => (value ? new Date(value).toISOString() : null));
 export const taskSchema = z

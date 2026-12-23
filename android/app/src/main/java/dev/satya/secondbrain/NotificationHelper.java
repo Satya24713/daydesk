@@ -114,12 +114,16 @@ public final class NotificationHelper {
         return PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
     }
 
+    private static final int REQ_TASK_TAP_MASK = 0x10000000;
+    private static final int REQ_TASK_DONE_MASK = 0x20000000;
+    private static final int REQ_AI_TAP_MASK = 0x30000000;
+
     public static int taskNotificationId(String taskId) {
-        return TASK_NOTIF_BASE + Math.abs((taskId == null ? "" : taskId).hashCode() % 19000);
+        return TASK_NOTIF_BASE + Math.floorMod((taskId == null ? "" : taskId).hashCode(), 19000);
     }
 
     public static int aiNotificationId(String key) {
-        return AI_NOTIF_BASE + Math.abs((key == null ? "" : key).hashCode() % 19000);
+        return AI_NOTIF_BASE + Math.floorMod((key == null ? "" : key).hashCode(), 19000);
     }
 
     private static PendingIntent openMainPendingIntent(Context ctx, String actionJson, int requestCode) {
@@ -137,7 +141,7 @@ public final class NotificationHelper {
         PendingIntent tapIntent = openMainPendingIntent(
                 ctx,
                 "{\"action\":\"open_today\"}",
-                notifId * 2
+                REQ_TASK_TAP_MASK | (notifId & 0x0FFFFFFF)
         );
 
         Intent doneIntent = new Intent(ctx, TaskReminderReceiver.class);
@@ -145,7 +149,7 @@ public final class NotificationHelper {
         doneIntent.putExtra(TaskReminderReceiver.EXTRA_TASK_ID, taskId);
         PendingIntent donePendingIntent = PendingIntent.getBroadcast(
                 ctx,
-                notifId * 2 + 1,
+                REQ_TASK_DONE_MASK | (notifId & 0x0FFFFFFF),
                 doneIntent,
                 immutableFlags()
         );
@@ -186,7 +190,7 @@ public final class NotificationHelper {
         PendingIntent tapIntent = openMainPendingIntent(
                 ctx,
                 "{\"action\":\"open_ai\"}",
-                notifId
+                REQ_AI_TAP_MASK | (notifId & 0x0FFFFFFF)
         );
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, CHANNEL_AI)

@@ -206,33 +206,39 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
         try (Cursor c = db.rawQuery(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_fts' LIMIT 1", null)) {
-            ftsReady = c.moveToFirst();
+                "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'search_fts'), " +
+                "(SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('trg_tasks_fts_ai', 'trg_journal_fts_ai', 'trg_memories_fts_ai'))", null)) {
+            ftsReady = c.moveToFirst() && c.getInt(0) > 0 && c.getInt(1) == 3;
         } catch (Exception ignored) {
             ftsReady = false;
         }
     }
 
     private void upgradeToV8(SQLiteDatabase db) {
+        boolean inTx = db.inTransaction();
+        if (!inTx) db.beginTransaction();
         boolean ready = false;
         try {
-            db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(" +
-                    "entity_type UNINDEXED, entity_id UNINDEXED, title, body, tags, " +
-                    "tokenize='unicode61 remove_diacritics 2')");
-            ready = true;
-        } catch (SQLiteException fts5Err) {
             try {
-                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts4(" +
-                        "entity_type, entity_id, title, body, tags)");
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(" +
+                        "entity_type UNINDEXED, entity_id UNINDEXED, title, body, tags, " +
+                        "tokenize='unicode61 remove_diacritics 2')");
                 ready = true;
-            } catch (SQLiteException fts4Err) {
-                ready = false;
+            } catch (SQLiteException fts5Err) {
+                try {
+                    db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts4(" +
+                            "entity_type, entity_id, title, body, tags)");
+                    ready = true;
+                } catch (SQLiteException fts4Err) {
+                    ready = false;
+                }
             }
-        }
-        ftsReady = ready;
-        if (!ready) return;
+            if (!ready) {
+                ftsReady = false;
+                if (!inTx) db.setTransactionSuccessful();
+                return;
+            }
 
-        try {
             // Tasks triggers
             db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_tasks_fts_ai AFTER INSERT ON tasks BEGIN " +
                     "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
@@ -291,8 +297,15 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                         "SELECT 'memory', id, COALESCE(title, ''), COALESCE(summary, '') || ' ' || COALESCE(content, ''), COALESCE(filename, '') FROM memories WHERE user_id = ?",
                         new Object[]{DEFAULT_USER_ID});
             }
+            ftsReady = true;
+            if (!inTx) db.setTransactionSuccessful();
         } catch (SQLiteException err) {
             ftsReady = false;
+            if (inTx) {
+                try { db.execSQL("DROP TABLE IF EXISTS search_fts"); } catch (Exception ignored) { }
+            }
+        } finally {
+            if (!inTx) db.endTransaction();
         }
     }
 
@@ -870,26 +883,14 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         if (ftsReady) {
             String ftsQuery = sanitizeFtsQuery(trimmed);
             if (!ftsQuery.isEmpty()) {
+                String rankedSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? ORDER BY bm25(search_fts) LIMIT ?";
+                String fallbackSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
+                String lim = String.valueOf(safeLimit);
                 try {
-                    String perTypeSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
-                    String lim = String.valueOf(safeLimit);
-                    if (wantTasks) {
-                        try (Cursor c = db.rawQuery(perTypeSql, new String[]{ftsQuery, "task", lim})) {
-                            while (c.moveToNext()) taskIds.add(c.getString(0));
-                        }
-                    }
-                    if (wantNotes) {
-                        try (Cursor c = db.rawQuery(perTypeSql, new String[]{ftsQuery, "note", lim})) {
-                            while (c.moveToNext()) noteIds.add(c.getString(0));
-                        }
-                    }
-                    if (wantMemories) {
-                        try (Cursor c = db.rawQuery(perTypeSql, new String[]{ftsQuery, "memory", lim})) {
-                            while (c.moveToNext()) memoryIds.add(c.getString(0));
-                        }
-                    }
+                    queryFtsIds(db, rankedSql, fallbackSql, ftsQuery, lim, wantTasks, wantNotes, wantMemories, taskIds, noteIds, memoryIds);
                     usedFts = true;
                 } catch (SQLiteException err) {
+                    taskIds.clear(); noteIds.clear(); memoryIds.clear();
                     usedFts = false;
                 }
             }
@@ -901,10 +902,18 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 String[] args = new String[taskIds.size() + 1];
                 args[0] = DEFAULT_USER_ID;
                 for (int i = 0; i < taskIds.size(); i++) args[i + 1] = taskIds.get(i);
+                Map<String, JSONObject> byId = new HashMap<>();
                 try (Cursor c = db.rawQuery(
-                        "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND id IN (" + placeholders + ") ORDER BY created_at DESC",
+                        "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND id IN (" + placeholders + ")",
                         args)) {
-                    while (c.moveToNext()) tasks.put(readTaskRow(c));
+                    while (c.moveToNext()) {
+                        JSONObject row = readTaskRow(c);
+                        byId.put(row.optString("id"), row);
+                    }
+                }
+                for (String id : taskIds) {
+                    JSONObject row = byId.get(id);
+                    if (row != null) tasks.put(row);
                 }
             }
             if (!noteIds.isEmpty()) {
@@ -912,10 +921,18 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 String[] args = new String[noteIds.size() + 1];
                 args[0] = DEFAULT_USER_ID;
                 for (int i = 0; i < noteIds.size(); i++) args[i + 1] = noteIds.get(i);
+                Map<String, JSONObject> byId = new HashMap<>();
                 try (Cursor c = db.rawQuery(
-                        "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND id IN (" + placeholders + ") ORDER BY created_at DESC",
+                        "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND id IN (" + placeholders + ")",
                         args)) {
-                    while (c.moveToNext()) notes.put(readJournalRow(c));
+                    while (c.moveToNext()) {
+                        JSONObject row = readJournalRow(c);
+                        byId.put(row.optString("id"), row);
+                    }
+                }
+                for (String id : noteIds) {
+                    JSONObject row = byId.get(id);
+                    if (row != null) notes.put(row);
                 }
             }
             if (!memoryIds.isEmpty()) {
@@ -924,17 +941,29 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 args[0] = DEFAULT_USER_ID;
                 for (int i = 0; i < memoryIds.size(); i++) args[i + 1] = memoryIds.get(i);
                 JSONArray memRows = queryObjects(db,
-                        "SELECT id,filename,title,summary,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + placeholders + ") ORDER BY updated_at DESC",
+                        "SELECT id,filename,title,summary,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + placeholders + ")",
                         args);
-                for (int i = 0; i < memRows.length(); i++) memories.put(memRows.getJSONObject(i));
+                Map<String, JSONObject> byId = new HashMap<>();
+                for (int i = 0; i < memRows.length(); i++) {
+                    JSONObject row = memRows.getJSONObject(i);
+                    byId.put(row.optString("id"), row);
+                }
+                for (String id : memoryIds) {
+                    JSONObject row = byId.get(id);
+                    if (row != null) memories.put(row);
+                }
             }
         } else {
             // Safe LIKE fallback when FTS is unavailable or query has only symbols.
-            String pattern = "%" + trimmed.toLowerCase(Locale.US) + "%";
+            String escaped = trimmed.toLowerCase(Locale.US)
+                    .replace("\\", "\\\\")
+                    .replace("%", "\\%")
+                    .replace("_", "\\_");
+            String pattern = "%" + escaped + "%";
             if (wantTasks) {
                 try (Cursor c = db.rawQuery(
                         "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at " +
-                                "FROM tasks WHERE user_id = ? AND (LOWER(title) LIKE ? OR LOWER(notes) LIKE ? OR LOWER(tag) LIKE ?) " +
+                                "FROM tasks WHERE user_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(notes) LIKE ? ESCAPE '\\' OR LOWER(tag) LIKE ? ESCAPE '\\') " +
                                 "ORDER BY created_at DESC LIMIT ?",
                         new String[]{DEFAULT_USER_ID, pattern, pattern, pattern, String.valueOf(safeLimit)})) {
                     while (c.moveToNext()) tasks.put(readTaskRow(c));
@@ -943,7 +972,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (wantNotes) {
                 try (Cursor c = db.rawQuery(
                         "SELECT id, body, summary, created_at FROM journal " +
-                                "WHERE user_id = ? AND (LOWER(body) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ?) " +
+                                "WHERE user_id = ? AND (LOWER(body) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(summary, '')) LIKE ? ESCAPE '\\') " +
                                 "ORDER BY created_at DESC LIMIT ?",
                         new String[]{DEFAULT_USER_ID, pattern, pattern, String.valueOf(safeLimit)})) {
                     while (c.moveToNext()) notes.put(readJournalRow(c));
@@ -952,7 +981,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (wantMemories) {
                 JSONArray memRows = queryObjects(db,
                         "SELECT id,filename,title,summary,created_at,updated_at FROM memories " +
-                                "WHERE user_id = ? AND (LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(content) LIKE ? OR LOWER(filename) LIKE ?) " +
+                                "WHERE user_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(content) LIKE ? ESCAPE '\\' OR LOWER(filename) LIKE ? ESCAPE '\\') " +
                                 "ORDER BY updated_at DESC LIMIT ?",
                         new String[]{DEFAULT_USER_ID, pattern, pattern, pattern, pattern, String.valueOf(safeLimit)});
                 for (int i = 0; i < memRows.length(); i++) memories.put(memRows.getJSONObject(i));
@@ -960,6 +989,58 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
 
         return out;
+    }
+
+    private static void queryFtsIds(
+            SQLiteDatabase db,
+            String rankedSql,
+            String fallbackSql,
+            String ftsQuery,
+            String lim,
+            boolean wantTasks,
+            boolean wantNotes,
+            boolean wantMemories,
+            List<String> taskIds,
+            List<String> noteIds,
+            List<String> memoryIds) {
+        String sql = rankedSql;
+        try {
+            if (wantTasks) {
+                try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, "task", lim})) {
+                    while (c.moveToNext()) taskIds.add(c.getString(0));
+                }
+            }
+            if (wantNotes) {
+                try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, "note", lim})) {
+                    while (c.moveToNext()) noteIds.add(c.getString(0));
+                }
+            }
+            if (wantMemories) {
+                try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, "memory", lim})) {
+                    while (c.moveToNext()) memoryIds.add(c.getString(0));
+                }
+            }
+        } catch (SQLiteException bm25Err) {
+            // FTS4 devices do not support bm25(); retry with unranked MATCH query.
+            taskIds.clear();
+            noteIds.clear();
+            memoryIds.clear();
+            if (wantTasks) {
+                try (Cursor c = db.rawQuery(fallbackSql, new String[]{ftsQuery, "task", lim})) {
+                    while (c.moveToNext()) taskIds.add(c.getString(0));
+                }
+            }
+            if (wantNotes) {
+                try (Cursor c = db.rawQuery(fallbackSql, new String[]{ftsQuery, "note", lim})) {
+                    while (c.moveToNext()) noteIds.add(c.getString(0));
+                }
+            }
+            if (wantMemories) {
+                try (Cursor c = db.rawQuery(fallbackSql, new String[]{ftsQuery, "memory", lim})) {
+                    while (c.moveToNext()) memoryIds.add(c.getString(0));
+                }
+            }
+        }
     }
 
     private static String makePlaceholders(int count) {

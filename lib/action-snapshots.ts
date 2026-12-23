@@ -343,6 +343,8 @@ export function groupAppliedSnapshots(
 
 const MAX_SNAPSHOT_MESSAGES = 200;
 
+const UNSAFE_SNAPSHOT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 export function loadSnapshotStore(): Record<string, AppliedActionSnapshot[]> {
   if (typeof window === "undefined") return {};
   try {
@@ -352,8 +354,9 @@ export function loadSnapshotStore(): Record<string, AppliedActionSnapshot[]> {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return {};
     }
-    const clean: Record<string, AppliedActionSnapshot[]> = {};
+    const clean: Record<string, AppliedActionSnapshot[]> = Object.create(null);
     for (const [k, v] of Object.entries(parsed)) {
+      if (UNSAFE_SNAPSHOT_KEYS.has(k)) continue;
       if (Array.isArray(v)) clean[k] = v as AppliedActionSnapshot[];
     }
     return clean;
@@ -364,17 +367,20 @@ export function loadSnapshotStore(): Record<string, AppliedActionSnapshot[]> {
 
 export function saveSnapshotStore(store: Record<string, AppliedActionSnapshot[]>) {
   if (typeof window === "undefined") return;
-  try {
-    const keys = Object.keys(store);
-    const trimmed =
-      keys.length > MAX_SNAPSHOT_MESSAGES
-        ? Object.fromEntries(
-            keys.slice(keys.length - MAX_SNAPSHOT_MESSAGES).map((k) => [k, store[k]]),
-          )
-        : store;
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-  } catch {
-    // Ignore storage quota or WebView restriction errors.
+  let keys = Object.keys(store).filter((k) => !UNSAFE_SNAPSHOT_KEYS.has(k));
+  if (keys.length > MAX_SNAPSHOT_MESSAGES) {
+    keys = keys.slice(keys.length - MAX_SNAPSHOT_MESSAGES);
+  }
+  while (keys.length >= 0) {
+    const trimmed = Object.fromEntries(keys.map((k) => [k, store[k]]));
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
+      return;
+    } catch {
+      if (keys.length <= 1) return;
+      // Drop oldest quarter of snapshots and retry on QuotaExceededError.
+      keys = keys.slice(Math.max(1, Math.floor(keys.length / 4)));
+    }
   }
 }
 

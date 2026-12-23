@@ -36,6 +36,26 @@ export function useVoiceSession({
   }, [onInsertTranscript, onSendTranscript]);
 
   const voiceActiveRef = useRef(false);
+  const processingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastRmsEmitRef = useRef(0);
+  const lastRmsValRef = useRef(0);
+
+  const clearProcessingTimer = useCallback(() => {
+    if (processingTimerRef.current) {
+      clearTimeout(processingTimerRef.current);
+      processingTimerRef.current = null;
+    }
+  }, []);
+
+  const safeStopNativeVoice = useCallback(() => {
+    voiceActiveRef.current = false;
+    try {
+      window.AndroidBridge?.stopVoiceInput?.();
+    } catch {
+      // Ignore native teardown error.
+    }
+  }, []);
+
   useEffect(() => {
     voiceActiveRef.current = voiceState === "listening";
   }, [voiceState]);
@@ -43,15 +63,12 @@ export function useVoiceSession({
   useEffect(() => {
     return () => {
       if (orbPressTimerRef.current) clearTimeout(orbPressTimerRef.current);
+      clearProcessingTimer();
       if (voiceActiveRef.current) {
-        try {
-          window.AndroidBridge?.stopVoiceInput?.();
-        } catch {
-          // Ignore native teardown error on unmount.
-        }
+        safeStopNativeVoice();
       }
     };
-  }, []);
+  }, [clearProcessingTimer, safeStopNativeVoice]);
 
   useEffect(() => {
     const syncVoiceTranscript = (committed: string, partial: string) => {
@@ -61,10 +78,13 @@ export function useVoiceSession({
     };
 
     const resetVoiceUi = () => {
+      clearProcessingTimer();
+      voiceActiveRef.current = false;
       voiceActionRef.current = "edit";
       setVoiceState("idle");
       setVoiceMode("idle");
       setVoiceSurface(null);
+      lastRmsValRef.current = 0;
       setVoiceRms(0);
       voiceCommittedRef.current = "";
       voiceTranscriptRef.current = "";
@@ -76,14 +96,19 @@ export function useVoiceSession({
       const state = detail?.state || "";
       const text = (detail?.text || "").trim();
       if (state === "listening") {
+        clearProcessingTimer();
+        voiceActiveRef.current = true;
         setVoiceState("listening");
         setVoiceMode("listening");
+        lastRmsValRef.current = 0;
         setVoiceRms(0);
       } else if (state === "partial") {
+        clearProcessingTimer();
         setVoiceState("listening");
         setVoiceMode("listening");
         syncVoiceTranscript(voiceCommittedRef.current, text);
       } else if (state === "segment") {
+        clearProcessingTimer();
         setVoiceState("listening");
         setVoiceMode("listening");
         if (text) {
@@ -93,6 +118,7 @@ export function useVoiceSession({
           syncVoiceTranscript(voiceCommittedRef.current, "");
         }
       } else if (state === "final") {
+        clearProcessingTimer();
         if (voiceActionRef.current === "cancel") {
           resetVoiceUi();
         } else if (text) {
@@ -110,23 +136,39 @@ export function useVoiceSession({
       } else if (state === "cancelled") {
         resetVoiceUi();
       } else if (state === "ended") {
+        voiceActiveRef.current = false;
         setVoiceState("idle");
+        lastRmsValRef.current = 0;
         setVoiceRms(0);
         const shouldResetIdle =
           voiceActionRef.current === "cancel" || !voiceTranscriptRef.current.trim();
         setVoiceMode((prev) =>
           shouldResetIdle ? "idle" : prev === "listening" ? "processing" : prev,
         );
+        clearProcessingTimer();
+        if (!shouldResetIdle) {
+          // Guard against stuck "Processing..." if Android never emits another terminal event.
+          processingTimerRef.current = setTimeout(() => {
+            processingTimerRef.current = null;
+            setVoiceMode((prev) => (prev === "processing" ? "idle" : prev));
+          }, 6000);
+        }
       }
     };
 
     const onVoiceRms = (event: Event) => {
+      const nowMs = performance.now();
+      if (nowMs - lastRmsEmitRef.current < 65) return;
       const level = (event as CustomEvent<{ level?: number }>).detail?.level;
-      const next =
+      const raw =
         typeof level === "number" && Number.isFinite(level)
           ? Math.max(0, Math.min(1, level))
           : 0;
-      setVoiceRms(next);
+      const quantized = Math.round(raw * 50) / 50;
+      if (quantized === lastRmsValRef.current) return;
+      lastRmsEmitRef.current = nowMs;
+      lastRmsValRef.current = quantized;
+      setVoiceRms(quantized);
     };
 
     window.addEventListener("daydesk:voice", onVoice);
@@ -135,17 +177,20 @@ export function useVoiceSession({
       window.removeEventListener("daydesk:voice", onVoice);
       window.removeEventListener("daydesk:voice-rms", onVoiceRms);
     };
-  }, []);
+  }, [clearProcessingTimer]);
 
   const startVoice = useCallback((surface: "orb" | "inline" = "orb") => {
     if (!window.AndroidBridge?.startVoiceInput) {
       toast.info("Voice input is available in the Android app.");
       return;
     }
+    clearProcessingTimer();
     voiceActionRef.current = "edit";
     voiceCommittedRef.current = "";
     voiceTranscriptRef.current = "";
+    voiceActiveRef.current = true;
     setVoiceTranscript("");
+    lastRmsValRef.current = 0;
     setVoiceRms(0);
     setVoiceMode("listening");
     setVoiceState("listening");
@@ -153,57 +198,64 @@ export function useVoiceSession({
     try {
       window.AndroidBridge.startVoiceInput();
     } catch {
+      voiceActiveRef.current = false;
       setVoiceState("idle");
       setVoiceMode("idle");
       setVoiceSurface(null);
       toast.error("Could not start voice input.");
     }
-  }, []);
+  }, [clearProcessingTimer]);
 
   const startVoiceInline = useCallback(() => {
     startVoice("inline");
   }, [startVoice]);
 
   const stopVoice = useCallback(() => {
+    clearProcessingTimer();
     voiceActionRef.current = "cancel";
-    window.AndroidBridge?.stopVoiceInput?.();
+    safeStopNativeVoice();
     setVoiceSurface(null);
     setVoiceState("idle");
     setVoiceMode("idle");
+    lastRmsValRef.current = 0;
     setVoiceRms(0);
     voiceCommittedRef.current = "";
     voiceTranscriptRef.current = "";
     setVoiceTranscript("");
-  }, []);
+  }, [clearProcessingTimer, safeStopNativeVoice]);
 
   const handleVoiceDone = useCallback(() => {
     const text = voiceTranscriptRef.current.trim();
+    clearProcessingTimer();
     voiceActionRef.current = "cancel";
-    window.AndroidBridge?.stopVoiceInput?.();
+    safeStopNativeVoice();
     setVoiceSurface(null);
     setVoiceState("idle");
     setVoiceMode("idle");
+    lastRmsValRef.current = 0;
     setVoiceRms(0);
     voiceCommittedRef.current = "";
     voiceTranscriptRef.current = "";
     setVoiceTranscript("");
     if (text) onInsertRef.current(text);
-  }, []);
+  }, [clearProcessingTimer, safeStopNativeVoice]);
 
   const handleVoiceSend = useCallback(() => {
     const text = voiceTranscriptRef.current.trim();
+    clearProcessingTimer();
     voiceActionRef.current = "cancel";
-    window.AndroidBridge?.stopVoiceInput?.();
+    safeStopNativeVoice();
     setVoiceSurface(null);
     setVoiceState("idle");
     setVoiceMode("idle");
+    lastRmsValRef.current = 0;
     setVoiceRms(0);
     voiceCommittedRef.current = "";
     voiceTranscriptRef.current = "";
     setVoiceTranscript("");
     if (!text) return;
     onSendRef.current(text);
-  }, []);
+  }, [clearProcessingTimer, safeStopNativeVoice]);
 
   const clearOrbPressTimer = useCallback(() => {
     if (orbPressTimerRef.current) {

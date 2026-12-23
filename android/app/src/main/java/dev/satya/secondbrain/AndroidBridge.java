@@ -1002,7 +1002,19 @@ public class AndroidBridge {
             while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
         }
         if (url.isEmpty() || url.length() > 300) return null;
-        if (!url.matches("^https?://\\S+$")) return null;
+        if (!url.matches("^https://\\S+$")) return null;
+        try {
+            java.net.URI parsed = new java.net.URI(url);
+            String host = parsed.getHost();
+            if (host == null || host.trim().isEmpty()) return null;
+            String lower = host.toLowerCase(Locale.US);
+            if ("localhost".equals(lower) || "0.0.0.0".equals(lower) || "127.0.0.1".equals(lower)
+                    || "::1".equals(lower) || lower.startsWith("169.254.")) {
+                return null;
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
         return url;
     }
 
@@ -2525,13 +2537,21 @@ public class AndroidBridge {
 
     static JSONObject readOpenAiReply(BufferedReader reader, ChunkListener listener, String timezone, CancelCheck cancelCheck) throws Exception {
         StringBuilder raw = new StringBuilder();
+        StringBuilder nonSseHead = new StringBuilder();
         String finish = "";
         boolean sawDone = false;
+        boolean sawData = false;
         String line;
         while ((line = reader.readLine()) != null) {
             if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
             listener.progress();
-            if (!line.startsWith("data:")) continue;
+            if (!line.startsWith("data:")) {
+                if (!sawData && nonSseHead.length() < 1024 && !line.trim().isEmpty()) {
+                    nonSseHead.append(line.trim()).append(' ');
+                }
+                continue;
+            }
+            sawData = true;
             String data = line.substring(5).trim();
             if (data.isEmpty()) continue;
             if ("[DONE]".equals(data)) {
@@ -2543,6 +2563,14 @@ public class AndroidBridge {
         }
         if ("length".equals(finish)) throw new Exception("The plan exceeded the reply limit. Your message is still here; send fewer tasks at once.");
         if (!sawDone && !"stop".equals(finish)) {
+            if (!sawData && nonSseHead.length() > 0) {
+                try {
+                    JSONObject body = new JSONObject(nonSseHead.toString().trim());
+                    JSONObject err = body.optJSONObject("error");
+                    String msg = err != null ? err.optString("message", "") : body.optString("error", "");
+                    if (!msg.isEmpty()) throw new Exception(msg);
+                } catch (org.json.JSONException ignored) { }
+            }
             throw new Exception("The reply was interrupted. Please try again.");
         }
         return parseModelJson(raw.toString(), timezone);

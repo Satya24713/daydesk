@@ -200,10 +200,14 @@ export function shiftDay(date: string, delta: number) {
     .toISOString()
     .slice(0, 10);
 }
-export function daysInRange(range: DateRange) {
+export function rangeDayCount(range: DateRange): number {
   const days =
     Math.round((Date.parse(range.end) - Date.parse(range.start)) / DAY) + 1;
-  if (!Number.isFinite(days) || days < 1 || days > 3660) return [];
+  return Number.isFinite(days) && days >= 1 && days <= 3660 ? days : 0;
+}
+export function daysInRange(range: DateRange) {
+  const days = rangeDayCount(range);
+  if (!days) return [];
   return Array.from({ length: days }, (_, i) => shiftDay(range.start, i));
 }
 export function trackingRange(
@@ -235,7 +239,7 @@ export function trackingRange(
   };
 }
 export function previousRange(range: DateRange) {
-  const length = daysInRange(range).length;
+  const length = rangeDayCount(range);
   return {
     start: shiftDay(range.start, -length),
     end: shiftDay(range.start, -1),
@@ -253,7 +257,7 @@ export function comparisonRange(range: DateRange, elapsed: DateRange) {
     trackingRange("month", range.start).end === range.end
   )
     prior = trackingRange("month", shiftDay(range.start, -1));
-  const length = daysInRange(elapsed).length;
+  const length = rangeDayCount(elapsed);
   if (!length) return { start: prior.start, end: shiftDay(prior.start, -1) };
   const end = shiftDay(prior.start, length - 1);
   return { start: prior.start, end: end < prior.end ? end : prior.end };
@@ -271,11 +275,15 @@ export function entriesInRange(
 function longestRun(keys: string[]) {
   let longest = 0,
     current = 0,
-    previous = "";
+    prevEpochDay = Number.NaN;
   for (const key of [...new Set(keys)].sort()) {
-    current = previous && key === shiftDay(previous, 1) ? current + 1 : 1;
-    longest = Math.max(longest, current);
-    previous = key;
+    const epochDay = Math.round(Date.parse(`${key}T12:00:00Z`) / DAY);
+    current =
+      Number.isFinite(prevEpochDay) && epochDay === prevEpochDay + 1
+        ? current + 1
+        : 1;
+    if (current > longest) longest = current;
+    prevEpochDay = epochDay;
   }
   return longest;
 }

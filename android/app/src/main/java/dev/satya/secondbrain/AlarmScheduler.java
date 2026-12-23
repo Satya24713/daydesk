@@ -167,7 +167,12 @@ public final class AlarmScheduler {
             cancelAutomation(ctx, auto.id);
             return;
         }
-        long nextTrigger = computeNextOccurrenceMillis(auto.timeHhmm, auto.daysJson, TimeZone.getDefault());
+        TimeZone userTz = TimeZone.getDefault();
+        try {
+            userTz = WidgetUpdater.getUserTimeZone(
+                    DatabaseHelper.getInstance(ctx.getApplicationContext()).getReadableDatabase());
+        } catch (Exception ignored) { }
+        long nextTrigger = computeNextOccurrenceMillis(auto.timeHhmm, auto.daysJson, userTz);
         if (nextTrigger <= System.currentTimeMillis()) {
             cancelAutomation(ctx, auto.id);
             return;

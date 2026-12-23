@@ -249,14 +249,16 @@ function avg(values: number[]): number {
 
 function findBestCorrelationInsight(
   metrics: Metric[],
-  entries: MetricEntry[],
+  entriesByMetric: Map<string, MetricEntry[]>,
   tasks: Task[],
   days: string[],
   tz: string,
 ): TrackerInsight | null {
   const metricMaps = new Map<string, Map<string, number>>();
   for (const m of metrics) {
-    const map = dailyValuesByDay(m, entries, days, tz);
+    const mEntries = entriesByMetric.get(m.id);
+    if (!mEntries?.length) continue;
+    const map = dailyValuesByDay(m, mEntries, days, tz);
     if (map.size >= 3) metricMaps.set(m.id, map);
   }
   if (!metricMaps.size) return null;
@@ -371,10 +373,24 @@ export function computeTrackerInsights(
   const todayRange = { start: today, end: today };
   const days14 = Array.from({ length: 14 }, (_, i) => shiftDay(today, -(13 - i)));
 
-  // 1) Highest active streak (>= 2 days/periods)
+  // Single O(E) pass to bucket entries by metric_id, avoiding O(M * E) scans.
+  const entriesByMetric = new Map<string, MetricEntry[]>();
+  for (const entry of entries) {
+    let bucket = entriesByMetric.get(entry.metric_id);
+    if (!bucket) {
+      bucket = [];
+      entriesByMetric.set(entry.metric_id, bucket);
+    }
+    bucket.push(entry);
+  }
+
+  // Compute metricStats once per metric and reuse across streak + goal progress passes.
+  const statsByMetric = new Map<string, ReturnType<typeof metricStats>>();
   let bestStreak: { metric: Metric; streak: number } | null = null;
   for (const m of metrics) {
-    const s = metricStats(m, entries, todayRange, zone, now);
+    const mEntries = entriesByMetric.get(m.id) ?? [];
+    const s = metricStats(m, mEntries, todayRange, zone, now);
+    statsByMetric.set(m.id, s);
     if (s.streak >= 2 && (!bestStreak || s.streak > bestStreak.streak)) {
       bestStreak = { metric: m, streak: s.streak };
     }
@@ -391,7 +407,7 @@ export function computeTrackerInsights(
   const progressCandidates: { priority: number; insight: TrackerInsight }[] = [];
   for (const m of metrics) {
     if (m.frequency !== "daily" || m.goal === null || m.goal <= 0) continue;
-    const s = metricStats(m, entries, todayRange, zone, now);
+    const s = statsByMetric.get(m.id)!;
     const unit = metricUnit(m);
     const unitSuffix = unit ? ` ${unit}` : "";
     if (m.type === "yes_no") {
@@ -449,7 +465,7 @@ export function computeTrackerInsights(
   // 3) Cross-metric / task correlation (strictly gated on >= 3 overlapping days)
   const correlationInsight = findBestCorrelationInsight(
     metrics,
-    entries,
+    entriesByMetric,
     tasks,
     days14,
     zone,

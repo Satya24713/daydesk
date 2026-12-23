@@ -5,6 +5,21 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.1] - 2026-12-23
+
+**Stability, security, and performance hardening across Android backup/search, voice sessions, tracking insights, and UI overlays.**
+
+### Changed
+- **Workspace overlays**: Wrap lazy-loaded editors and sheets (`TaskEditor`, `SearchSheet`, `EntryEditor`, `JournalEditor`, `SettingsSheet`, `AppTourSheet`, `VoiceOrbOverlay`) in `PanelErrorBoundary` and compute search tag counts in a single `Map` pass.
+- **Performance**: Bucket tracker entries and cache per-metric stats in `proactive-insights`, reuse `Int32Array` scratch buffers for fuzzy search distance checks, and count date ranges without allocating intermediate arrays in `tracking`.
+- **Voice session updates**: Throttle and quantize voice RMS meter updates to reduce re-renders.
+
+### Fixed
+- **Backup & restore safety**: Validate `memories` and `automations` tables on SQLite restore, swap staged DB files with rollback verification and `fsync`, reject duplicate/size-mismatched ZIP entries, and strip unsafe prototype keys (`__proto__`, `constructor`, `prototype`) from backups and action snapshots.
+- **Search & FTS reliability**: Wrap FTS migration in a transaction, verify all FTS triggers on open, rank FTS5 hits with `bm25()` (with FTS4 fallback), preserve match order, and escape `%`, `_`, and `\` wildcards in `LIKE` fallback queries.
+- **Android bridge & scheduling**: Restrict custom URLs to HTTPS non-local hosts, surface JSON error messages from non-SSE OpenAI-compatible responses, schedule automations using the user's configured timezone, and prevent notification ID/`PendingIntent` collisions with `Math.floorMod` and bit-masked request codes.
+- **Voice, streaming & state guards**: Prevent stuck voice "Processing..." states with a 6-second fallback timer and safe native stop handling, cancel pending animation frames when streamed chat text shrinks, guard tracker refreshes against unmount/out-of-order responses, revoke only `blob:` preview URLs, retry snapshot `localStorage` writes on quota errors, defensively clone automations cache entries, and validate finite parsed dates in schemas.
+
 ## [2.6.0] - 2026-12-23
 
 **Production Security Hardening, Singleton SQLite Concurrency, DSA & Streaming Optimization, and UI Reliability.**

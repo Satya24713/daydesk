@@ -520,15 +520,17 @@ export default function Workspace() {
     () => groupUpcomingTasks({ tasks: upcomingVisibleTasks, tz, today }),
     [upcomingVisibleTasks, tz, today],
   );
-  const searchTagItems = useMemo(
-    () =>
-      tags.map((name) => ({
-        id: name,
-        name,
-        count: tasks.filter((t) => t.tag === name).length,
-      })),
-    [tags, tasks],
-  );
+  const searchTagItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of tasks) {
+      if (t.tag) counts.set(t.tag, (counts.get(t.tag) ?? 0) + 1);
+    }
+    return tags.map((name) => ({
+      id: name,
+      name,
+      count: counts.get(name) ?? 0,
+    }));
+  }, [tags, tasks]);
 
   const ritualMode = getDailyRitualMode(now, tz);
   const ritualDismissKey = `daydesk_ritual_dismissed_${today}_${ritualMode}`;
@@ -1265,7 +1267,9 @@ export default function Workspace() {
       setThinkingByMessageId({});
       setAttachedMemories([]);
       setAttachedImages((prev) => {
-        prev.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+        prev.forEach((img) => {
+          if (img.previewUrl.startsWith("blob:")) URL.revokeObjectURL(img.previewUrl);
+        });
         return [];
       });
       clearSnapshotStore();
@@ -2279,45 +2283,49 @@ export default function Workspace() {
         ))}
       </nav>
       {editing !== undefined && (
-        <Suspense fallback={null}>
-          <TaskEditor
-            key={editing?.id ?? "new"}
-            task={editing}
-            tags={tags}
-            metrics={metrics}
-            timezone={tz}
-            defaultDate={view === "today" ? new Date().toISOString() : ""}
-            onClose={() => setEditing(undefined)}
-            onSaved={saved}
-          />
-        </Suspense>
+        <PanelErrorBoundary panelName="Task Editor">
+          <Suspense fallback={null}>
+            <TaskEditor
+              key={editing?.id ?? "new"}
+              task={editing}
+              tags={tags}
+              metrics={metrics}
+              timezone={tz}
+              defaultDate={view === "today" ? new Date().toISOString() : ""}
+              onClose={() => setEditing(undefined)}
+              onSaved={saved}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
       {searchOpen && (
-        <Suspense fallback={null}>
-          <SearchSheet
-            open={searchOpen}
-            initialScope={searchInitialScope}
-            tasks={tasks}
-            journal={journal}
-            tags={tags}
-            tagItems={searchTagItems}
-            timezone={tz}
-            now={now}
-            onClose={() => {
-              setSearchOpen(false);
-              setSearchInitialScope("all");
-            }}
-            onSelectTask={(t) => setEditing(t)}
-            onSelectNote={(note) => {
-              setView("journal");
-              setJournalEditing(note);
-            }}
-            onSelectTag={(selectedTag) => {
-              setTag(selectedTag);
-              if (view === "journal" || view === "tracker") setView("today");
-            }}
-          />
-        </Suspense>
+        <PanelErrorBoundary panelName="Search">
+          <Suspense fallback={null}>
+            <SearchSheet
+              open={searchOpen}
+              initialScope={searchInitialScope}
+              tasks={tasks}
+              journal={journal}
+              tags={tags}
+              tagItems={searchTagItems}
+              timezone={tz}
+              now={now}
+              onClose={() => {
+                setSearchOpen(false);
+                setSearchInitialScope("all");
+              }}
+              onSelectTask={(t) => setEditing(t)}
+              onSelectNote={(note) => {
+                setView("journal");
+                setJournalEditing(note);
+              }}
+              onSelectTag={(selectedTag) => {
+                setTag(selectedTag);
+                if (view === "journal" || view === "tracker") setView("today");
+              }}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
       {logMetric && (() => {
         const liveMetric =
@@ -2330,77 +2338,87 @@ export default function Workspace() {
             Date.parse(entryTimestamp(b)) - Date.parse(entryTimestamp(a)),
         )[0];
         return (
-          <EntryEditor
-            key={liveMetric.id}
-            metric={liveMetric}
-            entry={null}
-            timezone={tz}
-            currentValue={
-              liveMetric.frequency !== "daily"
-                ? (liveStats.goalValue ?? liveStats.value ?? null)
-                : (liveStats.value ?? null)
-            }
-            targetValue={liveStats.target ?? liveMetric.goal ?? null}
-            lastValue={latestEntry ? latestEntry.value : null}
-            onClose={() => setLogMetric(null)}
-            onSaved={saved}
-          />
+          <PanelErrorBoundary panelName="Entry Editor">
+            <EntryEditor
+              key={liveMetric.id}
+              metric={liveMetric}
+              entry={null}
+              timezone={tz}
+              currentValue={
+                liveMetric.frequency !== "daily"
+                  ? (liveStats.goalValue ?? liveStats.value ?? null)
+                  : (liveStats.value ?? null)
+              }
+              targetValue={liveStats.target ?? liveMetric.goal ?? null}
+              lastValue={latestEntry ? latestEntry.value : null}
+              onClose={() => setLogMetric(null)}
+              onSaved={saved}
+            />
+          </PanelErrorBoundary>
         );
       })()}
       {journalEditing && (
-        <Suspense fallback={null}>
-          <JournalEditor
-            key={journalEditing.id}
-            entry={journalEditing}
-            onClose={() => setJournalEditing(null)}
-            onSaved={saved}
-            onJournalUpdated={handleJournalUpdated}
-            onJournalDeleted={handleJournalDeleted}
-          />
-        </Suspense>
+        <PanelErrorBoundary panelName="Journal Editor">
+          <Suspense fallback={null}>
+            <JournalEditor
+              key={journalEditing.id}
+              entry={journalEditing}
+              onClose={() => setJournalEditing(null)}
+              onSaved={saved}
+              onJournalUpdated={handleJournalUpdated}
+              onJournalDeleted={handleJournalDeleted}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
       {settings && data && (
-        <Suspense fallback={null}>
-          <SettingsSheet
-            data={data}
-            models={aiModels}
-            selectedModel={selectedModel}
-            onSelectModel={handleSelectModel}
-            initialTab={settingsInitialTab}
-            onClose={() => {
-              setSettings(false);
-              setSettingsInitialTab("memories");
-            }}
-            onOpenTour={() => setTourOpen(true)}
-            onSaved={saved}
-            onChange={load}
-          />
-        </Suspense>
+        <PanelErrorBoundary panelName="Settings">
+          <Suspense fallback={null}>
+            <SettingsSheet
+              data={data}
+              models={aiModels}
+              selectedModel={selectedModel}
+              onSelectModel={handleSelectModel}
+              initialTab={settingsInitialTab}
+              onClose={() => {
+                setSettings(false);
+                setSettingsInitialTab("memories");
+              }}
+              onOpenTour={() => setTourOpen(true)}
+              onSaved={saved}
+              onChange={load}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
       {tourOpen && (
-        <Suspense fallback={null}>
-          <AppTourSheet
-            onClose={closeTour}
-            onSetupApiKey={() => {
-              closeTour();
-              setSettingsInitialTab("model");
-              setSettings(true);
-            }}
-          />
-        </Suspense>
+        <PanelErrorBoundary panelName="App Tour">
+          <Suspense fallback={null}>
+            <AppTourSheet
+              onClose={closeTour}
+              onSetupApiKey={() => {
+                closeTour();
+                setSettingsInitialTab("model");
+                setSettings(true);
+              }}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
       {voice.voiceSurface === "orb" && (
-        <Suspense fallback={null}>
-          <VoiceOrbOverlay
-            open={voice.voiceSurface === "orb"}
-            mode={voice.voiceMode}
-            transcript={voice.voiceTranscript}
-            rms={voice.voiceRms}
-            onCancel={voice.stopVoice}
-            onDone={voice.handleVoiceDone}
-            onSend={voice.handleVoiceSend}
-          />
-        </Suspense>
+        <PanelErrorBoundary panelName="Voice">
+          <Suspense fallback={null}>
+            <VoiceOrbOverlay
+              open={voice.voiceSurface === "orb"}
+              mode={voice.voiceMode}
+              transcript={voice.voiceTranscript}
+              rms={voice.voiceRms}
+              onCancel={voice.stopVoice}
+              onDone={voice.handleVoiceDone}
+              onSend={voice.handleVoiceSend}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
     </div>
   );
