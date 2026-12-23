@@ -108,4 +108,9 @@ export type AppData = {
   openAiConfigured?: boolean;
   aiBaseUrl?: string;
   keyStorageReady: boolean;
+  windowMeta?: {
+    archivedTaskCount: number;
+    totalJournalCount: number;
+    metricEntriesWindowDays: number;
+  };
 };

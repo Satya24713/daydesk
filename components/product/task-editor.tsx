@@ -16,6 +16,7 @@ import {
   SheetSelect,
 } from "@/components/ui/native-pickers";
 import { MOTION_DURATION } from "@/lib/motion";
+import { useSheetDrag } from "@/lib/use-sheet-drag";
 import { fromZonedInput, zonedInput } from "@/lib/dates";
 import { tagColors } from "@/lib/task-display";
 import type { Metric } from "@/lib/tracking";
@@ -72,6 +73,16 @@ export function TaskEditor({
   const [closing, setClosing] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tagWrapRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
+  const { handleProps } = useSheetDrag({
+    onClose,
+    sheetRef: modalRef,
+    backdropRef,
+    scrollRef: modalRef,
+    disabled: busy,
+    active: !closing,
+  });
 
   useEffect(() => {
     return () => {
@@ -166,6 +177,7 @@ export function TaskEditor({
 
   return (
     <div
+      ref={backdropRef}
       className={`capture-modal-backdrop ${closing ? "is-closing" : ""}`}
       role="dialog"
       aria-modal="true"
@@ -174,12 +186,19 @@ export function TaskEditor({
         if (e.target === e.currentTarget && !busy) requestClose();
       }}
     >
-      <div className={`capture-modal ${closing ? "is-closing" : ""}`}>
+      <div ref={modalRef} className={`capture-modal ${closing ? "is-closing" : ""}`}>
+        <div
+          {...handleProps}
+          className="mx-auto mt-2.5 flex justify-center sm:hidden"
+          aria-hidden="true"
+        >
+          <span className="h-1 w-9 rounded-full bg-[#dce0e7]" />
+        </div>
         <h2 id="captureModalTitle" className="sr-only">
           {task ? "Task details" : "New task"}
         </h2>
         <form onSubmit={save} autoComplete="off">
-          <div className="cm-head">
+          <div className="cm-head" {...handleProps}>
             <div role="radiogroup" aria-label="Type" className="cm-type-group">
               <button
                 type="button"

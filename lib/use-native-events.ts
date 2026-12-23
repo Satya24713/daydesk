@@ -15,6 +15,7 @@ interface UseNativeEventsOptions {
   setPrompt: (value: string) => void;
   setAiOpen: (open: boolean) => void;
   focusPromptSoon: (delayMs: number) => void;
+  onDeepLink?: () => void;
 }
 
 export function useNativeEvents({
@@ -28,14 +29,20 @@ export function useNativeEvents({
   setPrompt,
   setAiOpen,
   focusPromptSoon,
+  onDeepLink,
 }: UseNativeEventsOptions) {
   const pendingLogMetricIdRef = useRef<string | null>(null);
   const metricsRef = useRef<Metric[]>(metrics);
   const startVoiceRef = useRef(startVoice);
+  const onDeepLinkRef = useRef(onDeepLink);
 
   useEffect(() => {
     startVoiceRef.current = startVoice;
   }, [startVoice]);
+
+  useEffect(() => {
+    onDeepLinkRef.current = onDeepLink;
+  }, [onDeepLink]);
 
   useEffect(() => {
     metricsRef.current = metrics;
@@ -52,6 +59,7 @@ export function useNativeEvents({
     const openSharedText = (raw: string | null | undefined) => {
       const sharedText = raw?.trim();
       if (!sharedText) return;
+      onDeepLinkRef.current?.();
       const prefill = `Turn this shared note into a task, journal entry, or tracker log:\n\n${sharedText}`;
       setPrompt(prefill);
       setAiOpen(true);
@@ -61,6 +69,7 @@ export function useNativeEvents({
     const handleWidgetAction = (raw: string | null | undefined) => {
       const trimmed = raw?.trim();
       if (!trimmed) return;
+      onDeepLinkRef.current?.();
       let action = trimmed;
       let metricId = "";
       if (trimmed.startsWith("{")) {

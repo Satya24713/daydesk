@@ -35,33 +35,7 @@
   font-display: swap;
   src: url("/fonts/instrument-serif-latin-400-normal.woff2") format("woff2");
 }
-:root {
-  color-scheme: light;
-  --background: #f7f7f5;
-  --foreground: #111827;
-  --card: #fff;
-  --card-foreground: #252832;
-  --popover: #fff;
-  --popover-foreground: #252832;
-  --primary: #2563eb;
-  --primary-foreground: #fff;
-  --secondary: #f4f5f7;
-  --secondary-foreground: #3c4351;
-  --muted: #f5f6f8;
-  --muted-foreground: #68717e;
-  --accent: #edf0fc;
-  --accent-foreground: #294cdd;
-  --destructive: #b23b42;
-  --border: #e6e8ed;
-  --input: #dce0e7;
-  --ring: #294cdd;
-  --radius: 0.75rem;
-  --canvas: #f7f7f5;
-  --sidebar: #f8fafc;
-  --blue-soft: #eff4fe;
-  --font-sans: Inter, Arial, sans-serif;
-  --font-display: "Instrument Serif", Georgia, serif;
-}
+/* :root tokens centralized in app/tokens.css */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

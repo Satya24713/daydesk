@@ -1,6 +1,5 @@
 "use client";
 import {
-  memo,
   useState,
   useEffect,
   useCallback,
@@ -11,20 +10,9 @@ import {
   type FormEvent,
 } from "react";
 import {
-  Sun,
-  Moon,
-  CalendarDays,
-  ChartNoAxesCombined,
-  BookOpen,
-  Plus,
-  Search,
-  Settings,
   Sparkles,
-  ArrowUpRight,
-  ChevronRight,
   RefreshCw,
   X,
-  SlidersHorizontal,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
 import {
@@ -36,23 +24,12 @@ import {
 import { haptic, initGlobalHaptics } from "@/lib/haptics";
 import { StreamChannel } from "@/lib/stream-channel";
 import { createLatestRequest } from "@/lib/request-order";
-import { dayKey, formatDue, fromZonedInput, safeTimeZone } from "@/lib/dates";
+import { dayKey, safeTimeZone } from "@/lib/dates";
 import { safeMessages } from "@/lib/assistant-contract";
 import type { AppData, Task, Journal, Message } from "@/lib/types";
 import { getLinkedTrackerId } from "@/lib/task-tracker-links";
-import { TaskRow } from "./product/task-row";
-import { SwipeableTaskRow } from "./ui/swipeable-task-row";
 import "@/app/tracker.css";
 import "@/app/journal.css";
-import {
-  JOURNAL_MOODS,
-  attachJournalMood,
-  type JournalMood,
-} from "./product/journal-mood";
-import {
-  JournalReaderOverlay,
-  splitJournalEntry,
-} from "./product/journal-reader";
 import { Reminders } from "./product/reminders";
 import {
   entryTimestamp,
@@ -62,12 +39,10 @@ import {
   trackingRange,
   type Metric,
 } from "@/lib/tracking";
-import { QuickHabitsStrip } from "./product/quick-habits-strip";
 import { buildRitualPrompt, getDailyRitualMode } from "@/lib/proactive-insights";
 import { EntryEditor } from "./product/tracker-entry-editor";
-import { AnimatedNumber } from "./product/animated-number";
 import type { AttachedImage } from "./product/chat-drawer";
-import { Empty, Reveal } from "./product/primitives";
+import { Reveal } from "./product/primitives";
 import { MOTION_DURATION } from "@/lib/motion";
 import {
   buildActionSnapshots,
@@ -88,18 +63,23 @@ import {
   createBusyLock,
   createLoadedTracker,
   filterAndSortTasks,
-  filterJournalEntries,
   filterUpcomingTasks,
   groupTodayTasks,
   groupUpcomingTasks,
   loadSavedModel,
   type Horizon,
-  type TodayGroup,
-  type UpcomingGroup,
   type View,
 } from "@/lib/workspace-helpers";
 import { useVoiceSession } from "@/lib/use-voice-session";
 import { useNativeEvents } from "@/lib/use-native-events";
+import { prefetchAutomationsAndNotifications } from "@/lib/automations-cache";
+import type { SearchScope } from "@/lib/search-index";
+import { LaunchSplash } from "./ui/launch-splash";
+import { WORKSPACE_NAV } from "./views/view-types";
+import { WorkspaceSidebar } from "./views/workspace-sidebar";
+import { UpcomingView } from "./views/upcoming-view";
+import { JournalView } from "./views/journal-view";
+import { TodayView } from "./views/today-view";
 
 const EMPTY_TASKS: Task[] = [];
 const EMPTY_METRICS: Metric[] = [];
@@ -139,1332 +119,22 @@ const AppTourSheet = lazy(() =>
   })),
 );
 
-const nav = [
-  { id: "today" as View, label: "Today", icon: Sun },
-  { id: "upcoming" as View, label: "Upcoming", icon: CalendarDays },
-  { id: "tracker" as View, label: "Tracker", icon: ChartNoAxesCombined },
-  { id: "journal" as View, label: "Journal", icon: BookOpen },
-];
-
-type TagColorStyle = Record<string, string>;
-
-const WorkspaceSidebar = memo(function WorkspaceSidebar({
-  view,
-  pending,
-  metricsCount,
-  tags,
-  tag,
-  tagColorMap,
-  pendingTagCounts,
-  aiOpen,
-  aiBusy,
-  profileName,
-  memoriesCount,
-  onOpenSearch,
-  onChangeView,
-  onSelectTag,
-  onOpenAi,
-  onOpenSettings,
-}: {
-  view: View;
-  pending: number;
-  metricsCount: number;
-  tags: string[];
-  tag: string;
-  tagColorMap: Map<string, TagColorStyle>;
-  pendingTagCounts: Map<string, number>;
-  aiOpen: boolean;
-  aiBusy: boolean;
-  profileName: string;
-  memoriesCount: number;
-  onOpenSearch: () => void;
-  onChangeView: (v: View) => void;
-  onSelectTag: (t: string) => void;
-  onOpenAi: () => void;
-  onOpenSettings: () => void;
-}) {
-  return (
-    <aside className="sidebar" aria-label="Workspace navigation">
-      <button type="button" className="sb-search" onClick={onOpenSearch}>
-        <Search size={15} />
-        <span className="sb-search-text">Find or jump...</span>
-        <kbd className="sb-kbd">Ctrl K</kbd>
-      </button>
-
-      <nav className="sb-section" aria-label="Workspace">
-        <div className="sb-heading">
-          <span>Workspace</span>
-        </div>
-        {nav.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`sb-item ${view === item.id ? "is-active" : ""}`}
-            aria-current={view === item.id ? "page" : undefined}
-            onClick={() => onChangeView(item.id)}
-          >
-            <item.icon size={16} />
-            <span className="sb-item-label">{item.label}</span>
-            {item.id === "today" && pending > 0 && (
-              <span className="sb-badge">{pending}</span>
-            )}
-            {item.id === "tracker" && (
-              <span className="sb-count">{metricsCount}</span>
-            )}
-          </button>
-        ))}
-      </nav>
-
-      <nav className="sb-section" aria-label="Tags">
-        <div className="sb-heading">
-          <span>Tags</span>
-          <span>#</span>
-        </div>
-        {tags.length ? (
-          tags.map((t) => {
-            const colors = tagColorMap.get(t);
-            return (
-              <button
-                key={t}
-                type="button"
-                className={`sb-item ${tag === t ? "is-active" : ""}`}
-                onClick={() => onSelectTag(t)}
-              >
-                <span
-                  className="sb-dot"
-                  style={{ background: colors?.["--tag-color"] || "#0d9488" }}
-                  aria-hidden="true"
-                />
-                <span className="sb-item-label">{t}</span>
-                <span className="sb-count">{pendingTagCounts.get(t) || 0}</span>
-              </button>
-            );
-          })
-        ) : (
-          <p className="sb-empty-tags">Make your own as you go.</p>
-        )}
-      </nav>
-
-      <div className="sb-footer">
-        <button
-          type="button"
-          className="sb-ai-btn"
-          data-ai-open={aiOpen ? "true" : undefined}
-          data-ai-busy={aiBusy ? "true" : undefined}
-          onClick={onOpenAi}
-        >
-          <Sparkles size={16} />
-          <span>AI companion</span>
-        </button>
-
-        <button
-          type="button"
-          className="sb-profile-btn"
-          aria-label="Open Workspace & Memories settings"
-          onClick={onOpenSettings}
-        >
-          <span className="sb-avatar">
-            {profileName ? profileName.slice(0, 1).toUpperCase() : "S"}
-          </span>
-          <span className="sb-profile-meta">
-            <span className="sb-profile-name">
-              {profileName || "Your workspace"}
-            </span>
-            <span className="sb-profile-sub">
-              {memoriesCount} {memoriesCount === 1 ? "memory" : "memories"} ·
-              Settings
-            </span>
-          </span>
-          <Settings className="sb-gear" size={16} />
-        </button>
-      </div>
-    </aside>
-  );
-});
-
-const UpcomingView = memo(function UpcomingView({
-  recovery,
-  tasks,
-  upcomingVisibleTasks,
-  upcomingGroups,
-  horizon,
-  horizonDir,
-  calendarDate,
-  tag,
-  tags,
-  tagColorMap,
-  pendingTagCounts,
-  sort,
-  tz,
-  today,
-  now,
-  busyIds,
-  onOpenSearch,
-  onOpenSettings,
-  onSelectHorizon,
-  onSetCalendarDate,
-  onSetTag,
-  onCycleSort,
-  onToggleTask,
-  onSnoozeTask,
-  onEditTask,
-}: {
-  recovery: boolean;
-  tasks: Task[];
-  upcomingVisibleTasks: Task[];
-  upcomingGroups: UpcomingGroup[];
-  horizon: Horizon;
-  horizonDir: "left" | "right";
-  calendarDate: string;
-  tag: string;
-  tags: string[];
-  tagColorMap: Map<string, TagColorStyle>;
-  pendingTagCounts: Map<string, number>;
-  sort: string;
-  tz: string;
-  today: string;
-  now: Date;
-  busyIds: Set<string>;
-  onOpenSearch: () => void;
-  onOpenSettings: () => void;
-  onSelectHorizon: (id: Horizon) => void;
-  onSetCalendarDate: (d: string) => void;
-  onSetTag: (t: string) => void;
-  onCycleSort: () => void;
-  onToggleTask: (task: Task) => void;
-  onSnoozeTask: (task: Task) => void;
-  onEditTask: (task: Task) => void;
-}) {
-  const [upCalOpen, setUpCalOpen] = useState(false);
-  const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
-  const upTagPopWrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!upTagMenuOpen) return;
-    const onOutside = (e: PointerEvent) => {
-      if (
-        upTagPopWrapRef.current &&
-        !upTagPopWrapRef.current.contains(e.target as Node)
-      ) {
-        setUpTagMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setUpTagMenuOpen(false);
-    };
-    document.addEventListener("pointerdown", onOutside);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", onOutside);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [upTagMenuOpen]);
-
-  const calendarTasks = useMemo(
-    () => (tag ? tasks.filter((task) => task.tag === tag) : tasks),
-    [tasks, tag],
-  );
-
-  return (
-    <section id="upcomingView" key="upcoming" className="view-enter">
-      <div className="up-shell up-shell--locked">
-        <div className="up-fixed-top">
-          {recovery && (
-            <p className="form-error" role="status" style={{ marginBottom: "14px" }}>
-              Chat history is temporarily hidden. Your saved data is intact.
-            </p>
-          )}
-          <header className="up-top-bar">
-            <div className="up-title-group">
-              <h1 className="up-page-title">Upcoming horizon</h1>
-              <span
-                className="up-count-badge"
-                aria-label="Remaining upcoming items"
-              >
-                {upcomingVisibleTasks.length}
-              </span>
-            </div>
-
-            <div className="top-header-actions">
-              <button
-                type="button"
-                className="top-mobile-btn"
-                aria-label="Search tasks"
-                onClick={() => {
-                  haptic("light");
-                  onOpenSearch();
-                }}
-              >
-                <Search size={17} />
-              </button>
-              <button
-                type="button"
-                className="top-mobile-btn"
-                aria-label="Settings"
-                onClick={() => {
-                  haptic("light");
-                  onOpenSettings();
-                }}
-              >
-                <Settings size={17} />
-              </button>
-            </div>
-          </header>
-
-          <div className="up-segmented" role="tablist" aria-label="Time horizon">
-            <span
-              className="up-seg-thumb"
-              aria-hidden="true"
-              style={{
-                width: `calc((100% - 6px) / ${HORIZONS.length})`,
-                transform: `translate3d(${HORIZONS.indexOf(horizon) * 100}%, 0, 0)`,
-              }}
-            />
-            {(
-              [
-                ["all", "All upcoming"],
-                ["7days", "Next 7 days"],
-                ["unscheduled", "Unscheduled"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                role="tab"
-                type="button"
-                className="up-seg-btn"
-                aria-selected={horizon === id}
-                aria-pressed={horizon === id}
-                onClick={() => {
-                  onSelectHorizon(id);
-                  if (id === "unscheduled") {
-                    setUpCalOpen(false);
-                    onSetCalendarDate("");
-                  }
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="up-utility-row">
-            <div className="up-utility-left">
-              {horizon !== "unscheduled" && (
-                <div className="up-split-pill">
-                  <button
-                    type="button"
-                    className={`up-util-btn up-util-icon-btn ${calendarDate ? "is-active-blue" : ""} ${upCalOpen ? "is-open" : ""}`}
-                    aria-label="Toggle calendar"
-                    title={
-                      calendarDate
-                        ? new Date(`${calendarDate}T12:00:00Z`).toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            timeZone: "UTC",
-                          })
-                        : new Intl.DateTimeFormat("en-US", {
-                            timeZone: tz,
-                            month: "short",
-                            year: "numeric",
-                          }).format(now)
-                    }
-                    aria-expanded={upCalOpen}
-                    onClick={() => {
-                      setUpCalOpen((v) => !v);
-                      setUpTagMenuOpen(false);
-                    }}
-                  >
-                    <CalendarDays size={15} />
-                  </button>
-                  {calendarDate && (
-                    <button
-                      type="button"
-                      className="up-util-clear is-active-blue"
-                      aria-label="Clear selected date"
-                      onClick={() => onSetCalendarDate("")}
-                    >
-                      <X size={12} />
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {tags.length > 0 && (
-                <div className="up-tag-pop-wrap" ref={upTagPopWrapRef}>
-                  <div className="up-split-pill">
-                    <button
-                      type="button"
-                      className={`up-util-btn ${tag ? "is-tagged" : ""} ${upTagMenuOpen ? "is-open" : ""}`}
-                      aria-expanded={upTagMenuOpen}
-                      aria-label="Filter by tag"
-                      style={
-                        tag
-                          ? {
-                              backgroundColor: tagColorMap.get(tag)?.["--tag-bg"],
-                              color: tagColorMap.get(tag)?.["--tag-color"],
-                              borderColor: tagColorMap.get(tag)?.["--tag-border"],
-                            }
-                          : undefined
-                      }
-                      onClick={() => {
-                        setUpTagMenuOpen((v) => !v);
-                      }}
-                    >
-                      {tag ? (
-                        <>
-                          <span
-                            className="up-tag-dot"
-                            style={{
-                              background:
-                                tagColorMap.get(tag)?.["--tag-color"] || "#0d9488",
-                            }}
-                          />
-                          <span>{tag}</span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="up-tag-cluster" aria-hidden="true">
-                            <span style={{ background: "#2E7D32" }} />
-                            <span style={{ background: "#B5382B" }} />
-                            <span style={{ background: "#2055A8" }} />
-                          </span>
-                          <span>Tags</span>
-                        </>
-                      )}
-                    </button>
-                    {tag && (
-                      <button
-                        type="button"
-                        className="up-util-clear"
-                        aria-label={`Clear ${tag} filter`}
-                        style={{
-                          backgroundColor: tagColorMap.get(tag)?.["--tag-bg"],
-                          color: tagColorMap.get(tag)?.["--tag-color"],
-                          borderColor: tagColorMap.get(tag)?.["--tag-border"],
-                        }}
-                        onClick={() => onSetTag("")}
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-
-                  {upTagMenuOpen && (
-                    <div
-                      className="up-tag-popover"
-                      role="dialog"
-                      aria-label="Filter by tag"
-                    >
-                      <div className="up-tag-pop-head">
-                        <span>Tags ({tags.length})</span>
-                        {tag && (
-                          <button
-                            type="button"
-                            className="up-clear-link"
-                            onClick={() => {
-                              onSetTag("");
-                              setUpTagMenuOpen(false);
-                            }}
-                          >
-                            Clear filter
-                          </button>
-                        )}
-                      </div>
-                      <div className="up-tag-pop-list">
-                        {tags.map((t) => {
-                          const colors = tagColorMap.get(t);
-                          const active = tag === t;
-                          const count = pendingTagCounts.get(t) || 0;
-                          return (
-                            <button
-                              key={t}
-                              type="button"
-                              className={`up-tag-pop-chip ${active ? "is-active" : ""}`}
-                              aria-pressed={active}
-                              style={
-                                active
-                                  ? {
-                                      backgroundColor: colors?.["--tag-bg"],
-                                      color: colors?.["--tag-color"],
-                                      borderColor: colors?.["--tag-border"],
-                                    }
-                                  : undefined
-                              }
-                              onClick={() => {
-                                onSetTag(active ? "" : t);
-                                setUpTagMenuOpen(false);
-                              }}
-                            >
-                              <span
-                                className="up-tag-dot"
-                                style={{
-                                  background:
-                                    colors?.["--tag-color"] || "#0d9488",
-                                }}
-                              />
-                              <span>{t}</span>
-                              {count > 0 && (
-                                <span className="up-tag-pop-count">{count}</span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="up-util-btn"
-              aria-label="Switch sort order"
-              onClick={onCycleSort}
-            >
-              <SlidersHorizontal size={13} />
-              <span>
-                {sort === "due"
-                  ? "By date"
-                  : sort === "priority"
-                    ? "By priority"
-                    : "Newest"}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="up-scroll-list">
-          {upCalOpen && horizon !== "unscheduled" && (
-            <div className="up-calendar-card" style={{ marginBottom: "14px" }}>
-              <Suspense fallback={null}>
-                <UpcomingCalendar
-                  tasks={calendarTasks}
-                  timezone={tz}
-                  today={today}
-                  selected={calendarDate}
-                  onSelect={(d) => {
-                    onSetCalendarDate(d);
-                    setUpTagMenuOpen(false);
-                  }}
-                />
-              </Suspense>
-            </div>
-          )}
-
-          <div
-            key={horizon}
-            className={`up-agenda-stream up-stream-enter-${horizonDir}`}
-            aria-live="polite"
-          >
-            {upcomingVisibleTasks.length ? (
-              upcomingGroups.map((group) => (
-                <section className="up-day-section" key={group.label}>
-                  <div className="up-day-header">
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "baseline",
-                        gap: "8px",
-                      }}
-                    >
-                      <h2 className="up-day-heading">{group.label}</h2>
-                      {group.relative && (
-                        <span
-                          style={{
-                            fontSize: "12px",
-                            fontWeight: 500,
-                            color: "#94948e",
-                          }}
-                        >
-                          · {group.relative}
-                        </span>
-                      )}
-                    </div>
-                    <span className="up-day-count">{group.items.length}</span>
-                  </div>
-                  <div className="up-day-list">
-                    {group.items.map((task) => (
-                      <SwipeableTaskRow
-                        key={task.id}
-                        done={!!task.done}
-                        disabled={busyIds.has(task.id)}
-                        onSwipeComplete={() => onToggleTask(task)}
-                        onSwipeSnooze={() => onSnoozeTask(task)}
-                      >
-                        <TaskRow
-                          task={task}
-                          tags={tags}
-                          timezone={tz}
-                          busy={busyIds.has(task.id)}
-                          onToggle={() => onToggleTask(task)}
-                          onEdit={() => onEditTask(task)}
-                        />
-                      </SwipeableTaskRow>
-                    ))}
-                  </div>
-                </section>
-              ))
-            ) : (
-              <Empty
-                icon={<CalendarDays size={24} />}
-                heading={
-                  tag
-                    ? "No matching tasks"
-                    : calendarDate
-                      ? "No tasks on this date"
-                      : "No upcoming tasks"
-                }
-              >
-                {tag
-                  ? "Try another search or clear your filter."
-                  : "Choose another date or add a task from Today."}
-              </Empty>
-            )}
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-});
-
-const JournalView = memo(function JournalView({
-  journal,
-  tz,
-  onOpenSettings,
-  onReflect,
-  onExtractActions,
-  onSaved,
-}: {
-  journal: Journal[];
-  tz: string;
-  onOpenSearch?: () => void;
-  onOpenSettings: () => void;
-  onReflect: (value: string) => void;
-  onExtractActions: (value: string) => void;
-  onEditEntry?: (entry: Journal) => void;
-  onSaved: (message: string) => Promise<void>;
-}) {
-  const [journalDraft, setJournalDraft] = useState("");
-  const [journalMood, setJournalMood] = useState<JournalMood | null>(null);
-  const [journalBusy, setJournalBusy] = useState(false);
-  const [journalFilter, setJournalFilter] = useState("");
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-
-  const filteredJournal = useMemo(
-    () => filterJournalEntries(journal, journalFilter),
-    [journal, journalFilter],
-  );
-
-  const activeEntry = useMemo(
-    () =>
-      activeEntryId ? journal.find((e) => e.id === activeEntryId) ?? null : null,
-    [journal, activeEntryId],
-  );
-
-  const dayGroups = useMemo(() => {
-    const todayIso = dayKey(new Date(), tz);
-    const yesterdayDate = new Date(Date.now() - 86400000);
-    const yesterdayIso = dayKey(yesterdayDate, tz);
-    const dayFmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz,
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    });
-    const yearFmt = new Intl.DateTimeFormat("en-US", {
-      timeZone: tz,
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-    const currentYear = todayIso.slice(0, 4);
-    const buckets = new Map<string, { label: string; items: Journal[] }>();
-
-    for (const entry of filteredJournal) {
-      const key = dayKey(entry.created_at, tz) || "other";
-      let bucket = buckets.get(key);
-      if (!bucket) {
-        let label = "Earlier";
-        if (key === todayIso) label = "Today";
-        else if (key === yesterdayIso) label = "Yesterday";
-        else if (key !== "other") {
-          const dt = new Date(entry.created_at);
-          if (Number.isFinite(dt.getTime())) {
-            label = key.slice(0, 4) === currentYear ? dayFmt.format(dt) : yearFmt.format(dt);
-          }
-        }
-        bucket = { label, items: [] };
-        buckets.set(key, bucket);
-      }
-      bucket.items.push(entry);
-    }
-    return Array.from(buckets.entries());
-  }, [filteredJournal, tz]);
-
-  const timeFmt = useMemo(
-    () =>
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: tz,
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-    [tz],
-  );
-
-  useEffect(() => {
-    const el = composerRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(220, Math.max(78, el.scrollHeight))}px`;
-  }, [journalDraft]);
-
-  useEffect(() => {
-    if (searchOpen) {
-      const t = window.setTimeout(() => searchInputRef.current?.focus(), 60);
-      return () => window.clearTimeout(t);
-    }
-  }, [searchOpen]);
-
-  async function saveJournal(e: FormEvent) {
-    e.preventDefault();
-    const trimmed = journalDraft.trim();
-    if (!trimmed || journalBusy) return;
-    setJournalBusy(true);
-    try {
-      const payload = attachJournalMood(trimmed, journalMood);
-      await api("journal", "POST", { body: payload });
-      setJournalDraft("");
-      setJournalMood(null);
-      await onSaved("Thought saved");
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setJournalBusy(false);
-    }
-  }
-
-  const hasFilter = journalFilter.trim().length > 0;
-  const canSave = journalDraft.trim().length > 0 && !journalBusy;
-
-  return (
-    <div className="jn-shell">
-      <header className="jn-header">
-        <div className="jn-header-row">
-          <h1 className="jn-page-title">Journal</h1>
-          <div className="jn-header-actions">
-            <button
-              type="button"
-              className="jn-icon-btn"
-              aria-label="Filter thoughts"
-              aria-expanded={searchOpen}
-              onClick={() => {
-                haptic("light");
-                setSearchOpen((v) => !v);
-              }}
-            >
-              <Search size={18} />
-              {hasFilter && <span className="jn-filter-dot" aria-hidden="true" />}
-            </button>
-            <button
-              type="button"
-              className="jn-icon-btn"
-              aria-label="Settings"
-              onClick={() => {
-                haptic("light");
-                onOpenSettings();
-              }}
-            >
-              <Settings size={18} />
-            </button>
-          </div>
-        </div>
-
-        <div className={`jn-search-drawer ${searchOpen ? "is-open" : ""}`}>
-          <div className="jn-search-drawer-inner">
-            <div className="jn-search-field">
-              <Search size={15} className="jn-search-icon" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="search"
-                className="jn-search-input"
-                value={journalFilter}
-                onChange={(e) => setJournalFilter(e.target.value)}
-                placeholder="Search thoughts or tags…"
-                aria-label="Filter thoughts"
-              />
-              {hasFilter && (
-                <button
-                  type="button"
-                  className="jn-search-clear"
-                  aria-label="Clear filter"
-                  onClick={() => {
-                    setJournalFilter("");
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <form className="jn-composer" onSubmit={saveJournal}>
-        <div className="jn-composer-body">
-          <textarea
-            ref={composerRef}
-            className="jn-input"
-            aria-label="Journal entry"
-            placeholder="What’s taking up space in your head?"
-            value={journalDraft}
-            onChange={(e) => setJournalDraft(e.target.value)}
-            maxLength={12000}
-            rows={3}
-          />
-          <div
-            className="jn-tag-row"
-            role="group"
-            aria-label="Mood or context tag"
-          >
-            {JOURNAL_MOODS.map((mood) => {
-              const active = journalMood === mood;
-              return (
-                <button
-                  key={mood}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() =>
-                    setJournalMood((cur) => (cur === mood ? null : mood))
-                  }
-                  className="jn-tag-pill"
-                >
-                  {active && <span className="jn-tag-dot" aria-hidden="true" />}
-                  <span>{mood}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        <div className="jn-composer-footer">
-          <p className="jn-reassurance">Just for you. No perfect words needed.</p>
-          <button
-            type="submit"
-            className={`jn-save-btn ${canSave ? "is-ready" : ""}`}
-            disabled={!canSave}
-          >
-            {journalBusy ? "Saving…" : "Save"}
-            <ArrowUpRight size={14} aria-hidden="true" />
-          </button>
-        </div>
-      </form>
-
-      <section className="jn-stream" aria-label="Your thoughts">
-        <div className="jn-stream-head">
-          <h2 className="jn-stream-title">
-            <span>Your thoughts</span>
-            <span className="jn-count">({filteredJournal.length})</span>
-          </h2>
-          {hasFilter && (
-            <button
-              type="button"
-              className="jn-reset-pill"
-              onClick={() => setJournalFilter("")}
-            >
-              <span>Clear filter</span>
-              <X size={12} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-
-        {dayGroups.length ? (
-          <div className="jn-groups">
-            {dayGroups.map(([key, group]) => (
-              <div className="jn-day-group" key={key}>
-                <h3 className="jn-day-label">{group.label}</h3>
-                <ul className="jn-day-sheet">
-                  {group.items.map((entry) => {
-                    const parsed = splitJournalEntry(entry.body);
-                    const dt = new Date(entry.created_at);
-                    const clock = Number.isFinite(dt.getTime())
-                      ? timeFmt.format(dt)
-                      : "";
-                    return (
-                      <li className="jn-row" key={entry.id}>
-                        <button
-                          type="button"
-                          className="jn-row-trigger"
-                          onClick={() => {
-                            haptic("light");
-                            setActiveEntryId(entry.id);
-                          }}
-                        >
-                          <div className="jn-row-main">
-                            <p className="jn-row-title">{parsed.title}</p>
-                            {parsed.preview && (
-                              <p className="jn-row-preview">{parsed.preview}</p>
-                            )}
-                            <div className="jn-row-meta">
-                              {clock && <span>{clock}</span>}
-                              {parsed.mood && (
-                                <>
-                                  {clock && (
-                                    <span className="jn-meta-sep" aria-hidden="true">
-                                      ·
-                                    </span>
-                                  )}
-                                  <span className="jn-meta-tag">{parsed.mood}</span>
-                                </>
-                              )}
-                              {entry.summary && (
-                                <>
-                                  {(clock || parsed.mood) && (
-                                    <span className="jn-meta-sep" aria-hidden="true">
-                                      ·
-                                    </span>
-                                  )}
-                                  <span className="jn-meta-ai" title="Has AI summary">
-                                    <Sparkles size={11.5} aria-hidden="true" />
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                          <ChevronRight
-                            size={16}
-                            className="jn-row-chevron"
-                            aria-hidden="true"
-                          />
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="jn-empty">
-            <div className="jn-empty-icon" aria-hidden="true">
-              <BookOpen size={22} />
-            </div>
-            <h3 className="jn-empty-title">
-              {hasFilter
-                ? "No matching thoughts"
-                : "A blank page, without the pressure."}
-            </h3>
-            <p className="jn-empty-copy">
-              {hasFilter
-                ? "Try a different search word or clear your filter."
-                : "A thought, a good moment, a messy brain dump. Start anywhere."}
-            </p>
-            {hasFilter && (
-              <button
-                type="button"
-                className="jn-text-link"
-                onClick={() => setJournalFilter("")}
-              >
-                Clear search
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-
-      {activeEntry && (
-        <JournalReaderOverlay
-          entry={activeEntry}
-          tz={tz}
-          onClose={() => setActiveEntryId(null)}
-          onSaved={onSaved}
-          onReflect={onReflect}
-          onExtractActions={onExtractActions}
-        />
-      )}
-    </div>
-  );
-});
-
-const TodayView = memo(function TodayView({
-  now,
-  tz,
-  pending,
-  completed,
-  todayTasksCount,
-  overdueCount,
-  progress,
-  pinnedMetrics,
-  ritualMode,
-  ritualDismissed,
-  triagingOverdue,
-  tag,
-  tags,
-  tagColorMap,
-  catPickerOpen,
-  sort,
-  activeTodayTasks,
-  completedTodayTasks,
-  todayGroups,
-  busyIds,
-  onOpenSearch,
-  onOpenSettings,
-  onNewTask,
-  onLogMetric,
-  onTriggerRitual,
-  onDismissRitual,
-  onTriageOverdue,
-  onOpenCatPicker,
-  onClearTag,
-  onCycleSort,
-  onToggleTask,
-  onSnoozeTask,
-  onEditTask,
-}: {
-  now: Date;
-  tz: string;
-  pending: number;
-  completed: number;
-  todayTasksCount: number;
-  overdueCount: number;
-  progress: number;
-  pinnedMetrics: Metric[];
-  ritualMode: "morning" | "evening";
-  ritualDismissed: boolean;
-  triagingOverdue: boolean;
-  tag: string;
-  tags: string[];
-  tagColorMap: Map<string, TagColorStyle>;
-  catPickerOpen: boolean;
-  sort: string;
-  activeTodayTasks: Task[];
-  completedTodayTasks: Task[];
-  todayGroups: TodayGroup[];
-  busyIds: Set<string>;
-  onOpenSearch: () => void;
-  onOpenSettings: () => void;
-  onNewTask: () => void;
-  onLogMetric: (m: Metric) => void;
-  onTriggerRitual: () => void;
-  onDismissRitual: () => void;
-  onTriageOverdue: () => void;
-  onOpenCatPicker: () => void;
-  onClearTag: () => void;
-  onCycleSort: () => void;
-  onToggleTask: (task: Task) => void;
-  onSnoozeTask: (task: Task) => void;
-  onEditTask: (task: Task) => void;
-}) {
-  return (
-    <>
-      <div className="today-fixed-top">
-        <header className="top-header">
-          <h1 className="date-title">
-            <span className="weekday">
-              {new Intl.DateTimeFormat("en-GB", {
-                timeZone: tz,
-                weekday: "long",
-              }).format(now)}
-            </span>
-            <span className="day-month">
-              {new Intl.DateTimeFormat("en-GB", {
-                timeZone: tz,
-                day: "numeric",
-                month: "short",
-              }).format(now)}
-            </span>
-          </h1>
-          <div className="top-header-actions">
-            <button
-              type="button"
-              className="top-mobile-btn"
-              aria-label="Search tasks"
-              onClick={() => {
-                haptic("light");
-                onOpenSearch();
-              }}
-            >
-              <Search size={17} />
-            </button>
-            <button
-              type="button"
-              className="top-mobile-btn"
-              aria-label="Settings"
-              onClick={() => {
-                haptic("light");
-                onOpenSettings();
-              }}
-            >
-              <Settings size={17} />
-            </button>
-            <button
-              type="button"
-              className="new-task-btn"
-              aria-label="Add task"
-              onClick={() => {
-                haptic("light");
-                onNewTask();
-              }}
-            >
-              <Plus size={18} strokeWidth={2.3} />
-            </button>
-          </div>
-        </header>
-
-        <section
-          className="summary-card"
-          aria-label="Today's momentum and quick habits"
-        >
-          <div className="momentum-block">
-            <div className="momentum-top">
-              <span className="momentum-label">Today’s momentum</span>
-              <span className="momentum-meta tabular">
-                {pending} left · {overdueCount} overdue
-              </span>
-            </div>
-            <div className="momentum-stat-row">
-              <span className="momentum-pct tabular">
-                <AnimatedNumber value={progress} decimals={0} />%
-              </span>
-              <span className="momentum-frac tabular">
-                (<AnimatedNumber value={completed} decimals={0} />/
-                {todayTasksCount})
-              </span>
-            </div>
-            <div
-              className="progress-track"
-              role="progressbar"
-              aria-label="Today’s task progress"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={progress}
-            >
-              <div
-                className={`progress-fill ${progress === 100 && todayTasksCount > 0 ? "complete" : ""}`}
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-          </div>
-
-          <QuickHabitsStrip metrics={pinnedMetrics} onLog={onLogMetric} />
-
-          {!ritualDismissed && (
-            <div className="ritual-pill-row">
-              <button
-                type="button"
-                className="ritual-pill-main"
-                onClick={onTriggerRitual}
-              >
-                <span className="ritual-pill-icon" aria-hidden="true">
-                  {ritualMode === "morning" ? (
-                    <Sun size={14} strokeWidth={2.2} />
-                  ) : (
-                    <Moon size={14} strokeWidth={2.2} />
-                  )}
-                </span>
-                <span className="ritual-pill-copy">
-                  <strong>
-                    {ritualMode === "morning"
-                      ? "Morning brief"
-                      : "Evening wind-down"}
-                  </strong>
-                  <span className="ritual-pill-sep" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="ritual-pill-sub tabular">
-                    {ritualMode === "morning"
-                      ? `${pending + overdueCount} open · Plan today`
-                      : "Wrap up & roll over"}
-                  </span>
-                </span>
-                <Sparkles
-                  size={13}
-                  strokeWidth={2.2}
-                  className="ritual-pill-sparkle"
-                  aria-hidden="true"
-                />
-              </button>
-              <button
-                type="button"
-                className="ritual-pill-dismiss"
-                aria-label={`Dismiss ${ritualMode === "morning" ? "morning brief" : "evening wind-down"} for today`}
-                onClick={onDismissRitual}
-              >
-                <X size={13} strokeWidth={2.2} aria-hidden="true" />
-              </button>
-            </div>
-          )}
-        </section>
-
-        {overdueCount > 0 && (
-          <div className="mt-2.5 flex items-center">
-            <button
-              type="button"
-              disabled={triagingOverdue}
-              onClick={onTriageOverdue}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#fef3c7]/75 border border-[#f59e0b]/25 px-3 py-1.5 text-[12px] font-medium text-[#92400e] hover:bg-[#fef3c7] active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
-            >
-              <CalendarDays size={13} strokeWidth={2.2} aria-hidden="true" />
-              <span>
-                {triagingOverdue
-                  ? "Moving…"
-                  : `Move ${overdueCount} overdue to Today`}
-              </span>
-            </button>
-          </div>
-        )}
-
-        <div className="list-toolbar">
-          <div className={`filter-control-group ${tag ? "is-filtered" : ""}`}>
-            <button
-              type="button"
-              className="filter-trigger-btn"
-              aria-haspopup="dialog"
-              aria-expanded={catPickerOpen}
-              onClick={() => {
-                haptic("light");
-                onOpenCatPicker();
-              }}
-            >
-              {tag ? (
-                <>
-                  <span
-                    className="cat-dot"
-                    style={{
-                      background:
-                        tagColorMap.get(tag)?.["--tag-color"] || "#22c55e",
-                    }}
-                  />
-                  <strong>{tag}</strong>
-                </>
-              ) : (
-                <>
-                  <span className="muted-label">Category:</span>
-                  <strong>All</strong>
-                </>
-              )}
-              <ChevronRight size={13} style={{ transform: "rotate(90deg)" }} />
-            </button>
-            {tag && (
-              <button
-                type="button"
-                className="filter-clear-btn"
-                aria-label="Clear category filter"
-                onClick={onClearTag}
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-
-          <div className="today-toolbar-right">
-            <button
-              type="button"
-              className="sort-btn"
-              aria-label="Change task order"
-              onClick={() => {
-                haptic("light");
-                onCycleSort();
-              }}
-            >
-              <span>Order:</span>
-              <strong>
-                {sort === "due"
-                  ? "Time"
-                  : sort === "priority"
-                    ? "Priority"
-                    : "Newest"}
-              </strong>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <section className="today-scroll-list" aria-label="Tasks">
-        <div id="task-panel" role="region" aria-label="Tasks">
-          {activeTodayTasks.length ? (
-            <div className="task-time-groups">
-              {todayGroups.map((group) => (
-                <div className="task-time-group" key={group.key}>
-                  {group.label && (
-                    <div
-                      className={`task-time-heading ${group.overdue ? "is-overdue" : ""}`}
-                    >
-                      {group.label}
-                    </div>
-                  )}
-                  <div className="task-surface">
-                    {group.items.map((task) => (
-                      <SwipeableTaskRow
-                        key={task.id}
-                        done={!!task.done}
-                        disabled={busyIds.has(task.id)}
-                        onSwipeComplete={() => onToggleTask(task)}
-                        onSwipeSnooze={() => onSnoozeTask(task)}
-                      >
-                        <TaskRow
-                          task={task}
-                          tags={tags}
-                          timezone={tz}
-                          busy={busyIds.has(task.id)}
-                          hideTime={sort === "due"}
-                          onToggle={() => onToggleTask(task)}
-                          onEdit={() => onEditTask(task)}
-                        />
-                      </SwipeableTaskRow>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="task-surface">
-              <Empty
-                icon={<Sun size={25} strokeWidth={1.4} />}
-                heading={tag ? "No matching tasks" : "All clear for today"}
-              >
-                {tag
-                  ? "Try another search or clear your filter."
-                  : "Tap + above to capture what needs doing."}
-              </Empty>
-            </div>
-          )}
-        </div>
-
-        {completedTodayTasks.length > 0 && (
-          <div className="completed-group">
-            <div className="completed-toggle">
-              <span>Completed today ({completedTodayTasks.length})</span>
-            </div>
-            <div className="completed-surface">
-              {completedTodayTasks.map((task) => (
-                <SwipeableTaskRow
-                  key={task.id}
-                  done={!!task.done}
-                  disabled={busyIds.has(task.id)}
-                  onSwipeComplete={() => onToggleTask(task)}
-                  onSwipeSnooze={() => onSnoozeTask(task)}
-                >
-                  <TaskRow
-                    task={task}
-                    tags={tags}
-                    timezone={tz}
-                    busy={busyIds.has(task.id)}
-                    onToggle={() => onToggleTask(task)}
-                    onEdit={() => onEditTask(task)}
-                  />
-                </SwipeableTaskRow>
-              ))}
-            </div>
-          </div>
-        )}
-      </section>
-    </>
-  );
-});
+let splashPrewarmTriggered = false;
+function prewarmDuringSplash() {
+  if (typeof window === "undefined" || splashPrewarmTriggered) return;
+  splashPrewarmTriggered = true;
+  void Promise.allSettled([
+    import("@/components/product/tracker-panel"),
+    import("@/components/product/settings-sheet"),
+    import("@/components/product/automations-settings"),
+    import("@/components/product/search-sheet"),
+    import("@/components/product/task-editor"),
+    import("@/components/product/chat-drawer"),
+    import("@/components/product/upcoming-calendar"),
+    import("@/components/product/journal-editor"),
+  ]);
+  prefetchAutomationsAndNotifications();
+}
 
 export default function Workspace() {
   const [data, setData] = useState<AppData | null>(null);
@@ -1473,6 +143,8 @@ export default function Workspace() {
   const [view, setView] = useState<View>("today");
   const [tag, setTag] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchInitialScope, setSearchInitialScope] = useState<SearchScope>("all");
+  const [splashSkipped, setSplashSkipped] = useState(false);
   const [editing, setEditing] = useState<Task | null | undefined>(undefined);
   const [settings, setSettings] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
@@ -1577,6 +249,9 @@ export default function Workspace() {
   }, [busyIds]);
 
   useEffect(() => initGlobalHaptics(), []);
+  useEffect(() => {
+    prewarmDuringSplash();
+  }, []);
   useEffect(() => {
     if (data) workspaceLoaded.mark();
   }, [data, workspaceLoaded]);
@@ -1738,6 +413,14 @@ export default function Workspace() {
     [tasks, view, tag, sort, tz, today, calendarDate],
   );
   const overdueCount = overdueTasks.length;
+  const splashOpenTodayCount = useMemo(
+    () => todayTasks.filter((t) => !t.done).length,
+    [todayTasks],
+  );
+  const splashDoneTodayCount = useMemo(
+    () => todayTasks.filter((t) => !!t.done).length,
+    [todayTasks],
+  );
 
   const activeTodayTasks = useMemo(
     () => filtered.filter((t) => !t.done),
@@ -1880,11 +563,42 @@ export default function Workspace() {
   const toggle = useCallback(
     async (task: Task) => {
       if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
+      const completing = !task.done;
+      const previousTask: Task = { ...task };
+      const optimisticTask: Task = {
+        ...task,
+        done: completing ? 1 : 0,
+        completed_at: completing ? new Date().toISOString() : null,
+      };
+      // Frame-0 optimistic update
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                t.id === task.id ? optimisticTask : t,
+              ),
+            }
+          : prev,
+      );
+      if (completing) haptic("success");
+
       try {
-        await api(`tasks/${task.id}`, "PATCH", { done: !task.done });
-        const completing = !task.done;
-        if (completing) haptic("success");
-        await load();
+        const updated = await api<Task>(`tasks/${task.id}`, "PATCH", {
+          done: completing,
+        });
+        if (updated && updated.id) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === task.id ? updated : t,
+                  ),
+                }
+              : prev,
+          );
+        }
         const linkedMetricId = completing ? getLinkedTrackerId(task.id) : "";
         const linkedMetric = linkedMetricId
           ? metrics.find((m) => m.id === linkedMetricId) || null
@@ -1893,9 +607,46 @@ export default function Workspace() {
           label: "Undo",
           onClick: () => {
             if (!startBusy(task.id)) return;
-            void api(`tasks/${task.id}`, "PATCH", { done: !!task.done })
-              .then(load)
-              .catch((e) => toast.error((e as Error).message))
+            setData((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    tasks: prev.tasks.map((t) =>
+                      t.id === task.id ? previousTask : t,
+                    ),
+                  }
+                : prev,
+            );
+            void api<Task>(`tasks/${task.id}`, "PATCH", {
+              done: !!previousTask.done,
+            })
+              .then((reconciled) => {
+                if (reconciled && reconciled.id) {
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          tasks: prev.tasks.map((t) =>
+                            t.id === task.id ? reconciled : t,
+                          ),
+                        }
+                      : prev,
+                  );
+                }
+              })
+              .catch((e) => {
+                setData((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        tasks: prev.tasks.map((t) =>
+                          t.id === task.id ? optimisticTask : t,
+                        ),
+                      }
+                    : prev,
+                );
+                toast.error((e as Error).message);
+              })
               .finally(() => stopBusy(task.id));
           },
         };
@@ -1915,17 +666,29 @@ export default function Workspace() {
             : { action: undoAction },
         );
       } catch (e) {
+        // Roll back on API failure
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                tasks: prev.tasks.map((t) =>
+                  t.id === task.id ? previousTask : t,
+                ),
+              }
+            : prev,
+        );
         toast.error((e as Error).message);
       } finally {
         stopBusy(task.id);
       }
     },
-    [load, metrics, startBusy, stopBusy],
+    [metrics, startBusy, stopBusy],
   );
 
   const snoozeToTomorrow = useCallback(
     async (task: Task) => {
       if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
+      const previousTask: Task = { ...task };
       const previousDue = task.due_at;
       const wasDone = !!task.done;
       const target = computeSnoozeTarget(task, today, tz);
@@ -1933,51 +696,153 @@ export default function Workspace() {
         stopBusy(task.id);
         return;
       }
+      const optimisticTask: Task = {
+        ...task,
+        due_at: target.nextDueAt,
+        ...(wasDone ? { done: 0, completed_at: null } : {}),
+      };
+      // Frame-0 optimistic update
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                t.id === task.id ? optimisticTask : t,
+              ),
+            }
+          : prev,
+      );
 
       try {
-        await api(`tasks/${task.id}`, "PATCH", {
+        const updated = await api<Task>(`tasks/${task.id}`, "PATCH", {
           due_at: target.nextDueAt,
           ...(wasDone ? { done: false } : {}),
         });
-        await load();
+        if (updated && updated.id) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === task.id ? updated : t,
+                  ),
+                }
+              : prev,
+          );
+        }
         toast.success(target.toastLabel, {
           action: {
             label: "Undo",
             onClick: () => {
               if (!startBusy(task.id)) return;
-              void api(`tasks/${task.id}`, "PATCH", {
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      tasks: prev.tasks.map((t) =>
+                        t.id === task.id ? previousTask : t,
+                      ),
+                    }
+                  : prev,
+              );
+              void api<Task>(`tasks/${task.id}`, "PATCH", {
                 due_at: previousDue,
                 ...(wasDone ? { done: true } : {}),
               })
-                .then(load)
-                .catch((e) => toast.error((e as Error).message))
+                .then((reconciled) => {
+                  if (reconciled && reconciled.id) {
+                    setData((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            tasks: prev.tasks.map((t) =>
+                              t.id === task.id ? reconciled : t,
+                            ),
+                          }
+                        : prev,
+                    );
+                  }
+                })
+                .catch((e) => {
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          tasks: prev.tasks.map((t) =>
+                            t.id === task.id ? optimisticTask : t,
+                          ),
+                        }
+                      : prev,
+                  );
+                  toast.error((e as Error).message);
+                })
                 .finally(() => stopBusy(task.id));
             },
           },
         });
       } catch (e) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                tasks: prev.tasks.map((t) =>
+                  t.id === task.id ? previousTask : t,
+                ),
+              }
+            : prev,
+        );
         toast.error((e as Error).message);
       } finally {
         stopBusy(task.id);
       }
     },
-    [load, startBusy, stopBusy, today, tz],
+    [startBusy, stopBusy, today, tz],
   );
 
   const triageOverdueToToday = useCallback(async () => {
     if (triagingOverdue || !overdueTasks.length) return;
     setTriagingOverdue(true);
+    const previousDueById = overdueTasks.map((t) => ({
+      id: t.id,
+      due_at: t.due_at,
+    }));
+    const previousMap = new Map(previousDueById.map((p) => [p.id, p.due_at]));
+    const updates = computeOverdueTriageUpdates(overdueTasks, today, tz);
+    const nextMap = new Map(updates.map((u) => [u.id, u.due_at]));
+    // Frame-0 optimistic update
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            tasks: prev.tasks.map((t) =>
+              nextMap.has(t.id)
+                ? { ...t, due_at: nextMap.get(t.id) ?? t.due_at }
+                : t,
+            ),
+          }
+        : prev,
+    );
     try {
-      const previousDueById = overdueTasks.map((t) => ({
-        id: t.id,
-        due_at: t.due_at,
-      }));
-      const updates = computeOverdueTriageUpdates(overdueTasks, today, tz);
-      await Promise.all(
-        updates.map((u) => api(`tasks/${u.id}`, "PATCH", { due_at: u.due_at })),
+      const results = await Promise.all(
+        updates.map((u) =>
+          api<Task>(`tasks/${u.id}`, "PATCH", { due_at: u.due_at }),
+        ),
       );
+      const reconciledMap = new Map<string, Task>();
+      for (const r of results) {
+        if (r && r.id) reconciledMap.set(r.id, r);
+      }
+      if (reconciledMap.size > 0) {
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                tasks: prev.tasks.map((t) => reconciledMap.get(t.id) ?? t),
+              }
+            : prev,
+        );
+      }
       haptic("success");
-      await load();
       toast.success(
         `Moved ${updates.length} overdue ${updates.length === 1 ? "task" : "tasks"} to Today`,
         {
@@ -1985,23 +850,78 @@ export default function Workspace() {
           action: {
             label: "Undo",
             onClick: () => {
+              setData((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      tasks: prev.tasks.map((t) =>
+                        previousMap.has(t.id)
+                          ? { ...t, due_at: previousMap.get(t.id) ?? t.due_at }
+                          : t,
+                      ),
+                    }
+                  : prev,
+              );
               void Promise.all(
                 previousDueById.map((p) =>
-                  api(`tasks/${p.id}`, "PATCH", { due_at: p.due_at }),
+                  api<Task>(`tasks/${p.id}`, "PATCH", { due_at: p.due_at }),
                 ),
               )
-                .then(load)
-                .catch((e) => toast.error((e as Error).message));
+                .then((restored) => {
+                  const restoredMap = new Map<string, Task>();
+                  for (const r of restored) {
+                    if (r && r.id) restoredMap.set(r.id, r);
+                  }
+                  if (restoredMap.size > 0) {
+                    setData((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            tasks: prev.tasks.map(
+                              (t) => restoredMap.get(t.id) ?? t,
+                            ),
+                          }
+                        : prev,
+                    );
+                  }
+                })
+                .catch((e) => {
+                  setData((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          tasks: prev.tasks.map((t) =>
+                            nextMap.has(t.id)
+                              ? { ...t, due_at: nextMap.get(t.id) ?? t.due_at }
+                              : t,
+                          ),
+                        }
+                      : prev,
+                  );
+                  toast.error((e as Error).message);
+                });
             },
           },
         },
       );
     } catch (e) {
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                previousMap.has(t.id)
+                  ? { ...t, due_at: previousMap.get(t.id) ?? t.due_at }
+                  : t,
+              ),
+            }
+          : prev,
+      );
       toast.error((e as Error).message);
     } finally {
       setTriagingOverdue(false);
     }
-  }, [load, overdueTasks, today, triagingOverdue, tz]);
+  }, [overdueTasks, today, triagingOverdue, tz]);
 
   const changeView = useCallback((v: View) => {
     haptic("light");
@@ -2010,7 +930,17 @@ export default function Workspace() {
     setTag("");
   }, []);
 
-  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const openSearch = useCallback(() => {
+    setSearchInitialScope("all");
+    setSearchOpen(true);
+  }, []);
+  const openJournalSearch = useCallback(() => {
+    setSearchInitialScope("note");
+    setSearchOpen(true);
+  }, []);
+  const handleDeepLink = useCallback(() => {
+    setSplashSkipped(true);
+  }, []);
   const openSettings = useCallback(() => setSettings(true), []);
   const openAi = useCallback(() => setAiOpen(true), []);
   const openNewTask = useCallback(() => setEditing(null), []);
@@ -2264,6 +1194,7 @@ export default function Workspace() {
     setPrompt,
     setAiOpen,
     focusPromptSoon,
+    onDeepLink: handleDeepLink,
   });
 
   const stopPrompt = useCallback(() => {
@@ -2556,6 +1487,13 @@ export default function Workspace() {
 
   return (
     <div className={`app-layout ${isScrollLocked ? "is-scroll-locked" : ""}`}>
+      <LaunchSplash
+        skip={splashSkipped}
+        profileName={data?.profile?.name}
+        dataReady={Boolean(data)}
+        openTodayCount={splashOpenTodayCount}
+        completedTodayCount={splashDoneTodayCount}
+      />
       <Toaster position="bottom-center" richColors swipeDirections={["right"]} />
       <Reminders tasks={tasks} onOpen={setEditing} />
       <a href="#main-content" className="skip-link">
@@ -2686,13 +1624,65 @@ export default function Workspace() {
             ) : view === "journal" ? (
               <JournalView
                 journal={journal}
+                totalJournalCount={data?.windowMeta?.totalJournalCount}
+                onLoadOlder={async () => {
+                  const oldest = journal[journal.length - 1]?.created_at;
+                  if (!oldest) return;
+                  const older = await api<Journal[]>(
+                    `journal/page?before=${encodeURIComponent(oldest)}&limit=30`,
+                  );
+                  if (!Array.isArray(older) || older.length === 0) return;
+                  setData((prev) => {
+                    if (!prev) return prev;
+                    const seen = new Set(prev.journal.map((j) => j.id));
+                    const next = [
+                      ...prev.journal,
+                      ...older.filter((j) => !seen.has(j.id)),
+                    ];
+                    return { ...prev, journal: next };
+                  });
+                }}
                 tz={tz}
-                onOpenSearch={openSearch}
+                onOpenSearch={openJournalSearch}
                 onOpenSettings={openSettings}
                 onReflect={startPrompt}
                 onExtractActions={sendPromptImmediately}
                 onEditEntry={setJournalEditing}
                 onSaved={saved}
+                onJournalCreated={(entry) => {
+                  setData((prev) => {
+                    if (!prev) return prev;
+                    const normalized: Journal = {
+                      id: entry.id,
+                      body: typeof entry.body === "string" ? entry.body : "",
+                      summary:
+                        typeof entry.summary === "string" ? entry.summary : null,
+                      created_at:
+                        typeof entry.created_at === "string" && entry.created_at
+                          ? entry.created_at
+                          : new Date().toISOString(),
+                    };
+                    const exists = prev.journal.some((j) => j.id === normalized.id);
+                    const nextJournal = exists
+                      ? prev.journal.map((j) =>
+                          j.id === normalized.id ? normalized : j,
+                        )
+                      : [normalized, ...prev.journal];
+                    return {
+                      ...prev,
+                      journal: nextJournal,
+                      ...(prev.windowMeta && !exists
+                        ? {
+                            windowMeta: {
+                              ...prev.windowMeta,
+                              totalJournalCount:
+                                prev.windowMeta.totalJournalCount + 1,
+                            },
+                          }
+                        : {}),
+                    };
+                  });
+                }}
               />
             ) : (
               <TodayView
@@ -2921,7 +1911,7 @@ export default function Workspace() {
       )}
 
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {nav.slice(0, 2).map((n) => (
+        {WORKSPACE_NAV.slice(0, 2).map((n) => (
           <button
             key={n.id}
             aria-current={view === n.id ? "page" : undefined}
@@ -2949,7 +1939,7 @@ export default function Workspace() {
         >
           <Sparkles size={20} strokeWidth={2} />
         </button>
-        {nav.slice(2).map((n) => (
+        {WORKSPACE_NAV.slice(2).map((n) => (
           <button
             key={n.id}
             aria-current={view === n.id ? "page" : undefined}
@@ -2979,13 +1969,17 @@ export default function Workspace() {
         <Suspense fallback={null}>
           <SearchSheet
             open={searchOpen}
+            initialScope={searchInitialScope}
             tasks={tasks}
             journal={journal}
             tags={tags}
             tagItems={searchTagItems}
             timezone={tz}
             now={now}
-            onClose={() => setSearchOpen(false)}
+            onClose={() => {
+              setSearchOpen(false);
+              setSearchInitialScope("all");
+            }}
             onSelectTask={(t) => setEditing(t)}
             onSelectNote={(note) => {
               setView("journal");

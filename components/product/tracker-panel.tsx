@@ -808,7 +808,7 @@ const TrackerChart = memo(function TrackerChart({
 
 export function TrackerPanel({
   metrics = [],
-  entries = [],
+  entries: propEntries = [],
   tasks = [],
   timezone,
   now = new Date(),
@@ -823,6 +823,11 @@ export function TrackerPanel({
   openNewTrigger?: number;
   onChange: (message: string) => void | Promise<void>;
 }) {
+  const [hydratedEntries, setHydratedEntries] = useState<MetricEntry[] | null>(
+    null,
+  );
+  const fullHydratedRef = useRef(false);
+  const fullHydratingRef = useRef(false);
   const today = useMemo(() => dayKey(now, timezone), [now, timezone]);
   const statsDate = useMemo(() => {
     const iso = today ? fromZonedInput(`${today}T12:00`, timezone) : null;
@@ -832,6 +837,61 @@ export function TrackerPanel({
   const [anchor, setAnchor] = useState(today);
   const [customStart, setCustomStart] = useState(shiftDay(today, -29));
   const [customEnd, setCustomEnd] = useState(today);
+  const range = useMemo(
+    () => trackingRange(period, anchor, { start: customStart, end: customEnd }),
+    [period, anchor, customStart, customEnd],
+  );
+  const needsFullHistory = useMemo(() => {
+    const spanDays = daysInRange(range).length;
+    const cutoffDay = shiftDay(today, -30);
+    return period === "year" || spanDays > 30 || range.start < cutoffDay;
+  }, [period, range, today]);
+  useEffect(() => {
+    const isNative =
+      typeof window !== "undefined" && Boolean(window.AndroidBridge);
+    if (!isNative || !needsFullHistory || fullHydratedRef.current || fullHydratingRef.current) {
+      return;
+    }
+    fullHydratingRef.current = true;
+    let cancelled = false;
+    api<MetricEntry[]>("metric-entries?days=0")
+      .then((all) => {
+        if (!cancelled && Array.isArray(all)) {
+          fullHydratedRef.current = true;
+          setHydratedEntries(all);
+        }
+      })
+      .catch(() => {
+        // Leave partial boot window in place if hydration fails.
+      })
+      .finally(() => {
+        fullHydratingRef.current = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsFullHistory]);
+  const entries = useMemo(() => {
+    if (!hydratedEntries || !hydratedEntries.length) return propEntries;
+    const byId = new Map<string, MetricEntry>();
+    for (const e of hydratedEntries) byId.set(e.id, e);
+    for (const e of propEntries) byId.set(e.id, e);
+    return Array.from(byId.values());
+  }, [hydratedEntries, propEntries]);
+  const handleEntriesChanged = useCallback(
+    async (message: string) => {
+      if (fullHydratedRef.current) {
+        try {
+          const all = await api<MetricEntry[]>("metric-entries?days=0");
+          if (Array.isArray(all)) setHydratedEntries(all);
+        } catch {
+          // Ignore refresh failure; workspace refresh still runs.
+        }
+      }
+      await onChange(message);
+    },
+    [onChange],
+  );
   const [selectedId, setSelectedId] = useState("");
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailClosing, setDetailClosing] = useState(false);
@@ -920,10 +980,6 @@ export function TrackerPanel({
   }, []);
   const handleCloseEditor = useCallback(() => setEditor(null), []);
   const handleCloseEntryEditor = useCallback(() => setEntryEditor(null), []);
-  const range = useMemo(
-    () => trackingRange(period, anchor, { start: customStart, end: customEnd }),
-    [period, anchor, customStart, customEnd],
-  );
   const showYear =
     period === "year" ||
     range.start.slice(0, 4) !== range.end.slice(0, 4) ||
@@ -1733,7 +1789,7 @@ export function TrackerPanel({
           hasEntries={editorHasEntries}
           preset={editor.preset}
           onClose={handleCloseEditor}
-          onSaved={onChange}
+          onSaved={handleEntriesChanged}
         />
       )}
       {entryEditor && entryEditorData && (
@@ -1746,7 +1802,7 @@ export function TrackerPanel({
           targetValue={entryEditorData.targetValue}
           lastValue={entryEditorData.lastValue}
           onClose={handleCloseEntryEditor}
-          onSaved={onChange}
+          onSaved={handleEntriesChanged}
         />
       )}
     </section>

@@ -1,0 +1,255 @@
+/* DayDesk cold-start launch splash — ported verbatim from daydesk_opening.html,
+ * scoped cleanly under .daydesk-launch-splash so nothing leaks into the app.
+ */
+
+.daydesk-launch-splash {
+  --brand-blue: #1D62E8;
+  --app-bg: #F4F6FB;
+  --speed: 1;
+  --s: min(368px, 92vw, 80vh);
+  --ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-soft-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-bloom: cubic-bezier(0.45, 0, 0.2, 1);
+
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--brand-blue);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  pointer-events: none;
+}
+
+.daydesk-launch-splash *,
+.daydesk-launch-splash *::before,
+.daydesk-launch-splash *::after {
+  box-sizing: border-box;
+}
+
+.daydesk-launch-splash .splash-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.daydesk-launch-splash .splash-bg {
+  position: absolute;
+  inset: 0;
+  background: var(--brand-blue);
+  z-index: 1;
+}
+
+/* Responsive square stage locked 1:1 to viewBox="-100 -100 400 400" */
+.daydesk-launch-splash .scene-stage {
+  position: relative;
+  width: var(--s);
+  height: var(--s);
+  flex-shrink: 0;
+  z-index: 3;
+}
+
+.daydesk-launch-splash .scene-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.daydesk-launch-splash .dd-dome-group,
+.daydesk-launch-splash .ring {
+  transform-origin: 100px 122px;
+}
+
+.daydesk-launch-splash .ring,
+.daydesk-launch-splash .dd-rays,
+.daydesk-launch-splash .dd-desk-body {
+  opacity: 0;
+}
+
+.daydesk-launch-splash .dd-rays {
+  transform-origin: 0 0;
+}
+
+.daydesk-launch-splash .dd-bar-main {
+  transform-origin: 100px 128px;
+}
+
+.daydesk-launch-splash .dd-bar-sub {
+  transform-origin: 100px 148px;
+}
+
+.daydesk-launch-splash .dd-desk-body {
+  transform-origin: 100px 134px;
+}
+
+.daydesk-launch-splash .dd-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 82%;
+  opacity: 0;
+  text-align: center;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(255, 241, 208, 0.92);
+}
+
+.daydesk-launch-splash .bloom {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  opacity: 0;
+  --at: 50% calc(50% - var(--s) * 0.045);
+  clip-path: circle(calc(var(--s) * 0.07) at var(--at));
+}
+
+.daydesk-launch-splash .bloom.amber {
+  background: #F5A10E;
+}
+
+.daydesk-launch-splash .bloom.daylight {
+  background: var(--app-bg);
+}
+
+.daydesk-launch-splash .bloom-wordmark {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  z-index: 6;
+  text-align: center;
+  opacity: 0;
+  transform: translateY(-50%);
+}
+
+.daydesk-launch-splash .bw-title {
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #102042;
+  line-height: 1;
+}
+
+.daydesk-launch-splash .bw-sub {
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #C27400;
+}
+
+/* Timeline: squash .1s, launch .28s, rings .5s, burst 1.3s, wordmark 1.6s, exit 2.6s */
+.daydesk-launch-splash.is-playing * {
+  animation-duration: calc(var(--d) * var(--speed));
+  animation-delay: calc(var(--t) * var(--speed));
+  animation-fill-mode: forwards;
+  animation-timing-function: cubic-bezier(.16, 1, .3, 1);
+}
+
+.daydesk-launch-splash.is-playing .dd-dome-group {
+  --d: .3s;
+  --t: .1s;
+  animation-name: dd-splash-dome;
+}
+
+.daydesk-launch-splash.is-playing .dd-sun-rig {
+  --d: .55s;
+  --t: .1s;
+  animation-name: dd-splash-rise;
+  animation-timing-function: linear;
+}
+
+.daydesk-launch-splash.is-playing .ring {
+  --d: .45s;
+  animation-name: dd-splash-ring;
+  animation-timing-function: cubic-bezier(.34, 1.7, .5, 1);
+}
+
+.daydesk-launch-splash.is-playing .r1 { --t: .5s; }
+.daydesk-launch-splash.is-playing .r2 { --t: .57s; }
+.daydesk-launch-splash.is-playing .r3 { --t: .64s; }
+
+.daydesk-launch-splash.is-playing .dd-rays {
+  --d: .8s;
+  --t: .52s;
+  animation-name: dd-splash-rays;
+}
+
+.daydesk-launch-splash.is-playing .dd-bar-main {
+  --d: .45s;
+  --t: .2s;
+  animation-name: dd-splash-top;
+  animation-timing-function: cubic-bezier(.34, 1.8, .5, 1);
+}
+
+.daydesk-launch-splash.is-playing .dd-bar-sub {
+  --d: .45s;
+  --t: .24s;
+  animation-name: dd-splash-shelf;
+  animation-timing-function: cubic-bezier(.34, 1.8, .5, 1);
+}
+
+.daydesk-launch-splash.is-playing .dd-desk-body {
+  --d: .5s;
+  --t: .26s;
+  animation-name: dd-splash-desk;
+  animation-timing-function: cubic-bezier(.34, 1.6, .5, 1);
+}
+
+.daydesk-launch-splash.is-playing .dd-caption {
+  --d: .35s;
+  --t: .65s;
+  animation-name: dd-splash-up;
+}
+
+.daydesk-launch-splash.is-playing .bloom {
+  --d: .42s;
+  animation-name: dd-splash-bloom;
+  animation-timing-function: cubic-bezier(.7, 0, .2, 1);
+}
+
+.daydesk-launch-splash.is-playing .amber { --t: 1.3s; }
+.daydesk-launch-splash.is-playing .daylight { --t: 1.42s; }
+
+.daydesk-launch-splash.is-playing .bloom-wordmark {
+  --d: .45s;
+  --t: 1.62s;
+  animation-name: dd-splash-word;
+  animation-timing-function: cubic-bezier(.34, 1.7, .5, 1);
+}
+
+.daydesk-launch-splash.is-playing .splash-layer {
+  --d: .22s;
+  --t: 2.6s;
+  animation-name: dd-splash-out;
+}
+
+@keyframes dd-splash-dome  { to { transform: scale(1.6); opacity: 0; } }
+@keyframes dd-splash-rise  { 0% { transform: none; } 18% { transform: translateY(7px); } 62% { transform: translateY(-50px); } 80% { transform: translateY(-37px); } 100% { transform: translateY(-40px); } }
+@keyframes dd-splash-ring  { from { transform: scale(.35); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes dd-splash-rays  { from { transform: scale(.3) rotate(-60deg); opacity: 0; } to { transform: scale(1.08) rotate(30deg); opacity: 1; } }
+@keyframes dd-splash-top   { to { transform: scaleX(1.48); } }
+@keyframes dd-splash-shelf { to { transform: translateY(-2px) scaleX(.82); } }
+@keyframes dd-splash-desk  { from { transform: scale(.7, 0); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes dd-splash-up    { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes dd-splash-bloom { 0% { opacity: 0; } 8% { opacity: 1; } 100% { opacity: 1; clip-path: circle(150vmax at var(--at)); } }
+@keyframes dd-splash-word  { from { transform: translateY(-50%) scale(.6); opacity: 0; } to { transform: translateY(-50%) scale(1); opacity: 1; } }
+@keyframes dd-splash-out   { to { opacity: 0; transform: scale(1.06); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .daydesk-launch-splash {
+    --speed: 0.01;
+  }
+}

@@ -58,8 +58,21 @@ if errorlevel 1 goto :fail
 echo Launching %PKG%...
 adb shell monkey -p %PKG% -c android.intent.category.LAUNCHER 1 >nul 2>&1
 
+set "SKIP_AUDIT=0"
+if /I "%~1"=="--no-audit" set "SKIP_AUDIT=1"
+if /I "%~2"=="--no-audit" set "SKIP_AUDIT=1"
+
+if "%SKIP_AUDIT%"=="0" (
+  if exist "%~dp0scripts\perf_audit.py" (
+    echo.
+    echo [5/5] Running perf audit and comparing with previous build...
+    timeout /t 2 /nobreak >nul
+    python "%~dp0scripts\perf_audit.py" --pkg %PKG%
+  )
+)
+
 echo.
-echo [OK] Done! Updated app installed and launched.
+echo [OK] Done! Updated app installed, launched, and audited.
 pause
 exit /b 0
 

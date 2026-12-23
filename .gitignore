@@ -69,3 +69,5 @@ graphify-out/
 /android/app/src/main/assets/www/
 /device_*.png
 /test_device_*.png
+perf-reports/
+Daydesk-*.apk

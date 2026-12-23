@@ -5,6 +5,24 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-23
+
+**120Hz Fluidity & Instant Engine**
+
+### Added
+- **Launch splash screen**: Added animated opening splash (`components/ui/launch-splash.tsx`, `app/splash.css`).
+- **Spring & shared-transition engine**: Added spring physics (`lib/spring.ts`), shared-element transitions (`lib/shared-transition.ts`), horizontal swipeable `TabPager` (`components/ui/tab-pager.tsx`), and unit tests (`tests/spring-and-morph.test.mjs`).
+- **SQLite v8 & FTS5 search**: Added FTS5-backed windowed search in `DatabaseHelper.java`, `AndroidBridge.java`, `lib/search-index.ts`, and `components/product/search-sheet.tsx`, with tests (`tests/search-fts-window.test.mjs`).
+- **Design tokens**: Added centralized `app/tokens.css` imported from `spa/main.tsx`.
+- **Automations cache & perf audit script**: Added `lib/automations-cache.ts` and `scripts/perf_audit.py`.
+
+### Changed
+- Bumped app version to `2.2.0` (`versionCode 14`, `versionName 2.2.0`).
+- **Workspace view decomposition**: Extracted `today-view.tsx`, `upcoming-view.tsx`, `journal-view.tsx`, `workspace-sidebar.tsx`, and `view-types.ts` under `components/views/` from `components/workspace.tsx`.
+- **Motion & gesture polish**: Updated `app/motion.css`, `lib/use-sheet-drag.ts`, `components/ui/swipeable-task-row.tsx`, `components/product/task-row.tsx`, `components/product/task-editor.tsx`, `components/product/tracker-panel.tsx`, `components/product/automations-settings.tsx`, and `components/product/settings-sheet.tsx`.
+- **Native integration & deploy**: Updated `MainActivity.java`, `lib/use-native-events.ts`, `lib/assistant-contract.ts`, `lib/client.ts`, `lib/types.ts`, and `deploy.bat`.
+- Updated `.gitignore` to ignore `Daydesk-*.apk` alongside `perf-reports/`.
+
 ## [2.1.5] - 2026-12-22
 
 ### Changed

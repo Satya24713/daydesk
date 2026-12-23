@@ -1,9 +1,10 @@
 "use client";
 import { Check, CalendarDays, ChevronRight } from "lucide-react";
-import { memo, type CSSProperties } from "react";
+import { memo, useState, useRef, useEffect, type CSSProperties } from "react";
 import { tagColors, priorityLabel } from "@/lib/task-display";
 import type { Task } from "@/lib/types";
 import { relativeTaskDate, dayKey } from "@/lib/dates";
+import { captureMorphOrigin } from "@/lib/shared-transition";
 
 type TaskRowProps = {
   task: Task;
@@ -41,9 +42,30 @@ export const TaskRow = memo(
     const showTime =
       !hideTime && !!((task.done && task.completed_at) || task.due_at);
     const showNotes = !!(task.notes && !task.due_at);
+    const [completing, setCompleting] = useState(false);
+    const completeTimerRef = useRef<number | null>(null);
+    useEffect(() => {
+      return () => {
+        if (completeTimerRef.current != null) {
+          window.clearTimeout(completeTimerRef.current);
+        }
+      };
+    }, []);
+    const handleToggle = () => {
+      if (!task.done) {
+        setCompleting(true);
+        if (completeTimerRef.current != null) {
+          window.clearTimeout(completeTimerRef.current);
+        }
+        completeTimerRef.current = window.setTimeout(() => {
+          setCompleting(false);
+        }, 280);
+      }
+      onToggle();
+    };
     return (
       <div
-        className={`task-row ${task.tag ? "tagged-task" : ""} ${task.done ? "is-done" : ""}`}
+        className={`task-row ${task.tag ? "tagged-task" : ""} ${task.done ? "is-done" : ""} ${completing ? "is-completing" : ""}`}
         style={
           task.tag ? (tagColors(task.tag, tags) as CSSProperties) : undefined
         }
@@ -52,14 +74,20 @@ export const TaskRow = memo(
           className="check-target"
           aria-label={`${task.done ? "Reopen" : "Complete"} ${task.title}`}
           aria-pressed={!!task.done}
-          onClick={onToggle}
+          onClick={handleToggle}
           disabled={busy}
         >
           <span className="task-check">
             {!!task.done && <Check size={13} strokeWidth={3} />}
           </span>
         </button>
-        <button className="task-body" onClick={onEdit}>
+        <button
+          className="task-body"
+          onClick={(e) => {
+            captureMorphOrigin(e.currentTarget);
+            onEdit();
+          }}
+        >
           <span className="task-title">
             {task.kind === "event" && (
               <CalendarDays size={14} className="task-event-icon" />
@@ -94,7 +122,10 @@ export const TaskRow = memo(
           />
           <button
             className="icon-button row-edit"
-            onClick={onEdit}
+            onClick={(e) => {
+              captureMorphOrigin(e.currentTarget);
+              onEdit();
+            }}
             aria-label={`Edit ${task.title}`}
           >
             <ChevronRight size={16} />

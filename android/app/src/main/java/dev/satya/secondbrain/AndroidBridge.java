@@ -3,6 +3,7 @@ package dev.satya.secondbrain;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.database.SQLException;
+import android.net.Uri;
 import android.os.Build;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -994,22 +995,39 @@ public class AndroidBridge {
             if (path == null) path = "";
             if (method == null) method = "GET";
             method = method.toUpperCase(Locale.US);
+            String cleanPath = path.startsWith("/") ? path.substring(1) : path;
+            Uri uri = Uri.parse("http://local/" + cleanPath);
+            String rawRoute = uri.getPath();
+            String route = rawRoute == null ? "" : (rawRoute.startsWith("/") ? rawRoute.substring(1) : rawRoute);
             JSONObject body = (bodyJson != null && !bodyJson.trim().isEmpty() && !bodyJson.equals("null"))
                     ? new JSONObject(bodyJson) : new JSONObject();
 
-            if ("workspace".equals(path) && "GET".equals(method)) {
+            if ("workspace".equals(route) && "GET".equals(method)) {
                 return dbHelper.getWorkspaceData(hasGeminiKey(), hasAiKey(), getAiBaseUrl()).toString();
             }
 
-            if ("tasks".equals(path) && "POST".equals(method)) {
+            if ("search".equals(route) && "GET".equals(method)) {
+                String q = uri.getQueryParameter("q");
+                String scope = uri.getQueryParameter("scope");
+                int limit = parseQueryInt(uri.getQueryParameter("limit"), 40);
+                return dbHelper.searchWorkspaceFts(q, scope, limit).toString();
+            }
+
+            if ("tasks/archive".equals(route) && "GET".equals(method)) {
+                String before = uri.getQueryParameter("before");
+                int limit = parseQueryInt(uri.getQueryParameter("limit"), 50);
+                return dbHelper.listArchivedTasks(before, limit).toString();
+            }
+
+            if ("tasks".equals(route) && "POST".equals(method)) {
                 JSONObject created = dbHelper.createTask(body);
                 syncTaskAlarm(created.optString("id", ""));
                 WidgetUpdater.refreshAll(context);
                 return created.toString();
             }
 
-            if (path.startsWith("tasks/")) {
-                String id = path.substring("tasks/".length());
+            if (route.startsWith("tasks/")) {
+                String id = route.substring("tasks/".length());
                 if ("PATCH".equals(method)) {
                     String res = dbHelper.updateTask(id, body).toString();
                     syncTaskAlarm(id);
@@ -1024,12 +1042,18 @@ public class AndroidBridge {
                 }
             }
 
-            if ("journal".equals(path) && "POST".equals(method)) {
+            if ("journal/page".equals(route) && "GET".equals(method)) {
+                String before = uri.getQueryParameter("before");
+                int limit = parseQueryInt(uri.getQueryParameter("limit"), 30);
+                return dbHelper.listJournalPage(before, limit).toString();
+            }
+
+            if ("journal".equals(route) && "POST".equals(method)) {
                 return dbHelper.createJournal(body).toString();
             }
 
-            if (path.startsWith("journal/")) {
-                String id = path.substring("journal/".length());
+            if (route.startsWith("journal/")) {
+                String id = route.substring("journal/".length());
                 if ("PATCH".equals(method)) {
                     return dbHelper.updateJournal(id, body).toString();
                 } else if ("DELETE".equals(method)) {
@@ -1037,11 +1061,11 @@ public class AndroidBridge {
                 }
             }
 
-            if ("profile".equals(path) && ("POST".equals(method) || "PATCH".equals(method))) {
+            if ("profile".equals(route) && ("POST".equals(method) || "PATCH".equals(method))) {
                 return dbHelper.updateProfile(body).toString();
             }
 
-            if ("metrics".equals(path)) {
+            if ("metrics".equals(route)) {
                 if ("GET".equals(method)) return dbHelper.listMetrics().toString();
                 if ("POST".equals(method)) {
                     String res = dbHelper.createMetric(body).toString();
@@ -1049,8 +1073,8 @@ public class AndroidBridge {
                     return res;
                 }
             }
-            if (path.startsWith("metrics/")) {
-                String id = path.substring("metrics/".length());
+            if (route.startsWith("metrics/")) {
+                String id = route.substring("metrics/".length());
                 if ("PATCH".equals(method)) {
                     String res = dbHelper.updateMetric(id, body).toString();
                     WidgetUpdater.refreshAll(context);
@@ -1062,16 +1086,24 @@ public class AndroidBridge {
                     return res;
                 }
             }
-            if ("metric-entries".equals(path)) {
-                if ("GET".equals(method)) return dbHelper.listMetricEntries().toString();
+            if ("metric-entries".equals(route)) {
+                if ("GET".equals(method)) {
+                    String metricId = uri.getQueryParameter("metricId");
+                    String daysParam = uri.getQueryParameter("days");
+                    if (metricId != null || daysParam != null) {
+                        int days = parseQueryInt(daysParam, 0);
+                        return dbHelper.listMetricEntriesWindow(metricId, days).toString();
+                    }
+                    return dbHelper.listMetricEntries().toString();
+                }
                 if ("POST".equals(method)) {
                     String res = dbHelper.createMetricEntry(body).toString();
                     WidgetUpdater.refreshAll(context);
                     return res;
                 }
             }
-            if (path.startsWith("metric-entries/")) {
-                String id = path.substring("metric-entries/".length());
+            if (route.startsWith("metric-entries/")) {
+                String id = route.substring("metric-entries/".length());
                 if ("PATCH".equals(method)) {
                     String res = dbHelper.updateMetricEntry(id, body).toString();
                     WidgetUpdater.refreshAll(context);
@@ -1083,18 +1115,18 @@ public class AndroidBridge {
                     return res;
                 }
             }
-            if ("memories".equals(path)) {
+            if ("memories".equals(route)) {
                 if ("GET".equals(method)) return dbHelper.listMemories(false).toString();
                 if ("POST".equals(method)) return dbHelper.createMemory(body).toString();
             }
-            if (path.startsWith("memories/")) {
-                String id = path.substring("memories/".length());
+            if (route.startsWith("memories/")) {
+                String id = route.substring("memories/".length());
                 if ("GET".equals(method)) return dbHelper.getMemory(id).toString();
                 if ("PATCH".equals(method)) return dbHelper.updateMemory(id, body).toString();
                 if ("DELETE".equals(method)) return dbHelper.deleteMemory(id).toString();
             }
 
-            if ("settings/gemini".equals(path)) {
+            if ("settings/gemini".equals(route)) {
                 if ("DELETE".equals(method) || body.optBoolean("disconnect", false)) {
                     synchronized (keyLock) {
                         keyGeneration++;
@@ -1154,7 +1186,7 @@ public class AndroidBridge {
                 return errorJson("Method " + method + " not supported for settings/gemini");
             }
 
-            if ("settings/ai".equals(path)) {
+            if ("settings/ai".equals(route)) {
                 if ("DELETE".equals(method) || body.optBoolean("disconnect", false)) {
                     synchronized (keyLock) {
                         keyGeneration++;
@@ -1220,11 +1252,11 @@ public class AndroidBridge {
                 return errorJson("Method " + method + " not supported for settings/ai");
             }
 
-            if ("assistant/models".equals(path) && "GET".equals(method)) {
+            if ("assistant/models".equals(route) && "GET".equals(method)) {
                 return listModels().toString();
             }
 
-            if ("assistant".equals(path) && "POST".equals(method)) {
+            if ("assistant".equals(route) && "POST".equals(method)) {
                 final int syncAssistantGen = assistantGeneration.get();
                 if (!acquireAssistantBusy(requestGen, syncAssistantGen)) {
                     if (closed || requestGen != bridgeGeneration.get()) {
@@ -1239,7 +1271,7 @@ public class AndroidBridge {
                 }
             }
 
-            if ("assistant/apply".equals(path) && "POST".equals(method)) {
+            if ("assistant/apply".equals(route) && "POST".equals(method)) {
                 String messageId = body.optString("messageId", "").trim();
                 if (messageId.isEmpty()) throw new Exception("Choose a plan to apply.");
                 String res = dbHelper.applyProposal(messageId, body.optJSONArray("selectedIndices")).toString();
@@ -1248,16 +1280,25 @@ public class AndroidBridge {
                 return res;
             }
 
-            if (("assistant".equals(path) && "DELETE".equals(method)) ||
-                ("assistant/clear".equals(path) && ("POST".equals(method) || "DELETE".equals(method)))) {
+            if (("assistant".equals(route) && "DELETE".equals(method)) ||
+                ("assistant/clear".equals(route) && ("POST".equals(method) || "DELETE".equals(method)))) {
                 return dbHelper.clearMessages().toString();
             }
 
-            return errorJson("Endpoint not found: " + path);
+            return errorJson("Endpoint not found: " + route);
         } catch (CancelledByReloadException cancelled) {
             return errorJson("Request cancelled.");
         } catch (Exception e) {
             return errorJson(sanitizeErrorMessage(e));
+        }
+    }
+
+    private static int parseQueryInt(String value, int fallback) {
+        if (value == null || value.trim().isEmpty()) return fallback;
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException ignored) {
+            return fallback;
         }
     }
 

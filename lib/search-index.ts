@@ -1,5 +1,5 @@
-import { priorityRank } from "./task-display";
-import { relativeTaskDate } from "./dates";
+import { priorityRank } from "./task-display.ts";
+import { relativeTaskDate } from "./dates.ts";
 import type { Journal, Task } from "./types";
 
 export type SearchScope = "all" | "task" | "note" | "tag";
@@ -397,4 +397,117 @@ export function getHighlightRanges(
     }
   }
   return merged;
+}
+
+/**
+ * Strip FTS5/FTS4 operator characters and append prefix wildcard `*`
+ * to match the native DatabaseHelper.sanitizeFtsQuery behavior.
+ */
+export function sanitizeFtsQuery(rawQuery: string): string {
+  if (!rawQuery) return "";
+  const cleaned = rawQuery.replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
+  if (!cleaned) return "";
+  const stopOps = new Set(["and", "or", "not", "near"]);
+  return cleaned
+    .split(/\s+/)
+    .filter((part) => part.length > 0 && !stopOps.has(part.toLowerCase()))
+    .map((part) => `${part}*`)
+    .join(" ");
+}
+
+export type RemoteFtsPayload = {
+  tasks?: unknown[];
+  notes?: unknown[];
+};
+
+/**
+ * Merge native FTS5/FTS4 search matches (including archived tasks and older
+ * journal notes outside the boot window) into local instant search results,
+ * deduplicating by id while keeping local ranking order first.
+ */
+export function mergeSearchResults(
+  local: SearchResults,
+  remote: RemoteFtsPayload | null | undefined,
+  scope: SearchScope,
+  timezone: string,
+  now: Date,
+): SearchResults {
+  if (!remote) return local;
+
+  const allowTasks = scope === "all" || scope === "task";
+  const allowNotes = scope === "all" || scope === "note";
+
+  const seenTaskIds = new Set(local.tasks.map((r) => r.task.id));
+  const extraTasks: SearchResultTask[] = [];
+  if (allowTasks && Array.isArray(remote.tasks)) {
+    for (const raw of remote.tasks) {
+      if (!raw || typeof raw !== "object") continue;
+      const t = raw as Record<string, unknown>;
+      if (typeof t.id !== "string" || typeof t.title !== "string") continue;
+      if (seenTaskIds.has(t.id)) continue;
+      seenTaskIds.add(t.id);
+      const task: Task = {
+        id: t.id,
+        title: t.title,
+        notes: typeof t.notes === "string" ? t.notes : "",
+        tag: typeof t.tag === "string" ? t.tag : "",
+        kind: t.kind === "event" ? "event" : "task",
+        priority:
+          t.priority === "high" || t.priority === "low" ? t.priority : "normal",
+        due_at: typeof t.due_at === "string" ? t.due_at : null,
+        done:
+          t.done === true ||
+          t.done === 1 ||
+          (typeof t.done === "string" &&
+            (t.done === "1" || t.done.toLowerCase() === "true"))
+            ? 1
+            : 0,
+        completed_at:
+          typeof t.completed_at === "string" ? t.completed_at : null,
+        created_at: typeof t.created_at === "string" ? t.created_at : "",
+        updated_at: typeof t.updated_at === "string" ? t.updated_at : "",
+      };
+      const schedule = task.due_at
+        ? relativeTaskDate(task.due_at, timezone, !!task.done, now)
+        : task.notes
+          ? task.notes.slice(0, 60)
+          : task.done
+            ? "Completed"
+            : "Unscheduled";
+      extraTasks.push({ task, schedule, score: 1 });
+    }
+  }
+
+  const seenNoteIds = new Set(local.notes.map((r) => r.note.id));
+  const extraNotes: SearchResultNote[] = [];
+  if (allowNotes && Array.isArray(remote.notes)) {
+    for (const raw of remote.notes) {
+      if (!raw || typeof raw !== "object") continue;
+      const n = raw as Record<string, unknown>;
+      if (typeof n.id !== "string" || typeof n.body !== "string") continue;
+      if (seenNoteIds.has(n.id)) continue;
+      seenNoteIds.add(n.id);
+      const note: Journal = {
+        id: n.id,
+        body: n.body,
+        summary: typeof n.summary === "string" ? n.summary : null,
+        created_at: typeof n.created_at === "string" ? n.created_at : "",
+      };
+      const rawBody = note.body.replace(/\s+/g, " ").trim();
+      const snippet = rawBody.slice(0, 120) || "Empty entry";
+      const meta = formatNoteMeta(note.created_at, timezone);
+      extraNotes.push({ note, snippet, meta, score: 1 });
+    }
+  }
+
+  if (!extraTasks.length && !extraNotes.length) return local;
+
+  const tasks = [...local.tasks, ...extraTasks];
+  const notes = [...local.notes, ...extraNotes];
+  return {
+    tasks,
+    notes,
+    tags: local.tags,
+    total: tasks.length + notes.length + local.tags.length,
+  };
 }

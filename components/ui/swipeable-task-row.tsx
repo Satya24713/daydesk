@@ -165,7 +165,12 @@ export function SwipeableTaskRow({
               : "bg-[#fef3c7] text-[#b45309]"
           }`}
         >
-          <span className="flex flex-col items-center justify-center w-[76px] gap-0.5 shrink-0">
+          <span
+            className="swipe-action-tomorrow"
+            style={{
+              width: `${Math.max(SWIPE_THRESHOLD, Math.abs(offsetX))}px`,
+            }}
+          >
             <Clock size={15} strokeWidth={2.4} className="shrink-0" />
             <span className="text-[11px] font-semibold leading-none">Tomorrow</span>
           </span>

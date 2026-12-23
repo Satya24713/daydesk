@@ -27,6 +27,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import androidx.activity.BackEventCompat;
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
@@ -182,6 +183,31 @@ public class MainActivity extends AppCompatActivity {
 
         // Back button support
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            private long lastBackProgressAt = 0L;
+
+            @Override
+            public void handleOnBackProgressed(@NonNull BackEventCompat backEvent) {
+                if (webView == null) return;
+                long now = SystemClock.elapsedRealtime();
+                if (now - lastBackProgressAt < 8L) return;
+                lastBackProgressAt = now;
+                webView.evaluateJavascript(
+                        "window.__daydeskBackProgress && window.__daydeskBackProgress("
+                                + backEvent.getProgress() + "," + backEvent.getSwipeEdge() + ")",
+                        null
+                );
+            }
+
+            @Override
+            public void handleOnBackCancelled() {
+                lastBackProgressAt = 0L;
+                if (webView == null) return;
+                webView.evaluateJavascript(
+                        "window.__daydeskBackCancel && window.__daydeskBackCancel()",
+                        null
+                );
+            }
+
             @Override
             public void handleOnBackPressed() {
                 if (webView != null) {

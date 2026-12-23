@@ -1,5 +1,5 @@
 "use client";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -20,12 +20,16 @@ import { useSheetDrag } from "@/lib/use-sheet-drag";
 import type { AppData, Memory, Profile } from "@/lib/types";
 import { MemoryManager } from "./memory-manager";
 import { SheetSelect } from "@/components/ui/native-pickers";
+import {
+  getCachedAutomations,
+  getCachedNotificationSettings,
+  setCachedAutomations as writeCachedAutomations,
+  setCachedNotificationSettings as writeCachedNotifSettings,
+  type AutomationItem,
+  type NotificationSettings,
+} from "@/lib/automations-cache";
 
-const AutomationsSettings = lazy(() =>
-  import("./automations-settings").then((m) => ({
-    default: m.AutomationsSettings,
-  })),
-);
+import { AutomationsSettings } from "./automations-settings";
 
 const SETTINGS_TABS = ["memories", "automations", "profile", "model", "app"] as const;
 const DEFAULT_AI_BASE_URL = "https://integrate.api.nvidia.com/v1";
@@ -84,6 +88,12 @@ export function SettingsSheet({
     value: boolean;
   } | null>(null);
   const [tab, setTab] = useState<(typeof SETTINGS_TABS)[number]>(initialTab);
+  const [cachedAutomations, setCachedAutomations] = useState<AutomationItem[] | null>(
+    () => getCachedAutomations(),
+  );
+  const [cachedNotifSettings, setCachedNotifSettings] = useState<NotificationSettings | null>(
+    () => getCachedNotificationSettings(),
+  );
   const [closing, setClosing] = useState(false);
   const [confirmImport, setConfirmImport] = useState<File | "native" | null>(null);
   const [guideOpen, setGuideOpen] = useState<{ gemini: boolean; nvidia: boolean }>({
@@ -417,10 +427,25 @@ export function SettingsSheet({
           )}
 
           {tab === "automations" && (
-            <div role="tabpanel" key="automations" className="st-tabpanel-enter">
-              <Suspense fallback={null}>
-                <AutomationsSettings memories={data.memories || []} />
-              </Suspense>
+            <div
+              role="tabpanel"
+              key="automations"
+              className="st-tabpanel-enter"
+              style={{ minHeight: 320 }}
+            >
+              <AutomationsSettings
+                memories={data.memories || []}
+                initialAutomations={cachedAutomations}
+                initialNotifSettings={cachedNotifSettings}
+                onAutomationsLoaded={(items) => {
+                  writeCachedAutomations(items);
+                  setCachedAutomations(items);
+                }}
+                onNotifSettingsLoaded={(next) => {
+                  writeCachedNotifSettings(next);
+                  setCachedNotifSettings(next);
+                }}
+              />
             </div>
           )}
 

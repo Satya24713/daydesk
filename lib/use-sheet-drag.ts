@@ -2,20 +2,58 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { haptic } from "@/lib/haptics";
+import { prefersReducedMotion } from "@/lib/motion";
+import {
+  animateSpring,
+  SHEET_DISMISS_SPRING,
+  SHEET_SNAP_SPRING,
+  type SpringHandle,
+} from "@/lib/spring";
 
 const LOCK_THRESHOLD_PX = 4;
 const DISMISS_MIN_PX = 110;
 const DISMISS_RATIO = 0.32;
 const FLICK_VELOCITY_PX_MS = 0.65;
 const FLICK_MIN_PX = 48;
-const DISMISS_DURATION_MS = 200;
-const SPRING_DURATION_MS = 280;
-const DISMISS_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
-const SPRING_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 const RUBBER_BAND_CAP = 18;
-const BACKDROP_DIM_FACTOR = 0.75;
+const BACKDROP_DIM_FACTOR = 1.0;
+const BACK_SHIFT_PX = 18;
+const BACK_DROP_PX = 26;
+const BACK_SCALE_REDUCTION = 0.075;
+const BACK_BACKDROP_FADE = 0.45;
 
 const SKIP_DRAG_SELECTOR = "input, textarea, select, [data-no-sheet-drag]";
+
+type BackSubscriber = {
+  onProgress: (progress: number, edge: number) => void;
+  onCancel: () => void;
+};
+
+const backSubscribers = new Set<BackSubscriber>();
+
+function getTopBackSubscriber(): BackSubscriber | null {
+  let top: BackSubscriber | null = null;
+  for (const sub of backSubscribers) {
+    top = sub;
+  }
+  return top;
+}
+
+export function notifyBackProgress(progress: number, edge: number): void {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  const sub = getTopBackSubscriber();
+  if (sub) sub.onProgress(clamped, edge);
+}
+
+export function notifyBackCancel(): void {
+  const sub = getTopBackSubscriber();
+  if (sub) sub.onCancel();
+}
+
+if (typeof window !== "undefined") {
+  window.__daydeskBackProgress = notifyBackProgress;
+  window.__daydeskBackCancel = notifyBackCancel;
+}
 
 function isScrollableAtTop(target: EventTarget | null, boundary: HTMLElement): boolean {
   let node = target instanceof HTMLElement ? target : null;
@@ -53,8 +91,7 @@ export function useSheetDrag({
   const [isDragging, setIsDragging] = useState(false);
   const onCloseRef = useRef(onClose);
   const disabledRef = useRef(disabled);
-  const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const springTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const springRef = useRef<SpringHandle | null>(null);
   const dismissingRef = useRef(false);
 
   onCloseRef.current = onClose;
@@ -62,14 +99,16 @@ export function useSheetDrag({
 
   useEffect(() => {
     return () => {
-      if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
-      if (springTimerRef.current) clearTimeout(springTimerRef.current);
+      springRef.current?.cancel();
+      springRef.current = null;
     };
   }, []);
 
   useEffect(() => {
     if (!active) {
       dismissingRef.current = false;
+      springRef.current?.cancel();
+      springRef.current = null;
       setIsDragging(false);
       return;
     }
@@ -86,12 +125,20 @@ export function useSheetDrag({
     let lastTime = 0;
     let velocity = 0;
     let currentDy = 0;
+    let startOffsetY = 0;
     let startedOnHandle = false;
     let locked: "none" | "vertical" | "horizontal" = "none";
     let tracking = false;
     let sheetHeight = 0;
     let baseBackdropOpacity = 1;
     let dynamicBackdrop: HTMLElement | null = null;
+    let backProgress = 0;
+    let backEdge = 0;
+
+    function cancelSpring() {
+      springRef.current?.cancel();
+      springRef.current = null;
+    }
 
     function getBackdrop(): HTMLElement | null {
       if (backdropRef?.current) return backdropRef.current;
@@ -164,6 +211,79 @@ export function useSheetDrag({
       }
     }
 
+    function applyBackFrame(el: HTMLElement, p: number, edge: number) {
+      el.style.animation = "none";
+      el.style.transition = "none";
+      const edgeShift = (edge === 1 ? -1 : 1) * p * BACK_SHIFT_PX;
+      const dropY = p * BACK_DROP_PX;
+      const scale = 1 - p * BACK_SCALE_REDUCTION;
+      el.style.transform = `translate3d(${edgeShift}px, ${dropY}px, 0) scale(${scale})`;
+      const bd = getBackdrop();
+      if (bd) {
+        bd.style.animation = "none";
+        bd.style.transition = "none";
+        bd.style.opacity = String(
+          Math.max(0, baseBackdropOpacity * (1 - p * BACK_BACKDROP_FADE)),
+        );
+      }
+    }
+
+    function readBackdropOpacity() {
+      dynamicBackdrop = null;
+      const bd = getBackdrop();
+      if (bd) {
+        const computed = parseFloat(window.getComputedStyle(bd).opacity);
+        baseBackdropOpacity = Number.isFinite(computed) && computed > 0 ? computed : 1;
+      } else {
+        baseBackdropOpacity = 1;
+      }
+    }
+
+    const backSubscriber: BackSubscriber = {
+      onProgress(p, edge) {
+        const el = attachedEl || sheetRef.current;
+        if (!el || disabledRef.current || dismissingRef.current || tracking) return;
+        if (prefersReducedMotion()) return;
+        cancelSpring();
+        if (backProgress === 0) {
+          readBackdropOpacity();
+        }
+        backProgress = p;
+        backEdge = edge;
+        applyBackFrame(el, p, edge);
+      },
+      onCancel() {
+        const el = attachedEl || sheetRef.current;
+        if (!el || dismissingRef.current) return;
+        const startP = backProgress;
+        const edge = backEdge;
+        backProgress = 0;
+        if (startP <= 0) {
+          clearInlineStyles(el, false);
+          return;
+        }
+        cancelSpring();
+        springRef.current = animateSpring({
+          from: startP,
+          to: 0,
+          velocity: 0,
+          stiffness: SHEET_SNAP_SPRING.stiffness,
+          damping: SHEET_SNAP_SPRING.damping,
+          precision: 0.002,
+          onUpdate: (value) => {
+            backProgress = Math.max(0, value);
+            applyBackFrame(el, backProgress, edge);
+          },
+          onComplete: () => {
+            springRef.current = null;
+            backProgress = 0;
+            clearInlineStyles(el, false);
+          },
+        });
+      },
+    };
+    backSubscribers.add(backSubscriber);
+
     function onTouchStart(e: TouchEvent) {
       if (disabledRef.current || dismissingRef.current || !attachedEl) return;
       if (e.touches.length !== 1) return;
@@ -188,19 +308,15 @@ export function useSheetDrag({
         }
       }
 
-      if (springTimerRef.current) {
-        clearTimeout(springTimerRef.current);
-        springTimerRef.current = null;
-      }
-
-      dynamicBackdrop = null;
-      const bd = getBackdrop();
-      if (bd) {
-        const computed = parseFloat(window.getComputedStyle(bd).opacity);
-        baseBackdropOpacity = Number.isFinite(computed) && computed > 0 ? computed : 1;
+      const interruptedSpring = springRef.current !== null;
+      if (interruptedSpring) {
+        cancelSpring();
+        startOffsetY = currentDy;
       } else {
-        baseBackdropOpacity = 1;
+        startOffsetY = 0;
+        readBackdropOpacity();
       }
+      backProgress = 0;
 
       startX = t.clientX;
       startY = t.clientY;
@@ -208,7 +324,7 @@ export function useSheetDrag({
       startTime = performance.now();
       lastTime = startTime;
       velocity = 0;
-      currentDy = 0;
+      currentDy = startOffsetY;
       locked = "none";
       tracking = true;
       sheetHeight = attachedEl.getBoundingClientRect().height || window.innerHeight * 0.6;
@@ -229,7 +345,11 @@ export function useSheetDrag({
         if (absX <= LOCK_THRESHOLD_PX && absY <= LOCK_THRESHOLD_PX) return;
 
         if (absY > absX) {
-          if (dy > LOCK_THRESHOLD_PX || (startedOnHandle && dy < -LOCK_THRESHOLD_PX)) {
+          if (
+            startOffsetY !== 0 ||
+            dy > LOCK_THRESHOLD_PX ||
+            (startedOnHandle && dy < -LOCK_THRESHOLD_PX)
+          ) {
             if (!startedOnHandle) {
               const scroller = scrollRef?.current;
               if (scroller && scroller.scrollTop > 0) {
@@ -238,6 +358,13 @@ export function useSheetDrag({
               }
             }
             locked = "vertical";
+            const activeEl = document.activeElement;
+            if (
+              activeEl instanceof HTMLElement &&
+              activeEl.matches("input, textarea, select, [contenteditable]")
+            ) {
+              activeEl.blur();
+            }
             freezeAnimations(attachedEl);
             setIsDragging(true);
           } else {
@@ -264,8 +391,8 @@ export function useSheetDrag({
         lastTime = now;
       }
 
-      currentDy = dy;
-      applyDragFrame(attachedEl, dy);
+      currentDy = startOffsetY + dy;
+      applyDragFrame(attachedEl, currentDy);
     }
 
     function finishDrag() {
@@ -279,53 +406,82 @@ export function useSheetDrag({
       const wasVertical = locked === "vertical";
       const dy = currentDy;
       const totalElapsed = Math.max(1, performance.now() - startTime);
-      const overallVelocity = dy / totalElapsed;
+      const overallVelocity = (dy - startOffsetY) / totalElapsed;
       const finalVelocity = Math.max(velocity, overallVelocity);
+      const velocityPxPerSec = finalVelocity * 1000;
 
       tracking = false;
       locked = "none";
       setIsDragging(false);
 
-      if (!wasVertical) return;
+      if (!wasVertical) {
+        if (currentDy !== 0) {
+          cancelSpring();
+          springRef.current = animateSpring({
+            from: currentDy,
+            to: 0,
+            velocity: 0,
+            ...SHEET_SNAP_SPRING,
+            onUpdate: (value) => {
+              currentDy = value;
+              applyDragFrame(el, value);
+            },
+            onComplete: () => {
+              springRef.current = null;
+              currentDy = 0;
+              clearInlineStyles(el, false);
+            },
+          });
+        }
+        return;
+      }
 
       const threshold = Math.max(DISMISS_MIN_PX, sheetHeight * DISMISS_RATIO);
       const shouldDismiss =
         !disabledRef.current &&
         (dy >= threshold || (finalVelocity > FLICK_VELOCITY_PX_MS && dy > FLICK_MIN_PX));
 
+      cancelSpring();
+      freezeAnimations(el);
+
       if (shouldDismiss) {
         dismissingRef.current = true;
         haptic("light");
-        freezeAnimations(el);
-        el.style.transition = `transform ${DISMISS_DURATION_MS}ms ${DISMISS_EASE}`;
-        el.style.transform = "translate3d(0, 100%, 0)";
-        const bd = getBackdrop();
-        if (bd) {
-          bd.style.transition = `opacity ${DISMISS_DURATION_MS}ms ${DISMISS_EASE}`;
-          bd.style.opacity = "0";
-        }
-        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
-        dismissTimerRef.current = setTimeout(() => {
-          dismissTimerRef.current = null;
-          dismissingRef.current = false;
-          onCloseRef.current();
-        }, DISMISS_DURATION_MS);
+        const targetY = Math.max(sheetHeight, window.innerHeight * 0.5);
+        springRef.current = animateSpring({
+          from: dy,
+          to: targetY,
+          velocity: Math.max(0, velocityPxPerSec),
+          ...SHEET_DISMISS_SPRING,
+          onUpdate: (value) => {
+            currentDy = value;
+            applyDragFrame(el, value);
+          },
+          onComplete: () => {
+            springRef.current = null;
+            dismissingRef.current = false;
+            currentDy = 0;
+            onCloseRef.current();
+          },
+        });
         return;
       }
 
-      freezeAnimations(el);
-      el.style.transition = `transform ${SPRING_DURATION_MS}ms ${SPRING_EASE}`;
-      el.style.transform = "translate3d(0, 0, 0)";
-      const bd = getBackdrop();
-      if (bd) {
-        bd.style.transition = `opacity ${SPRING_DURATION_MS}ms ${SPRING_EASE}`;
-        bd.style.opacity = String(baseBackdropOpacity);
-      }
-      if (springTimerRef.current) clearTimeout(springTimerRef.current);
-      springTimerRef.current = setTimeout(() => {
-        springTimerRef.current = null;
-        clearInlineStyles(el, false);
-      }, SPRING_DURATION_MS + 20);
+      springRef.current = animateSpring({
+        from: dy,
+        to: 0,
+        velocity: velocityPxPerSec,
+        ...SHEET_SNAP_SPRING,
+        onUpdate: (value) => {
+          currentDy = value;
+          applyDragFrame(el, value);
+        },
+        onComplete: () => {
+          springRef.current = null;
+          currentDy = 0;
+          clearInlineStyles(el, false);
+        },
+      });
     }
 
     function attach(el: HTMLElement) {
@@ -354,6 +510,8 @@ export function useSheetDrag({
     tryAttach();
 
     return () => {
+      backSubscribers.delete(backSubscriber);
+      cancelSpring();
       if (rafId !== null) cancelAnimationFrame(rafId);
       if (attachedEl) {
         attachedEl.removeEventListener("animationend", onAnimationEnd);

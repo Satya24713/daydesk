@@ -4,6 +4,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
 import android.database.sqlite.SQLiteOpenHelper;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -24,7 +25,11 @@ import java.util.regex.Pattern;
 
 public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "second_brain.db";
-    private static final int DATABASE_VERSION = 7;
+    private static final int DATABASE_VERSION = 8;
+    private static final int TASK_DONE_WINDOW_DAYS = 14;
+    private static final int JOURNAL_WINDOW_LIMIT = 30;
+    private static final int METRIC_ENTRIES_WINDOW_DAYS = 35;
+    private volatile boolean ftsReady = false;
     public static final String DEFAULT_USER_ID = "default_user";
     private static final Pattern ISO_TIMESTAMP = Pattern.compile(
             "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?(Z|[+-]\\d{2}:\\d{2})$"
@@ -122,6 +127,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         createIndexes(db);
         createAutomationsTable(db);
         seedDefaultAutomationsIfEmpty(db);
+        upgradeToV8(db);
 
         // Initialize default user
         ContentValues userValues = new ContentValues();
@@ -165,6 +171,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             createAutomationsTable(db);
             seedDefaultAutomationsIfEmpty(db);
         }
+        if (oldVersion < 8) {
+            upgradeToV8(db);
+        }
     }
 
     @Override
@@ -174,6 +183,90 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             createIndexes(db);
             createAutomationsTable(db);
             seedDefaultAutomationsIfEmpty(db);
+            upgradeToV8(db);
+        }
+    }
+
+    private void upgradeToV8(SQLiteDatabase db) {
+        boolean ready = false;
+        try {
+            db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(" +
+                    "entity_type UNINDEXED, entity_id UNINDEXED, title, body, tags, " +
+                    "tokenize='unicode61 remove_diacritics 2')");
+            ready = true;
+        } catch (SQLiteException fts5Err) {
+            try {
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts4(" +
+                        "entity_type, entity_id, title, body, tags)");
+                ready = true;
+            } catch (SQLiteException fts4Err) {
+                ready = false;
+            }
+        }
+        ftsReady = ready;
+        if (!ready) return;
+
+        try {
+            // Tasks triggers
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_tasks_fts_ai AFTER INSERT ON tasks BEGIN " +
+                    "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                    "VALUES ('task', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.notes, ''), COALESCE(NEW.tag, '')); " +
+                    "END");
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_tasks_fts_au AFTER UPDATE ON tasks BEGIN " +
+                    "DELETE FROM search_fts WHERE entity_type = 'task' AND entity_id = OLD.id; " +
+                    "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                    "VALUES ('task', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.notes, ''), COALESCE(NEW.tag, '')); " +
+                    "END");
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_tasks_fts_ad AFTER DELETE ON tasks BEGIN " +
+                    "DELETE FROM search_fts WHERE entity_type = 'task' AND entity_id = OLD.id; " +
+                    "END");
+
+            // Journal triggers
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_journal_fts_ai AFTER INSERT ON journal BEGIN " +
+                    "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                    "VALUES ('note', NEW.id, COALESCE(NEW.summary, ''), COALESCE(NEW.body, ''), ''); " +
+                    "END");
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_journal_fts_au AFTER UPDATE ON journal BEGIN " +
+                    "DELETE FROM search_fts WHERE entity_type = 'note' AND entity_id = OLD.id; " +
+                    "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                    "VALUES ('note', NEW.id, COALESCE(NEW.summary, ''), COALESCE(NEW.body, ''), ''); " +
+                    "END");
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_journal_fts_ad AFTER DELETE ON journal BEGIN " +
+                    "DELETE FROM search_fts WHERE entity_type = 'note' AND entity_id = OLD.id; " +
+                    "END");
+
+            // Memories triggers
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_memories_fts_ai AFTER INSERT ON memories BEGIN " +
+                    "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                    "VALUES ('memory', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.summary, '') || ' ' || COALESCE(NEW.content, ''), COALESCE(NEW.filename, '')); " +
+                    "END");
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_memories_fts_au AFTER UPDATE ON memories BEGIN " +
+                    "DELETE FROM search_fts WHERE entity_type = 'memory' AND entity_id = OLD.id; " +
+                    "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                    "VALUES ('memory', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.summary, '') || ' ' || COALESCE(NEW.content, ''), COALESCE(NEW.filename, '')); " +
+                    "END");
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_memories_fts_ad AFTER DELETE ON memories BEGIN " +
+                    "DELETE FROM search_fts WHERE entity_type = 'memory' AND entity_id = OLD.id; " +
+                    "END");
+
+            // One-time backfill when search_fts is empty
+            boolean ftsEmpty = true;
+            try (Cursor c = db.rawQuery("SELECT 1 FROM search_fts LIMIT 1", null)) {
+                if (c.moveToFirst()) ftsEmpty = false;
+            }
+            if (ftsEmpty) {
+                db.execSQL("INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                        "SELECT 'task', id, COALESCE(title, ''), COALESCE(notes, ''), COALESCE(tag, '') FROM tasks WHERE user_id = ?",
+                        new Object[]{DEFAULT_USER_ID});
+                db.execSQL("INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                        "SELECT 'note', id, COALESCE(summary, ''), COALESCE(body, ''), '' FROM journal WHERE user_id = ?",
+                        new Object[]{DEFAULT_USER_ID});
+                db.execSQL("INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                        "SELECT 'memory', id, COALESCE(title, ''), COALESCE(summary, '') || ' ' || COALESCE(content, ''), COALESCE(filename, '') FROM memories WHERE user_id = ?",
+                        new Object[]{DEFAULT_USER_ID});
+            }
+        } catch (SQLiteException err) {
+            ftsReady = false;
         }
     }
 
@@ -444,10 +537,44 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public JSONObject getWorkspaceData(boolean hasKey) {
-        return getWorkspaceData(hasKey, false, "");
+        // Backup export calls getWorkspaceData(false) and must always read ALL rows.
+        return getWorkspaceData(hasKey, false, "", false);
     }
 
     public JSONObject getWorkspaceData(boolean hasGeminiKey, boolean hasOpenAiKey, String aiBaseUrl) {
+        return getWorkspaceData(hasGeminiKey, hasOpenAiKey, aiBaseUrl, true);
+    }
+
+    private static String daysAgoIso(int days) {
+        return formatUtc(System.currentTimeMillis() - (long) days * 86_400_000L);
+    }
+
+    private JSONObject readTaskRow(Cursor taskCursor) throws Exception {
+        JSONObject t = new JSONObject();
+        t.put("id", taskCursor.getString(0));
+        t.put("title", taskCursor.getString(1));
+        t.put("notes", taskCursor.getString(2));
+        t.put("tag", taskCursor.getString(3));
+        t.put("kind", taskCursor.getString(4));
+        t.put("priority", taskCursor.getString(5));
+        t.put("due_at", taskCursor.isNull(6) ? JSONObject.NULL : taskCursor.getString(6));
+        t.put("done", taskCursor.getInt(7) == 1);
+        t.put("completed_at", taskCursor.isNull(8) ? JSONObject.NULL : taskCursor.getString(8));
+        t.put("created_at", taskCursor.getString(9));
+        t.put("updated_at", taskCursor.getString(10));
+        return t;
+    }
+
+    private JSONObject readJournalRow(Cursor jCursor) throws Exception {
+        JSONObject j = new JSONObject();
+        j.put("id", jCursor.getString(0));
+        j.put("body", jCursor.getString(1));
+        j.put("summary", jCursor.isNull(2) ? JSONObject.NULL : jCursor.getString(2));
+        j.put("created_at", jCursor.getString(3));
+        return j;
+    }
+
+    public JSONObject getWorkspaceData(boolean hasGeminiKey, boolean hasOpenAiKey, String aiBaseUrl, boolean windowed) {
         boolean hasKey = hasGeminiKey || hasOpenAiKey;
         try {
             SQLiteDatabase db = getReadableDatabase();
@@ -478,41 +605,32 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 }
                 result.put("profile", profile);
 
+                String taskCutoff = daysAgoIso(TASK_DONE_WINDOW_DAYS);
+                String metricCutoff = daysAgoIso(METRIC_ENTRIES_WINDOW_DAYS);
+
                 // Tasks
                 JSONArray tasks = new JSONArray();
-                try (Cursor taskCursor = db.rawQuery(
-                        "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC",
-                        new String[]{DEFAULT_USER_ID})) {
+                String taskSql = windowed
+                        ? "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND (done = 0 OR COALESCE(completed_at, updated_at, created_at) >= ?) ORDER BY created_at DESC"
+                        : "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC";
+                String[] taskArgs = windowed
+                        ? new String[]{DEFAULT_USER_ID, taskCutoff}
+                        : new String[]{DEFAULT_USER_ID};
+                try (Cursor taskCursor = db.rawQuery(taskSql, taskArgs)) {
                     while (taskCursor.moveToNext()) {
-                        JSONObject t = new JSONObject();
-                        t.put("id", taskCursor.getString(0));
-                        t.put("title", taskCursor.getString(1));
-                        t.put("notes", taskCursor.getString(2));
-                        t.put("tag", taskCursor.getString(3));
-                        t.put("kind", taskCursor.getString(4));
-                        t.put("priority", taskCursor.getString(5));
-                        t.put("due_at", taskCursor.isNull(6) ? JSONObject.NULL : taskCursor.getString(6));
-                        t.put("done", taskCursor.getInt(7) == 1);
-                        t.put("completed_at", taskCursor.isNull(8) ? JSONObject.NULL : taskCursor.getString(8));
-                        t.put("created_at", taskCursor.getString(9));
-                        t.put("updated_at", taskCursor.getString(10));
-                        tasks.put(t);
+                        tasks.put(readTaskRow(taskCursor));
                     }
                 }
                 result.put("tasks", tasks);
 
                 // Journal
                 JSONArray journal = new JSONArray();
-                try (Cursor jCursor = db.rawQuery(
-                        "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
-                        new String[]{DEFAULT_USER_ID})) {
+                String journalSql = windowed
+                        ? "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT " + JOURNAL_WINDOW_LIMIT
+                        : "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC";
+                try (Cursor jCursor = db.rawQuery(journalSql, new String[]{DEFAULT_USER_ID})) {
                     while (jCursor.moveToNext()) {
-                        JSONObject j = new JSONObject();
-                        j.put("id", jCursor.getString(0));
-                        j.put("body", jCursor.getString(1));
-                        j.put("summary", jCursor.isNull(2) ? JSONObject.NULL : jCursor.getString(2));
-                        j.put("created_at", jCursor.getString(3));
-                        journal.put(j);
+                        journal.put(readJournalRow(jCursor));
                     }
                 }
                 result.put("journal", journal);
@@ -555,8 +673,32 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
                 result.put("trackers", new JSONArray());
                 result.put("metrics", listMetrics(db));
-                result.put("metricEntries", listMetricEntries(db));
+                result.put("metricEntries", windowed
+                        ? queryObjects(db,
+                                "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND recorded_at >= ? ORDER BY recorded_at DESC",
+                                new String[]{DEFAULT_USER_ID, metricCutoff})
+                        : listMetricEntries(db));
                 result.put("memories", listMemories(db, false));
+
+                if (windowed) {
+                    int archivedTaskCount = 0;
+                    try (Cursor c = db.rawQuery(
+                            "SELECT COUNT(*) FROM tasks WHERE user_id = ? AND done = 1 AND COALESCE(completed_at, updated_at, created_at) < ?",
+                            new String[]{DEFAULT_USER_ID, taskCutoff})) {
+                        if (c.moveToFirst()) archivedTaskCount = c.getInt(0);
+                    }
+                    int totalJournalCount = 0;
+                    try (Cursor c = db.rawQuery(
+                            "SELECT COUNT(*) FROM journal WHERE user_id = ?",
+                            new String[]{DEFAULT_USER_ID})) {
+                        if (c.moveToFirst()) totalJournalCount = c.getInt(0);
+                    }
+                    JSONObject windowMeta = new JSONObject();
+                    windowMeta.put("archivedTaskCount", archivedTaskCount);
+                    windowMeta.put("totalJournalCount", totalJournalCount);
+                    windowMeta.put("metricEntriesWindowDays", METRIC_ENTRIES_WINDOW_DAYS);
+                    result.put("windowMeta", windowMeta);
+                }
 
                 result.put("aiConfigured", hasKey);
                 result.put("geminiConfigured", hasGeminiKey);
@@ -576,6 +718,208 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 return new JSONObject();
             }
         }
+    }
+
+    public JSONArray listArchivedTasks(String beforeIso, int limit) throws Exception {
+        int safeLimit = Math.max(1, Math.min(200, limit <= 0 ? 50 : limit));
+        String cutoff = (beforeIso != null && !beforeIso.trim().isEmpty())
+                ? beforeIso.trim()
+                : daysAgoIso(TASK_DONE_WINDOW_DAYS);
+        JSONArray tasks = new JSONArray();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor c = db.rawQuery(
+                "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at " +
+                        "FROM tasks WHERE user_id = ? AND done = 1 AND COALESCE(completed_at, updated_at, created_at) < ? " +
+                        "ORDER BY COALESCE(completed_at, updated_at, created_at) DESC LIMIT ?",
+                new String[]{DEFAULT_USER_ID, cutoff, String.valueOf(safeLimit)})) {
+            while (c.moveToNext()) {
+                tasks.put(readTaskRow(c));
+            }
+        }
+        return tasks;
+    }
+
+    public JSONArray listJournalPage(String beforeIso, int limit) throws Exception {
+        int safeLimit = Math.max(1, Math.min(200, limit <= 0 ? JOURNAL_WINDOW_LIMIT : limit));
+        JSONArray entries = new JSONArray();
+        SQLiteDatabase db = getReadableDatabase();
+        String sql = (beforeIso != null && !beforeIso.trim().isEmpty())
+                ? "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT ?"
+                : "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT ?";
+        String[] args = (beforeIso != null && !beforeIso.trim().isEmpty())
+                ? new String[]{DEFAULT_USER_ID, beforeIso.trim(), String.valueOf(safeLimit)}
+                : new String[]{DEFAULT_USER_ID, String.valueOf(safeLimit)};
+        try (Cursor c = db.rawQuery(sql, args)) {
+            while (c.moveToNext()) {
+                entries.put(readJournalRow(c));
+            }
+        }
+        return entries;
+    }
+
+    public JSONArray listMetricEntriesWindow(String metricIdOrNull, int days) throws Exception {
+        SQLiteDatabase db = getReadableDatabase();
+        boolean hasMetric = metricIdOrNull != null && !metricIdOrNull.trim().isEmpty();
+        if (days <= 0) {
+            if (hasMetric) {
+                return queryObjects(db,
+                        "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND metric_id = ? ORDER BY recorded_at DESC",
+                        new String[]{DEFAULT_USER_ID, metricIdOrNull.trim()});
+            }
+            return listMetricEntries(db);
+        }
+        String cutoff = daysAgoIso(days);
+        if (hasMetric) {
+            return queryObjects(db,
+                    "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND metric_id = ? AND recorded_at >= ? ORDER BY recorded_at DESC",
+                    new String[]{DEFAULT_USER_ID, metricIdOrNull.trim(), cutoff});
+        }
+        return queryObjects(db,
+                "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE user_id = ? AND recorded_at >= ? ORDER BY recorded_at DESC",
+                new String[]{DEFAULT_USER_ID, cutoff});
+    }
+
+    public static String sanitizeFtsQuery(String rawQuery) {
+        if (rawQuery == null) return "";
+        String cleaned = rawQuery.replaceAll("[^\\p{L}\\p{N}\\s]", " ").trim();
+        if (cleaned.isEmpty()) return "";
+        String[] parts = cleaned.split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            String lower = part.toLowerCase(Locale.US);
+            if (lower.isEmpty() || "and".equals(lower) || "or".equals(lower) || "not".equals(lower) || "near".equals(lower)) {
+                continue;
+            }
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(part).append('*');
+        }
+        return sb.toString();
+    }
+
+    public JSONObject searchWorkspaceFts(String rawQuery, String scope, int limit) throws Exception {
+        int safeLimit = Math.max(1, Math.min(100, limit <= 0 ? 40 : limit));
+        String normalizedScope = scope == null ? "all" : scope.trim().toLowerCase(Locale.US);
+        boolean wantTasks = "all".equals(normalizedScope) || "task".equals(normalizedScope);
+        boolean wantNotes = "all".equals(normalizedScope) || "note".equals(normalizedScope);
+        boolean wantMemories = "all".equals(normalizedScope) || "memory".equals(normalizedScope);
+
+        JSONArray tasks = new JSONArray();
+        JSONArray notes = new JSONArray();
+        JSONArray memories = new JSONArray();
+        JSONObject out = new JSONObject();
+        out.put("tasks", tasks);
+        out.put("notes", notes);
+        out.put("memories", memories);
+
+        String trimmed = rawQuery == null ? "" : rawQuery.trim();
+        if (trimmed.isEmpty()) return out;
+
+        SQLiteDatabase db = getReadableDatabase();
+        List<String> taskIds = new ArrayList<>();
+        List<String> noteIds = new ArrayList<>();
+        List<String> memoryIds = new ArrayList<>();
+        boolean usedFts = false;
+
+        if (ftsReady) {
+            String ftsQuery = sanitizeFtsQuery(trimmed);
+            if (!ftsQuery.isEmpty()) {
+                try {
+                    String sql = "all".equals(normalizedScope)
+                            ? "SELECT entity_type, entity_id FROM search_fts WHERE search_fts MATCH ? LIMIT ?"
+                            : "SELECT entity_type, entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
+                    String[] args = "all".equals(normalizedScope)
+                            ? new String[]{ftsQuery, String.valueOf(safeLimit * 3)}
+                            : new String[]{ftsQuery, normalizedScope, String.valueOf(safeLimit)};
+                    try (Cursor c = db.rawQuery(sql, args)) {
+                        while (c.moveToNext()) {
+                            String type = c.getString(0);
+                            String id = c.getString(1);
+                            if ("task".equals(type) && wantTasks && taskIds.size() < safeLimit) taskIds.add(id);
+                            else if ("note".equals(type) && wantNotes && noteIds.size() < safeLimit) noteIds.add(id);
+                            else if ("memory".equals(type) && wantMemories && memoryIds.size() < safeLimit) memoryIds.add(id);
+                        }
+                    }
+                    usedFts = true;
+                } catch (SQLiteException err) {
+                    usedFts = false;
+                }
+            }
+        }
+
+        if (usedFts) {
+            if (!taskIds.isEmpty()) {
+                String placeholders = makePlaceholders(taskIds.size());
+                String[] args = new String[taskIds.size() + 1];
+                args[0] = DEFAULT_USER_ID;
+                for (int i = 0; i < taskIds.size(); i++) args[i + 1] = taskIds.get(i);
+                try (Cursor c = db.rawQuery(
+                        "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND id IN (" + placeholders + ")",
+                        args)) {
+                    while (c.moveToNext()) tasks.put(readTaskRow(c));
+                }
+            }
+            if (!noteIds.isEmpty()) {
+                String placeholders = makePlaceholders(noteIds.size());
+                String[] args = new String[noteIds.size() + 1];
+                args[0] = DEFAULT_USER_ID;
+                for (int i = 0; i < noteIds.size(); i++) args[i + 1] = noteIds.get(i);
+                try (Cursor c = db.rawQuery(
+                        "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND id IN (" + placeholders + ") ORDER BY created_at DESC",
+                        args)) {
+                    while (c.moveToNext()) notes.put(readJournalRow(c));
+                }
+            }
+            if (!memoryIds.isEmpty()) {
+                String placeholders = makePlaceholders(memoryIds.size());
+                String[] args = new String[memoryIds.size() + 1];
+                args[0] = DEFAULT_USER_ID;
+                for (int i = 0; i < memoryIds.size(); i++) args[i + 1] = memoryIds.get(i);
+                JSONArray memRows = queryObjects(db,
+                        "SELECT id,filename,title,summary,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + placeholders + ") ORDER BY updated_at DESC",
+                        args);
+                for (int i = 0; i < memRows.length(); i++) memories.put(memRows.getJSONObject(i));
+            }
+        } else {
+            // Safe LIKE fallback when FTS is unavailable or query has only symbols.
+            String pattern = "%" + trimmed.toLowerCase(Locale.US) + "%";
+            if (wantTasks) {
+                try (Cursor c = db.rawQuery(
+                        "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at " +
+                                "FROM tasks WHERE user_id = ? AND (LOWER(title) LIKE ? OR LOWER(notes) LIKE ? OR LOWER(tag) LIKE ?) " +
+                                "ORDER BY created_at DESC LIMIT ?",
+                        new String[]{DEFAULT_USER_ID, pattern, pattern, pattern, String.valueOf(safeLimit)})) {
+                    while (c.moveToNext()) tasks.put(readTaskRow(c));
+                }
+            }
+            if (wantNotes) {
+                try (Cursor c = db.rawQuery(
+                        "SELECT id, body, summary, created_at FROM journal " +
+                                "WHERE user_id = ? AND (LOWER(body) LIKE ? OR LOWER(COALESCE(summary, '')) LIKE ?) " +
+                                "ORDER BY created_at DESC LIMIT ?",
+                        new String[]{DEFAULT_USER_ID, pattern, pattern, String.valueOf(safeLimit)})) {
+                    while (c.moveToNext()) notes.put(readJournalRow(c));
+                }
+            }
+            if (wantMemories) {
+                JSONArray memRows = queryObjects(db,
+                        "SELECT id,filename,title,summary,created_at,updated_at FROM memories " +
+                                "WHERE user_id = ? AND (LOWER(title) LIKE ? OR LOWER(summary) LIKE ? OR LOWER(content) LIKE ? OR LOWER(filename) LIKE ?) " +
+                                "ORDER BY updated_at DESC LIMIT ?",
+                        new String[]{DEFAULT_USER_ID, pattern, pattern, pattern, pattern, String.valueOf(safeLimit)});
+                for (int i = 0; i < memRows.length(); i++) memories.put(memRows.getJSONObject(i));
+            }
+        }
+
+        return out;
+    }
+
+    private static String makePlaceholders(int count) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < count; i++) {
+            if (i > 0) sb.append(',');
+            sb.append('?');
+        }
+        return sb.toString();
     }
 
     private String requiredText(JSONObject json, String name, int max) throws Exception {

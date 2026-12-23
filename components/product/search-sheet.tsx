@@ -6,11 +6,14 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { ArrowLeft, ChevronRight, FileText, Search, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, FileText, Search, X } from "lucide-react";
+import { api } from "@/lib/client";
 import {
   buildSearchIndex,
   getHighlightRanges,
+  mergeSearchResults,
   querySearchIndex,
+  type RemoteFtsPayload,
   type SearchScope,
   type SearchTagItem,
 } from "@/lib/search-index";
@@ -75,6 +78,7 @@ function saveRecentSearches(items: string[]) {
 
 export function SearchSheet({
   open,
+  initialScope = "all",
   tasks,
   journal,
   tags,
@@ -87,6 +91,7 @@ export function SearchSheet({
   onSelectTag,
 }: {
   open: boolean;
+  initialScope?: SearchScope;
   tasks: Task[];
   journal: Journal[];
   tags: string[];
@@ -99,11 +104,12 @@ export function SearchSheet({
   onSelectTag: (tag: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [scope, setScope] = useState<SearchScope>("all");
+  const [scope, setScope] = useState<SearchScope>(initialScope);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [closing, setClosing] = useState(false);
   const [typingTick, setTypingTick] = useState(0);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
+  const [ftsPayload, setFtsPayload] = useState<RemoteFtsPayload | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -140,10 +146,56 @@ export function SearchSheet({
     [tasks, journal, tagItems, timezone, now],
   );
 
-  const results = useMemo(
+  const localResults = useMemo(
     () => querySearchIndex(index, query, scope),
     [index, query, scope],
   );
+
+  const results = useMemo(
+    () => mergeSearchResults(localResults, ftsPayload, scope, timezone, now),
+    [localResults, ftsPayload, scope, timezone, now],
+  );
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    const isNative =
+      typeof window !== "undefined" && Boolean(window.AndroidBridge);
+    if (!open || !isNative || !trimmed || scope === "tag") {
+      setFtsPayload(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      const ftsScope = scope === "task" || scope === "note" ? scope : "all";
+      api<RemoteFtsPayload>(
+        `search?q=${encodeURIComponent(trimmed)}&scope=${encodeURIComponent(ftsScope)}&limit=40`,
+      )
+        .then((res) => {
+          if (!cancelled && res && typeof res === "object") {
+            const normalizedTasks = Array.isArray(res.tasks)
+              ? res.tasks.map((raw) => {
+                  if (!raw || typeof raw !== "object") return raw;
+                  const t = raw as Record<string, unknown>;
+                  const isDone =
+                    t.done === true ||
+                    t.done === 1 ||
+                    (typeof t.done === "string" &&
+                      (t.done === "1" || t.done.toLowerCase() === "true"));
+                  return { ...t, done: isDone };
+                })
+              : res.tasks;
+            setFtsPayload({ ...res, tasks: normalizedTasks });
+          }
+        })
+        .catch(() => {
+          // Keep instant local matches on transient bridge failure.
+        });
+    }, 120);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, query, scope]);
 
   const showCalmState = !query.trim() && scope === "all";
 
@@ -174,10 +226,11 @@ export function SearchSheet({
       setActiveIndex(-1);
       return;
     }
+    setScope(initialScope);
     setRecentSearches(loadRecentSearches());
     const id = window.setTimeout(() => inputRef.current?.focus(), 40);
     return () => window.clearTimeout(id);
-  }, [open]);
+  }, [open, initialScope]);
 
   useEffect(() => {
     setActiveIndex(-1);
@@ -538,16 +591,19 @@ export function SearchSheet({
                       const colors = task.tag
                         ? (tagColors(task.tag, tags) as CSSProperties)
                         : undefined;
+                      const isDone = Boolean(task.done);
                       return (
                         <button
                           key={task.id}
                           type="button"
                           data-ss-item
-                          className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${task.done ? "is-done" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
+                          className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${isDone ? "is-done" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
                           style={{ ...colors, ...staggerStyle(idx) }}
                           onClick={() => triggerAction({ kind: "task", task })}
                         >
-                          <span className="ss-check-visual" aria-hidden="true" />
+                          <span className="ss-check-visual" aria-hidden="true">
+                            {isDone && <Check size={13} strokeWidth={3} />}
+                          </span>
                           <div className="ss-task-main">
                             <p className="ss-task-title">
                               <HighlightedText

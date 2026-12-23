@@ -283,5 +283,29 @@ export function safeWorkspaceData(value: unknown): AppData {
         : undefined,
     aiBaseUrl: typeof value.aiBaseUrl === "string" ? value.aiBaseUrl : undefined,
     keyStorageReady: Boolean(value.keyStorageReady),
+    ...(object(value.windowMeta) &&
+    typeof value.windowMeta.archivedTaskCount === "number" &&
+    Number.isFinite(value.windowMeta.archivedTaskCount) &&
+    typeof value.windowMeta.totalJournalCount === "number" &&
+    Number.isFinite(value.windowMeta.totalJournalCount) &&
+    typeof value.windowMeta.metricEntriesWindowDays === "number" &&
+    Number.isFinite(value.windowMeta.metricEntriesWindowDays)
+      ? {
+          windowMeta: {
+            archivedTaskCount: Math.max(
+              0,
+              Math.floor(value.windowMeta.archivedTaskCount),
+            ),
+            totalJournalCount: Math.max(
+              0,
+              Math.floor(value.windowMeta.totalJournalCount),
+            ),
+            metricEntriesWindowDays: Math.max(
+              0,
+              Math.floor(value.windowMeta.metricEntriesWindowDays),
+            ),
+          },
+        }
+      : {}),
   };
 }

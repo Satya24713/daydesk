@@ -25,16 +25,17 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  min-height: 44px;
   gap: 12px;
 }
 
 .jn-page-title {
   margin: 0;
-  font-family: var(--jn-serif);
-  font-size: 30px;
-  font-weight: 500;
-  line-height: 1.08;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-size: var(--text-page-title);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
 }
 
@@ -701,7 +702,7 @@
 
 .jn-reader-title {
   margin: 0;
-  font-family: var(--jn-serif);
+  font-family: var(--font-editorial, "Instrument Serif", Georgia, serif);
   font-size: 27px;
   font-weight: 500;
   line-height: 1.22;
@@ -852,7 +853,7 @@
 
 @media (max-width: 640px) {
   .jn-page-title {
-    font-size: 27px;
+    font-size: var(--text-page-title);
   }
   .jn-reader-scroll {
     padding: 16px 18px 36px;
@@ -860,4 +861,12 @@
   .jn-reader-title {
     font-size: 24px;
   }
+}
+
+/* 120Hz scroll containment */
+.jn-entry-card,
+.journal-entry-card {
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }

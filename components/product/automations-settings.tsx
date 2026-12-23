@@ -25,28 +25,19 @@ import {
   WheelColumn,
 } from "@/components/ui/native-pickers";
 
-export type AutomationItem = {
-  id: string;
-  name: string;
-  enabled: boolean;
-  time_hhmm: string;
-  days: string[];
-  prompt: string;
-  include_tasks: boolean;
-  include_trackers: boolean;
-  include_journal: boolean;
-  memory_ids: string[];
-  last_run_at: string | null;
-  created_at?: string;
-  updated_at?: string;
-};
-
-type NotificationSettings = {
-  taskRemindersEnabled: boolean;
-  aiNotificationsEnabled: boolean;
-  hasPermission: boolean;
-  canExactAlarms: boolean;
-};
+import {
+  DEFAULT_NOTIF_SETTINGS,
+  getCachedAutomations,
+  getCachedNotificationSettings,
+  normalizeAutomation,
+  normalizeNotificationSettings,
+  setCachedAutomations,
+  setCachedNotificationSettings,
+  toBoolean,
+  type AutomationItem,
+  type NotificationSettings,
+} from "@/lib/automations-cache";
+export type { AutomationItem, NotificationSettings };
 
 type AutomationDraft = {
   id?: string;
@@ -77,68 +68,8 @@ const ALL_DAYS = DAY_DEFS.map((d) => d.key);
 const WEEKDAYS = ["mon", "tue", "wed", "thu", "fri"];
 const WEEKENDS = ["sat", "sun"];
 
-const DEFAULT_NOTIF_SETTINGS: NotificationSettings = {
-  taskRemindersEnabled: true,
-  aiNotificationsEnabled: true,
-  hasPermission: true,
-  canExactAlarms: true,
-};
-
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
-}
-
-function toBoolean(value: unknown, fallback = false): boolean {
-  if (typeof value === "boolean") return value;
-  if (typeof value === "number") return value !== 0;
-  if (typeof value === "string") {
-    const s = value.trim().toLowerCase();
-    if (s === "true" || s === "1") return true;
-    if (s === "false" || s === "0") return false;
-  }
-  return fallback;
-}
-
-function parseStringArray(raw: unknown, fallback: string[]): string[] {
-  if (Array.isArray(raw)) {
-    return raw.map((item) => String(item).trim()).filter(Boolean);
-  }
-  if (typeof raw === "string" && raw.trim()) {
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed.map((item) => String(item).trim()).filter(Boolean);
-      }
-    } catch {
-      return fallback;
-    }
-  }
-  return fallback;
-}
-
-function normalizeAutomation(raw: Record<string, unknown>): AutomationItem {
-  const days = parseStringArray(raw.days_json ?? raw.days, ALL_DAYS).map((d) =>
-    d.toLowerCase(),
-  );
-  const validDays = days.filter((d) => ALL_DAYS.includes(d as (typeof ALL_DAYS)[number]));
-  return {
-    id: String(raw.id || ""),
-    name: String(raw.name || "Automation"),
-    enabled: toBoolean(raw.enabled, true),
-    time_hhmm:
-      typeof raw.time_hhmm === "string" && /^\d{2}:\d{2}$/.test(raw.time_hhmm)
-        ? raw.time_hhmm
-        : "08:00",
-    days: validDays.length > 0 ? validDays : [...ALL_DAYS],
-    prompt: String(raw.prompt || ""),
-    include_tasks: toBoolean(raw.include_tasks, true),
-    include_trackers: toBoolean(raw.include_trackers, true),
-    include_journal: toBoolean(raw.include_journal, false),
-    memory_ids: parseStringArray(raw.memory_ids_json ?? raw.memory_ids, []),
-    last_run_at: typeof raw.last_run_at === "string" && raw.last_run_at ? raw.last_run_at : null,
-    created_at: typeof raw.created_at === "string" ? raw.created_at : undefined,
-    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : undefined,
-  };
 }
 
 function hhmmTo12h(hhmm: string): { hour12: number; minute: number; period: "AM" | "PM" } {
@@ -250,13 +181,32 @@ function ToggleSwitch({
   );
 }
 
-export function AutomationsSettings({ memories }: { memories: Memory[] }) {
+export function AutomationsSettings({
+  memories,
+  initialAutomations = null,
+  initialNotifSettings = null,
+  onAutomationsLoaded,
+  onNotifSettingsLoaded,
+}: {
+  memories: Memory[];
+  initialAutomations?: AutomationItem[] | null;
+  initialNotifSettings?: NotificationSettings | null;
+  onAutomationsLoaded?: (items: AutomationItem[]) => void;
+  onNotifSettingsLoaded?: (settings: NotificationSettings) => void;
+}) {
   const isNative =
     typeof window !== "undefined" &&
     typeof window.AndroidBridge?.listAutomations === "function";
 
-  const [automations, setAutomations] = useState<AutomationItem[]>([]);
-  const [notif, setNotif] = useState<NotificationSettings>(DEFAULT_NOTIF_SETTINGS);
+  const [automations, setAutomations] = useState<AutomationItem[]>(
+    () => initialAutomations ?? getCachedAutomations() ?? [],
+  );
+  const [hasLoaded, setHasLoaded] = useState(
+    () => initialAutomations !== null || getCachedAutomations() !== null,
+  );
+  const [notif, setNotif] = useState<NotificationSettings>(
+    () => initialNotifSettings ?? getCachedNotificationSettings() ?? DEFAULT_NOTIF_SETTINGS,
+  );
   const [runningIds, setRunningIds] = useState<Set<string>>(() => new Set());
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<AutomationDraft>(() => makeDraft());
@@ -278,16 +228,14 @@ export function AutomationsSettings({ memories }: { memories: Memory[] }) {
     try {
       const raw = window.AndroidBridge.getNotificationSettings();
       const parsed = JSON.parse(raw || "{}") as Partial<NotificationSettings>;
-      setNotif({
-        taskRemindersEnabled: toBoolean(parsed.taskRemindersEnabled, true),
-        aiNotificationsEnabled: toBoolean(parsed.aiNotificationsEnabled, true),
-        hasPermission: toBoolean(parsed.hasPermission, true),
-        canExactAlarms: toBoolean(parsed.canExactAlarms, true),
-      });
+      const nextNotif = normalizeNotificationSettings(parsed);
+      setCachedNotificationSettings(nextNotif);
+      setNotif(nextNotif);
+      onNotifSettingsLoaded?.(nextNotif);
     } catch {
       // Keep current state if bridge payload is malformed.
     }
-  }, []);
+  }, [onNotifSettingsLoaded]);
 
   const loadAutomations = useCallback(() => {
     if (typeof window === "undefined" || !window.AndroidBridge?.listAutomations) {
@@ -297,16 +245,19 @@ export function AutomationsSettings({ memories }: { memories: Memory[] }) {
       const raw = window.AndroidBridge.listAutomations();
       const parsed = JSON.parse(raw || "[]");
       if (Array.isArray(parsed)) {
-        setAutomations(
-          parsed
-            .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
-            .map(normalizeAutomation),
-        );
+        const nextItems = parsed
+          .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
+          .map(normalizeAutomation);
+        setCachedAutomations(nextItems);
+        setAutomations(nextItems);
+        setHasLoaded(true);
+        onAutomationsLoaded?.(nextItems);
       }
     } catch {
+      setHasLoaded(true);
       toast.error("Could not load automations.");
     }
-  }, []);
+  }, [onAutomationsLoaded]);
 
   useEffect(() => {
     if (!isNative) return;
@@ -357,12 +308,15 @@ export function AutomationsSettings({ memories }: { memories: Memory[] }) {
           error?: string;
         };
         if (parsed.error) throw new Error(parsed.error);
-        setNotif({
+        const nextNotif: NotificationSettings = {
           taskRemindersEnabled: toBoolean(parsed.taskRemindersEnabled, nextValue),
           aiNotificationsEnabled: toBoolean(parsed.aiNotificationsEnabled, nextValue),
           hasPermission: toBoolean(parsed.hasPermission, notif.hasPermission),
           canExactAlarms: toBoolean(parsed.canExactAlarms, notif.canExactAlarms),
-        });
+        };
+        setCachedNotificationSettings(nextNotif);
+        setNotif(nextNotif);
+        onNotifSettingsLoaded?.(nextNotif);
       }
     } catch (err) {
       setNotif((prev) => ({ ...prev, [key]: !nextValue }));
@@ -410,9 +364,11 @@ export function AutomationsSettings({ memories }: { memories: Memory[] }) {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         if (parsed.error) throw new Error(String(parsed.error));
         const savedItem = normalizeAutomation(parsed);
-        setAutomations((prev) =>
-          prev.map((a) => (a.id === item.id ? savedItem : a)),
-        );
+        setAutomations((prev) => {
+          const next = prev.map((a) => (a.id === item.id ? savedItem : a));
+          setCachedAutomations(next);
+          return next;
+        });
       }
     } catch (err) {
       setAutomations((prev) =>
@@ -667,7 +623,11 @@ export function AutomationsSettings({ memories }: { memories: Memory[] }) {
           </button>
         </div>
 
-        {automations.length === 0 ? (
+        {!hasLoaded ? (
+          <div className="auto-list" aria-hidden="true">
+            <div className="auto-card" style={{ height: 112 }} />
+          </div>
+        ) : automations.length === 0 ? (
           <div className="auto-empty-card">
             <Sparkles size={18} aria-hidden="true" className="auto-empty-icon" />
             <p className="auto-empty-title">No scheduled briefings yet</p>
