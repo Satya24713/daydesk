@@ -71,3 +71,4 @@ graphify-out/
 /test_device_*.png
 perf-reports/
 Daydesk-*.apk
+/*.html
