@@ -184,6 +184,7 @@ export default function Workspace() {
   const archiveLoadingRef = useRef(false);
   const archiveDoneRef = useRef(false);
   const archivedTaskCountRef = useRef(0);
+  const truncatingRef = useRef(false);
   const confirmClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const promptFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -191,9 +192,9 @@ export default function Workspace() {
   const aiCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const catCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRafRef = useRef<number | null>(null);
-  const sendPromptTextRef = useRef<(rawText: string) => Promise<void>>(
-    async () => {},
-  );
+  const sendPromptTextRef = useRef<
+    (rawText: string, options?: { memoryIds?: string[] }) => Promise<void>
+  >(async () => {});
   const followChat = useRef(true);
   const chatScroll = useRef<HTMLDivElement>(null);
   const [liveMessageIds, setLiveMessageIds] = useState<Set<string>>(
@@ -1372,13 +1373,18 @@ export default function Workspace() {
     }
   }, [streamChannel]);
 
-  async function sendPromptText(rawText: string) {
+  async function sendPromptText(
+    rawText: string,
+    options?: { memoryIds?: string[] },
+  ) {
     const trimmed = rawText.trim();
-    const imagesToSend = attachedImages.map(({ mimeType, data: imgData }) => ({
+    const prevAttachedImages = attachedImages;
+    const prevAttachedMemories = attachedMemories;
+    const imagesToSend = prevAttachedImages.map(({ mimeType, data: imgData }) => ({
       mimeType,
       data: imgData,
     }));
-    const sentImagePreviews = attachedImages.map(({ name, previewUrl }) => ({
+    const sentImagePreviews = prevAttachedImages.map(({ name, previewUrl }) => ({
       name,
       previewUrl,
     }));
@@ -1409,7 +1415,8 @@ export default function Workspace() {
     followChat.current = true;
     const isCurrent = () =>
       aiAbortRef.current === controller && !controller.signal.aborted;
-    const validMemoryIds = attachedMemories
+    const sourceMemoryIds = options?.memoryIds ?? prevAttachedMemories;
+    const validMemoryIds = sourceMemoryIds
       .filter((id) => data.memories?.some((m) => m.id === id))
       .slice(0, MAX_ATTACHED_MEMORIES);
     const sentMemories = validMemoryIds
@@ -1430,10 +1437,12 @@ export default function Workspace() {
       created_at: sentAt,
     };
     const optimisticReply: Message = {
-      ...optimisticUser,
       id: crypto.randomUUID(),
       role: "assistant",
       content: "",
+      proposal: null,
+      applied: 0,
+      created_at: sentAt,
     };
     setLiveMessageIds((prev) => {
       const next = new Set(prev);
@@ -1538,6 +1547,12 @@ export default function Workspace() {
       if ((e as Error)?.name !== "AbortError") {
         setAiError((e as Error).message);
         setPrompt((draft) => draft || trimmed);
+        if (!options?.memoryIds && prevAttachedMemories.length) {
+          setAttachedMemories((prev) => (prev.length ? prev : prevAttachedMemories));
+        }
+        if (prevAttachedImages.length) {
+          setAttachedImages((prev) => (prev.length ? prev : prevAttachedImages));
+        }
       }
     } finally {
       if (aiAbortRef.current === controller) {
@@ -1576,8 +1591,13 @@ export default function Workspace() {
 
   const handleRegenerateReply = useCallback(
     async (id: string, userText: string, userMessageId?: string | null) => {
-      if (aiRequest.current || aiBusyRef.current) return;
+      if (aiRequest.current || aiBusyRef.current || truncatingRef.current) return;
       const truncateId = userMessageId || id;
+      const targetUserMsg = userMessageId
+        ? data?.messages.find((m) => m.id === userMessageId)
+        : undefined;
+      const memoryIds = targetUserMsg?.memories?.map((m) => m.id);
+      truncatingRef.current = true;
       setRegenId(id);
       if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
       regenSpinTimer.current = setTimeout(() => {
@@ -1587,39 +1607,53 @@ export default function Workspace() {
       try {
         await api("assistant/truncate", "POST", { messageId: truncateId });
       } catch (e) {
+        truncatingRef.current = false;
         toast.error((e as Error).message || "Could not retry reply.");
         return;
       }
+      truncatingRef.current = false;
       setData((current) => {
         if (!current) return current;
         const idx = current.messages.findIndex((m) => m.id === truncateId);
         if (idx === -1) return current;
         return { ...current, messages: current.messages.slice(0, idx) };
       });
-      void sendPromptTextRef.current(userText);
+      void sendPromptTextRef.current(
+        userText,
+        memoryIds?.length ? { memoryIds } : undefined,
+      );
     },
-    [],
+    [data?.messages],
   );
 
   const handleEditUserMessage = useCallback(
     async (messageId: string, nextText: string) => {
       const trimmed = nextText.trim();
-      if (!trimmed || aiRequest.current || aiBusyRef.current) return;
+      if (!trimmed || aiRequest.current || aiBusyRef.current || truncatingRef.current)
+        return;
+      const targetUserMsg = data?.messages.find((m) => m.id === messageId);
+      const memoryIds = targetUserMsg?.memories?.map((m) => m.id);
+      truncatingRef.current = true;
       try {
         await api("assistant/truncate", "POST", { messageId });
       } catch (e) {
+        truncatingRef.current = false;
         toast.error((e as Error).message || "Could not edit message.");
         return;
       }
+      truncatingRef.current = false;
       setData((current) => {
         if (!current) return current;
         const idx = current.messages.findIndex((m) => m.id === messageId);
         if (idx === -1) return current;
         return { ...current, messages: current.messages.slice(0, idx) };
       });
-      void sendPromptTextRef.current(trimmed);
+      void sendPromptTextRef.current(
+        trimmed,
+        memoryIds?.length ? { memoryIds } : undefined,
+      );
     },
-    [],
+    [data?.messages],
   );
 
   const handleToggleDismissProposal = useCallback((id: string) => {

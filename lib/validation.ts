@@ -45,7 +45,7 @@ const baseActionSchema = z.discriminatedUnion("type", [
   taskPatch.extend({
     type: z.literal("task_update"),
     id: text(100).min(1),
-    metric_id: text(100).min(1).optional(),
+    metric_id: text(100).optional(),
   }),
   z.object({ type: z.literal("task_delete"), id: text(100).min(1) }).strict(),
   journalSchema

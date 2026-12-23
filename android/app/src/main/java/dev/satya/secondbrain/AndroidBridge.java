@@ -2238,7 +2238,12 @@ public class AndroidBridge {
             String inner = m.group(1) == null ? "" : m.group(1).trim();
             if (inner.isEmpty()) continue;
             if (inner.startsWith("{") && inner.endsWith("}")) {
-                actions.put(new JSONObject(stripTrailingJsonCommas(inner)));
+                try {
+                    actions.put(new JSONObject(stripTrailingJsonCommas(inner)));
+                } catch (Exception invalid) {
+                    android.util.Log.w("DaydeskAI", "Malformed JSON inside <tool_call>: " + invalid.getMessage(), invalid);
+                    throw new Exception(AssistantValidation.INVALID_PLAN, invalid);
+                }
                 continue;
             }
             int firstArg = inner.toLowerCase(Locale.US).indexOf("<arg_key>");

@@ -5,6 +5,19 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.1] - 2026-12-23
+
+### Fixed
+- **Tracker unlink validation**: Removed `.min(1)` on `metric_id` in `task_update` (`lib/validation.ts`) so empty strings can unlink a linked tracker without triggering an invalid-plan error.
+- **Attachment recovery on failed send**: Snapshotted `attachedImages` and `attachedMemories` before clearing on send (`components/workspace.tsx`) and restored them on non-abort request errors.
+- **Malformed XML `<tool_call>` handling**: Caught JSON parse errors inside `<tool_call>{...}</tool_call>` blocks in `AndroidBridge.parseXmlToolCalls`, logging a warning and throwing `AssistantValidation.INVALID_PLAN`.
+- **Edit/Retry race & memory preservation**: Added a `truncatingRef` guard to prevent double-tap `assistant/truncate` calls and forwarded original `memoryIds` on Retry/Edit resends.
+- **Assistant message memory hygiene**: Constructed `optimisticReply` without spreading `optimisticUser` so assistant replies no longer retain duplicate base64 image previews or memory lists.
+- **Composer chip badge clearance**: Increased `.composer-chips` padding (`8px 8px 4px 2px`) in `app/chat.css` to prevent corner dismiss badge/shadow clipping.
+
+### Changed
+- Bumped app version to `2.5.1` (`versionCode 19`, `versionName 2.5.1`) in `package.json` and `android/app/build.gradle`.
+
 ## [2.5.0] - 2026-12-23
 
 **Chat UX Overhaul, In-Place Edit/Retry, Smart Tracker Linking, Hardened Multi-Model Parser & Native Photo Picker**

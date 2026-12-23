@@ -1900,7 +1900,7 @@
   gap: 8px;
   overflow-x: auto;
   overflow-y: visible;
-  padding: 6px 6px 2px 2px;
+  padding: 8px 8px 4px 2px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
