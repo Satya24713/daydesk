@@ -125,8 +125,8 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
 
             try (Cursor c = db.rawQuery(
                     "SELECT COUNT(*) FROM tasks WHERE user_id = ? AND done = 1 AND (" +
-                            "(due_at IS NOT NULL AND due_at >= ? AND due_at < ?) OR " +
-                            "(due_at IS NULL AND completed_at IS NOT NULL AND completed_at >= ? AND completed_at < ?)" +
+                            "(completed_at IS NOT NULL AND completed_at >= ? AND completed_at < ?) OR " +
+                            "(completed_at IS NULL AND due_at IS NOT NULL AND due_at >= ? AND due_at < ?)" +
                             ")",
                     new String[]{DatabaseHelper.DEFAULT_USER_ID, startIso, endIso, startIso, endIso})) {
                 if (c.moveToFirst()) completedToday = c.getInt(0);

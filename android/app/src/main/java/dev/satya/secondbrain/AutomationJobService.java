@@ -21,7 +21,7 @@ public class AutomationJobService extends JobService {
         executor.execute(() -> {
             boolean needsReschedule = false;
             try {
-                needsReschedule = AutomationReceiver.executeAutomation(getApplicationContext(), autoId, false);
+                needsReschedule = AutomationReceiver.executeAutomation(getApplicationContext(), autoId, true);
             } finally {
                 jobFinished(params, needsReschedule);
             }

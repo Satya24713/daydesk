@@ -2,6 +2,7 @@ package dev.satya.secondbrain;
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
+import android.app.job.JobScheduler;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -190,15 +191,22 @@ public final class AlarmScheduler {
 
     public static void cancelAutomation(Context ctx, String id) {
         if (ctx == null || id == null || id.trim().isEmpty()) return;
+        int requestCode = autoRequestCode(id);
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) return;
-
-        Intent intent = new Intent(ctx, AutomationReceiver.class);
-        intent.setAction(AutomationReceiver.ACTION_RUN_AUTOMATION);
-        PendingIntent pi = PendingIntent.getBroadcast(ctx, autoRequestCode(id), intent, immutableFlags());
-        try {
-            am.cancel(pi);
-        } catch (Exception ignored) { }
+        if (am != null) {
+            Intent intent = new Intent(ctx, AutomationReceiver.class);
+            intent.setAction(AutomationReceiver.ACTION_RUN_AUTOMATION);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, requestCode, intent, immutableFlags());
+            try {
+                am.cancel(pi);
+            } catch (Exception ignored) { }
+        }
+        JobScheduler scheduler = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (scheduler != null) {
+            try {
+                scheduler.cancel(requestCode);
+            } catch (Exception ignored) { }
+        }
     }
 
     public static long computeNextOccurrenceMillis(String timeHhmm, String daysJson, TimeZone tz) {

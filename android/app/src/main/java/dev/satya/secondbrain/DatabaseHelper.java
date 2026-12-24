@@ -665,8 +665,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 // Journal
                 JSONArray journal = new JSONArray();
                 String journalSql = windowed
-                        ? "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT " + JOURNAL_WINDOW_LIMIT
-                        : "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC";
+                        ? "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT " + JOURNAL_WINDOW_LIMIT
+                        : "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC, id DESC";
                 try (Cursor jCursor = db.rawQuery(journalSql, new String[]{DEFAULT_USER_ID})) {
                     while (jCursor.moveToNext()) {
                         journal.put(readJournalRow(jCursor));
@@ -1226,7 +1226,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
     private static double convertedValue(double value, double sourceScale, double targetScale) throws Exception {
         if (sourceScale == targetScale) return value;
-        double result = (value * sourceScale) / targetScale;
+        if (!Double.isFinite(value) || !Double.isFinite(sourceScale) || !Double.isFinite(targetScale) || targetScale == 0.0) {
+            throw new Exception("The converted measurement is too large.");
+        }
+        double result = java.math.BigDecimal.valueOf(value)
+                .multiply(java.math.BigDecimal.valueOf(sourceScale))
+                .divide(java.math.BigDecimal.valueOf(targetScale), new java.math.MathContext(12))
+                .doubleValue();
         if (Double.isNaN(result) || Double.isInfinite(result)) throw new Exception("The converted measurement is too large.");
         return result;
     }
