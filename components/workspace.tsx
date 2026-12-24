@@ -681,280 +681,95 @@ export default function Workspace() {
     );
   }, []);
 
-  const toggle = useCallback(
-    async (task: Task) => {
-      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
-      const completing = !task.done;
+  const replaceTaskInState = useCallback((taskId: string, nextTask: Task) => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            tasks: prev.tasks.map((t) => (t.id === taskId ? nextTask : t)),
+          }
+        : prev,
+    );
+  }, []);
+
+  const runOptimisticTaskPatch = useCallback(
+    async ({
+      task,
+      optimisticTask,
+      patch,
+      undoPatch,
+      onOptimisticApplied,
+      onSuccess,
+    }: {
+      task: Task;
+      optimisticTask: Task;
+      patch: Record<string, unknown>;
+      undoPatch: Record<string, unknown>;
+      onOptimisticApplied?: () => void;
+      onSuccess: (undoAction: { label: string; onClick: () => void }) => void;
+    }) => {
       const previousTask: Task = { ...task };
-      const optimisticTask: Task = {
-        ...task,
-        done: completing ? 1 : 0,
-        completed_at: completing ? new Date().toISOString() : null,
-      };
       // Frame-0 optimistic update
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              tasks: prev.tasks.map((t) =>
-                t.id === task.id ? optimisticTask : t,
-              ),
-            }
-          : prev,
-      );
-      if (completing) haptic("success");
+      replaceTaskInState(task.id, optimisticTask);
+      onOptimisticApplied?.();
 
       try {
-        const updated = await api<Task>(`tasks/${task.id}`, "PATCH", {
-          done: completing,
-        });
+        const updated = await api<Task>(`tasks/${task.id}`, "PATCH", patch);
         if (updated && updated.id) {
-          setData((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  tasks: prev.tasks.map((t) =>
-                    t.id === task.id ? updated : t,
-                  ),
-                }
-              : prev,
-          );
+          replaceTaskInState(task.id, updated);
         }
-        const linkedMetricId = completing ? getLinkedTrackerId(task.id) : "";
-        const linkedMetric = linkedMetricId
-          ? metrics.find((m) => m.id === linkedMetricId) || null
-          : null;
         const undoAction = {
           label: "Undo",
           onClick: () => {
             if (!startBusy(task.id)) return;
-            setData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    tasks: prev.tasks.map((t) =>
-                      t.id === task.id ? previousTask : t,
-                    ),
-                  }
-                : prev,
-            );
-            void api<Task>(`tasks/${task.id}`, "PATCH", {
-              done: !!previousTask.done,
-            })
+            replaceTaskInState(task.id, previousTask);
+            void api<Task>(`tasks/${task.id}`, "PATCH", undoPatch)
               .then((reconciled) => {
                 if (reconciled && reconciled.id) {
-                  setData((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          tasks: prev.tasks.map((t) =>
-                            t.id === task.id ? reconciled : t,
-                          ),
-                        }
-                      : prev,
-                  );
+                  replaceTaskInState(task.id, reconciled);
                 }
               })
               .catch((e) => {
-                setData((prev) =>
-                  prev
-                    ? {
-                        ...prev,
-                        tasks: prev.tasks.map((t) =>
-                          t.id === task.id ? optimisticTask : t,
-                        ),
-                      }
-                    : prev,
-                );
+                replaceTaskInState(task.id, optimisticTask);
                 toast.error((e as Error).message);
               })
               .finally(() => stopBusy(task.id));
           },
         };
-        toast.success(
-          task.done ? "Task reopened" : "A little lighter. Task complete.",
-          linkedMetric
-            ? {
-                action: {
-                  label: `Log ${linkedMetric.title}`,
-                  onClick: () => {
-                    haptic("light");
-                    setLogMetric(linkedMetric);
-                  },
-                },
-                cancel: undoAction,
-              }
-            : { action: undoAction },
-        );
+        onSuccess(undoAction);
       } catch (e) {
         // Roll back on API failure
-        setData((prev) =>
-          prev
-            ? {
-                ...prev,
-                tasks: prev.tasks.map((t) =>
-                  t.id === task.id ? previousTask : t,
-                ),
-              }
-            : prev,
-        );
+        replaceTaskInState(task.id, previousTask);
         toast.error((e as Error).message);
       } finally {
         stopBusy(task.id);
       }
     },
-    [metrics, startBusy, stopBusy],
+    [replaceTaskInState, startBusy, stopBusy],
   );
 
-  const snoozeToTomorrow = useCallback(
-    async (task: Task) => {
-      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
-      const previousTask: Task = { ...task };
-      const previousDue = task.due_at;
-      const previousCompletedAt = task.completed_at;
-      const wasDone = !!task.done;
-      const target = computeSnoozeTarget(task, today, tz);
-      if (!target) {
-        stopBusy(task.id);
-        return;
-      }
-      const optimisticTask: Task = {
-        ...task,
-        due_at: target.nextDueAt,
-        ...(wasDone ? { done: 0, completed_at: null } : {}),
-      };
+  const runTaskDueBatch = useCallback(
+    async (
+      items: Array<{ id: string; due_at: string | null }>,
+      rollbackDueById: Map<string, string | null>,
+    ) => {
+      const nextDueById = new Map(items.map((item) => [item.id, item.due_at]));
       // Frame-0 optimistic update
       setData((prev) =>
         prev
           ? {
               ...prev,
               tasks: prev.tasks.map((t) =>
-                t.id === task.id ? optimisticTask : t,
+                nextDueById.has(t.id)
+                  ? { ...t, due_at: nextDueById.get(t.id) ?? t.due_at }
+                  : t,
               ),
             }
           : prev,
       );
-
-      try {
-        const updated = await api<Task>(`tasks/${task.id}`, "PATCH", {
-          due_at: target.nextDueAt,
-          ...(wasDone ? { done: false } : {}),
-        });
-        if (updated && updated.id) {
-          setData((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  tasks: prev.tasks.map((t) =>
-                    t.id === task.id ? updated : t,
-                  ),
-                }
-              : prev,
-          );
-        }
-        toast.success(target.toastLabel, {
-          action: {
-            label: "Undo",
-            onClick: () => {
-              if (!startBusy(task.id)) return;
-              setData((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      tasks: prev.tasks.map((t) =>
-                        t.id === task.id ? previousTask : t,
-                      ),
-                    }
-                  : prev,
-              );
-              void api<Task>(`tasks/${task.id}`, "PATCH", {
-                due_at: previousDue,
-                ...(wasDone
-                  ? {
-                      done: true,
-                      ...(previousCompletedAt
-                        ? { completed_at: previousCompletedAt }
-                        : {}),
-                    }
-                  : {}),
-              })
-                .then((reconciled) => {
-                  if (reconciled && reconciled.id) {
-                    setData((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            tasks: prev.tasks.map((t) =>
-                              t.id === task.id ? reconciled : t,
-                            ),
-                          }
-                        : prev,
-                    );
-                  }
-                })
-                .catch((e) => {
-                  setData((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          tasks: prev.tasks.map((t) =>
-                            t.id === task.id ? optimisticTask : t,
-                          ),
-                        }
-                      : prev,
-                  );
-                  toast.error((e as Error).message);
-                })
-                .finally(() => stopBusy(task.id));
-            },
-          },
-        });
-      } catch (e) {
-        setData((prev) =>
-          prev
-            ? {
-                ...prev,
-                tasks: prev.tasks.map((t) =>
-                  t.id === task.id ? previousTask : t,
-                ),
-              }
-            : prev,
-        );
-        toast.error((e as Error).message);
-      } finally {
-        stopBusy(task.id);
-      }
-    },
-    [startBusy, stopBusy, today, tz],
-  );
-
-  const triageOverdueToToday = useCallback(async () => {
-    if (triagingOverdue || !overdueTasks.length) return;
-    setTriagingOverdue(true);
-    const previousDueById = overdueTasks.map((t) => ({
-      id: t.id,
-      due_at: t.due_at,
-    }));
-    const previousMap = new Map(previousDueById.map((p) => [p.id, p.due_at]));
-    const updates = computeOverdueTriageUpdates(overdueTasks, today, tz);
-    const nextMap = new Map(updates.map((u) => [u.id, u.due_at]));
-    // Frame-0 optimistic update
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            tasks: prev.tasks.map((t) =>
-              nextMap.has(t.id)
-                ? { ...t, due_at: nextMap.get(t.id) ?? t.due_at }
-                : t,
-            ),
-          }
-        : prev,
-    );
-    try {
       const settled = await Promise.allSettled(
-        updates.map((u) =>
-          api<Task>(`tasks/${u.id}`, "PATCH", { due_at: u.due_at }),
+        items.map((item) =>
+          api<Task>(`tasks/${item.id}`, "PATCH", { due_at: item.due_at }),
         ),
       );
       const reconciledMap = new Map<string, Task>();
@@ -962,7 +777,7 @@ export default function Workspace() {
       const failedIds = new Set<string>();
       let firstError: string | null = null;
       settled.forEach((outcome, index) => {
-        const id = updates[index].id;
+        const id = items[index].id;
         if (outcome.status === "fulfilled") {
           succeededIds.add(id);
           if (outcome.value && outcome.value.id) {
@@ -986,8 +801,8 @@ export default function Workspace() {
                 tasks: prev.tasks.map((t) => {
                   const reconciled = reconciledMap.get(t.id);
                   if (reconciled) return reconciled;
-                  if (failedIds.has(t.id) && previousMap.has(t.id)) {
-                    return { ...t, due_at: previousMap.get(t.id) ?? t.due_at };
+                  if (failedIds.has(t.id) && rollbackDueById.has(t.id)) {
+                    return { ...t, due_at: rollbackDueById.get(t.id) ?? t.due_at };
                   }
                   return t;
                 }),
@@ -995,6 +810,111 @@ export default function Workspace() {
             : prev,
         );
       }
+      return { succeededIds, failedIds, firstError };
+    },
+    [],
+  );
+
+  const toggle = useCallback(
+    async (task: Task) => {
+      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
+      const completing = !task.done;
+      const optimisticTask: Task = {
+        ...task,
+        done: completing ? 1 : 0,
+        completed_at: completing ? new Date().toISOString() : null,
+      };
+      await runOptimisticTaskPatch({
+        task,
+        optimisticTask,
+        patch: { done: completing },
+        undoPatch: { done: !!task.done },
+        onOptimisticApplied: () => {
+          if (completing) haptic("success");
+        },
+        onSuccess: (undoAction) => {
+          const linkedMetricId = completing ? getLinkedTrackerId(task.id) : "";
+          const linkedMetric = linkedMetricId
+            ? metrics.find((m) => m.id === linkedMetricId) || null
+            : null;
+          toast.success(
+            task.done ? "Task reopened" : "A little lighter. Task complete.",
+            linkedMetric
+              ? {
+                  action: {
+                    label: `Log ${linkedMetric.title}`,
+                    onClick: () => {
+                      haptic("light");
+                      setLogMetric(linkedMetric);
+                    },
+                  },
+                  cancel: undoAction,
+                }
+              : { action: undoAction },
+          );
+        },
+      });
+    },
+    [metrics, runOptimisticTaskPatch, startBusy],
+  );
+
+  const snoozeToTomorrow = useCallback(
+    async (task: Task) => {
+      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
+      const previousDue = task.due_at;
+      const previousCompletedAt = task.completed_at;
+      const wasDone = !!task.done;
+      const target = computeSnoozeTarget(task, today, tz);
+      if (!target) {
+        stopBusy(task.id);
+        return;
+      }
+      const optimisticTask: Task = {
+        ...task,
+        due_at: target.nextDueAt,
+        ...(wasDone ? { done: 0, completed_at: null } : {}),
+      };
+      await runOptimisticTaskPatch({
+        task,
+        optimisticTask,
+        patch: {
+          due_at: target.nextDueAt,
+          ...(wasDone ? { done: false } : {}),
+        },
+        undoPatch: {
+          due_at: previousDue,
+          ...(wasDone
+            ? {
+                done: true,
+                ...(previousCompletedAt
+                  ? { completed_at: previousCompletedAt }
+                  : {}),
+              }
+            : {}),
+        },
+        onSuccess: (undoAction) => {
+          toast.success(target.toastLabel, { action: undoAction });
+        },
+      });
+    },
+    [runOptimisticTaskPatch, startBusy, stopBusy, today, tz],
+  );
+
+  const triageOverdueToToday = useCallback(async () => {
+    if (triagingOverdue || !overdueTasks.length) return;
+    setTriagingOverdue(true);
+    const previousDueById = overdueTasks.map((t) => ({
+      id: t.id,
+      due_at: t.due_at,
+    }));
+    const previousMap = new Map(previousDueById.map((p) => [p.id, p.due_at]));
+    const updates = computeOverdueTriageUpdates(overdueTasks, today, tz);
+    const nextMap = new Map(updates.map((u) => [u.id, u.due_at]));
+    try {
+      const { succeededIds, failedIds, firstError } = await runTaskDueBatch(
+        updates,
+        previousMap,
+      );
       if (succeededIds.size === 0) {
         toast.error(firstError || "Couldn't move overdue tasks.");
         return;
@@ -1014,63 +934,15 @@ export default function Workspace() {
           action: {
             label: "Undo",
             onClick: () => {
-              setData((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      tasks: prev.tasks.map((t) =>
-                        succeededIds.has(t.id) && previousMap.has(t.id)
-                          ? { ...t, due_at: previousMap.get(t.id) ?? t.due_at }
-                          : t,
-                      ),
-                    }
-                  : prev,
-              );
-              void Promise.allSettled(
-                movedPrevious.map((p) =>
-                  api<Task>(`tasks/${p.id}`, "PATCH", { due_at: p.due_at }),
-                ),
-              ).then((undoSettled) => {
-                const restoredMap = new Map<string, Task>();
-                const undoFailedIds = new Set<string>();
-                let undoError: string | null = null;
-                undoSettled.forEach((outcome, index) => {
-                  const id = movedPrevious[index].id;
-                  if (outcome.status === "fulfilled") {
-                    if (outcome.value && outcome.value.id) {
-                      restoredMap.set(outcome.value.id, outcome.value);
-                    }
-                  } else {
-                    undoFailedIds.add(id);
-                    if (!undoError) {
-                      undoError =
-                        outcome.reason instanceof Error
-                          ? outcome.reason.message
-                          : String(outcome.reason);
-                    }
+              void runTaskDueBatch(movedPrevious, nextMap).then(
+                ({ failedIds: undoFailedIds, firstError: undoError }) => {
+                  if (undoFailedIds.size > 0) {
+                    toast.error(
+                      undoError || "Couldn't undo all overdue task changes.",
+                    );
                   }
-                });
-                if (restoredMap.size > 0 || undoFailedIds.size > 0) {
-                  setData((prev) =>
-                    prev
-                      ? {
-                          ...prev,
-                          tasks: prev.tasks.map((t) => {
-                            const restored = restoredMap.get(t.id);
-                            if (restored) return restored;
-                            if (undoFailedIds.has(t.id) && nextMap.has(t.id)) {
-                              return { ...t, due_at: nextMap.get(t.id) ?? t.due_at };
-                            }
-                            return t;
-                          }),
-                        }
-                      : prev,
-                  );
-                }
-                if (undoFailedIds.size > 0) {
-                  toast.error(undoError || "Couldn't undo all overdue task changes.");
-                }
-              });
+                },
+              );
             },
           },
         },
@@ -1078,7 +950,7 @@ export default function Workspace() {
     } finally {
       setTriagingOverdue(false);
     }
-  }, [overdueTasks, today, triagingOverdue, tz]);
+  }, [overdueTasks, runTaskDueBatch, today, triagingOverdue, tz]);
 
   const changeView = useCallback((v: View) => {
     haptic("light");
