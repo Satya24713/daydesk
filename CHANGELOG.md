@@ -5,6 +5,24 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-24
+
+**Migrates task-tracker links to SQLite schema v9 for full backup parity, streamlines Android widget/bridge/alarm internals, and strengthens validation and SPA modularity with expanded test coverage.**
+
+### Added
+- **SQLite schema v9 (`task_tracker_links`):** Persist task-to-tracker links in SQLite with `ON DELETE CASCADE` foreign keys and a `(user_id, metric_id)` index (`DatabaseHelper.DATABASE_VERSION = 9`), hydrate them in workspace payloads, and migrate legacy `localStorage` links automatically.
+- **Native task-tracker link API:** Add `task-tracker-links` (`GET`), `task-tracker-links/:taskId` (`PUT`), `task-tracker-links/replace` (`POST`), and `task-tracker-links/merge` (`POST`) routes in `AndroidBridge` with matching client helpers in `lib/client.ts`.
+- **Backup validation & parity:** Require `task_tracker_links` when validating v9 SQLite backups in `MainActivity` and persist restored links through SQLite in `importWorkspaceBackup`.
+- **Test coverage:** Add `AlarmSchedulerTest` plus new regression and contract suites in `tests/task-tracker-links.test.mjs`, `tests/tracking.test.mjs`, `tests/assistant-contract.test.mjs`, and `tests/assistant-stream.test.mjs`, and expand `UpgradeTest` for schema v9 link integrity and cascades.
+
+### Changed
+- **Android internals & widgets:** Extract shared streak calculation into `TrackerStats`, simplify `AssistantTime.addContext`, centralize widget `RemoteViews` binding in `WidgetUpdater`, collapse the Today widget count query, resolve timezone once in `AlarmScheduler.rescheduleAll`, and tighten automation, task validation, and WebView event boundaries.
+- **Bridge & validation:** Route automations and notification settings through `handleApiAsync`, decompose `AssistantValidation` and align TypeScript action invariants, and unify `Metric` / `MetricEntry` schemas in `lib/record-schemas.ts`.
+- **SPA maintainability:** Decompose `PendingProposalCard` row rendering in `chat-drawer.tsx`, deduplicate task batch mutation and undo wiring in `workspace.tsx`, decompose `buildActionSnapshot`, isolate backup restore and simplify tracker chart scaling, and remove unused UI modules (`components/ui/dialog.tsx`, `components/ui/tab-pager.tsx`).
+
+### Fixed
+- **Widget refresh:** Remove redundant pre-broadcast `notifyAppWidgetViewDataChanged` calls in `WidgetUpdater`.
+
 ## [2.7.8] - 2026-12-24
 
 **Bug fixes across Android assistant context, automations, widgets, database precision, backup restore, tracker charts, and calendar touch handling.**
