@@ -96,7 +96,7 @@ public class UpgradeTest extends InstrumentationTestCase {
         database().getWritableDatabase().execSQL("INSERT INTO tasks (id,user_id,title,due_at,created_at,updated_at) VALUES ('foreign-clock-fixture','other-fixture-user','Call Raj Bhai','2026-10-02T08:00:00Z','2026-09-30T00:00:00Z','2026-09-30T00:00:00Z')");
         assertEquals("The model's bounded context does not include this later task", 100, database().getAiContext().getJSONArray("tasks").length());
         AndroidBridge bridge = new AndroidBridge(isolatedContext, database(), null) {
-            @Override JSONObject callGeminiAssistant(String key, String userPrompt, JSONObject contextObj, ChunkListener listener) throws Exception {
+            @Override JSONObject callGeminiAssistant(String key, String userPrompt, JSONObject contextObj, ChunkListener listener, long deadlineAt, int expectedGen, int expectedAssistantGen, String requestedModel, JSONArray images, boolean thinkingEnabled) throws Exception {
                 fail("A saved task timing lookup must not make a Gemini request");
                 return null;
             }
@@ -143,7 +143,7 @@ public class UpgradeTest extends InstrumentationTestCase {
             legacy.setVersion(1);
         }
         JSONObject data = workspace();
-        assertEquals(3, database().getReadableDatabase().getVersion());
+        assertEquals(DatabaseHelper.DATABASE_VERSION, database().getReadableDatabase().getVersion());
         JSONArray tasks = data.getJSONArray("tasks");
         assertEquals(2, tasks.length());
         JSONObject task = row(tasks, "legacy-task");
@@ -669,7 +669,7 @@ public class UpgradeTest extends InstrumentationTestCase {
         }
 
         JSONObject data = workspace();
-        assertEquals(3, database().getReadableDatabase().getVersion());
+        assertEquals(DatabaseHelper.DATABASE_VERSION, database().getReadableDatabase().getVersion());
 
         JSONArray memories = data.getJSONArray("memories");
         assertEquals(3, memories.length());
@@ -762,7 +762,11 @@ public class UpgradeTest extends InstrumentationTestCase {
         database().updateJournal(id, json("{\"body\":\"Edited entry\"}"));
         JSONObject afterBodyEdit = row(workspace().getJSONArray("journal"), id);
         assertEquals("Edited entry", afterBodyEdit.getString("body"));
-        assertTrue("Changing body without explicit summary must clear stale summary", afterBodyEdit.isNull("summary"));
+        assertEquals("Omitting summary must preserve existing summary", "First summary", afterBodyEdit.getString("summary"));
+
+        database().updateJournal(id, json("{\"summary\":\"\"}"));
+        JSONObject afterClearSummary = row(workspace().getJSONArray("journal"), id);
+        assertTrue("Passing empty summary must clear summary", afterClearSummary.isNull("summary"));
 
         database().updateJournal(id, json("{\"body\":\"Second edit\",\"summary\":\"Fresh summary\"}"));
         JSONObject afterExplicitSummary = row(workspace().getJSONArray("journal"), id);

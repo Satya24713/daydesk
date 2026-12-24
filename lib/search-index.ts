@@ -62,10 +62,17 @@ export type SearchIndex = {
   noteSnippetById: Map<string, { snippet: string; meta: string }>;
 };
 
-const WORD_RE = /[a-z0-9]+/g;
+const WORD_RE = /[\p{L}\p{N}]+/gu;
+const DIACRITICS_RE = /[\u0300-\u036f]/g;
 
 function tokenize(text: string): string[] {
-  return text.toLowerCase().match(WORD_RE) ?? [];
+  return (
+    text
+      .normalize("NFKD")
+      .replace(DIACRITICS_RE, "")
+      .toLowerCase()
+      .match(WORD_RE) ?? []
+  );
 }
 
 function insertTrie(root: TrieNode, token: string, docId: number) {

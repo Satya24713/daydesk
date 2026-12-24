@@ -858,6 +858,9 @@ export function TrackerPanel({
     prevPropEntriesRef.current = propEntries;
     const isNative =
       typeof window !== "undefined" && Boolean(window.AndroidBridge);
+    if (propEntriesChanged && !needsFullHistory) {
+      fullHydratedRef.current = false;
+    }
     if (!isNative || !needsFullHistory || fullHydratingRef.current) {
       return;
     }

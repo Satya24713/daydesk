@@ -179,6 +179,8 @@ export default function Workspace() {
   const clearingAiRef = useRef(false);
   const aiConfiguredRef = useRef(false);
   const lastSentPromptRef = useRef("");
+  const lastSentImagesRef = useRef<AttachedImage[]>([]);
+  const lastSentMemoriesRef = useRef<string[]>([]);
   const [beginWorkspaceLoad] = useState(createLatestRequest);
   const [busyLock] = useState(createBusyLock);
   const [workspaceLoaded] = useState(createLoadedTracker);
@@ -194,7 +196,7 @@ export default function Workspace() {
   const catCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const sendPromptTextRef = useRef<
-    (rawText: string, options?: { memoryIds?: string[]; isResend?: boolean }) => Promise<void>
+    (rawText: string, options?: { memoryIds?: string[]; isResend?: boolean; isFirstMessage?: boolean }) => Promise<void>
   >(async () => {});
   const followChat = useRef(true);
   const chatScroll = useRef<HTMLDivElement>(null);
@@ -331,15 +333,21 @@ export default function Workspace() {
         before = nextBefore;
       }
       archiveDoneRef.current = true;
-      if (archived.length > 0) {
-        setData((prev) => {
-          if (!prev) return prev;
-          const seen = new Set(prev.tasks.map((t) => t.id));
-          const extra = archived.filter((t) => !seen.has(t.id));
-          if (!extra.length) return prev;
-          return { ...prev, tasks: [...prev.tasks, ...extra] };
-        });
-      }
+      archivedTaskCountRef.current = 0;
+      setData((prev) => {
+        if (!prev) return prev;
+        const seen = new Set(prev.tasks.map((t) => t.id));
+        const extra = archived.filter((t) => !seen.has(t.id));
+        const hasArchivedBadge = (prev.windowMeta?.archivedTaskCount ?? 0) > 0;
+        if (!extra.length && !hasArchivedBadge) return prev;
+        return {
+          ...prev,
+          tasks: extra.length ? [...prev.tasks, ...extra] : prev.tasks,
+          windowMeta: prev.windowMeta
+            ? { ...prev.windowMeta, archivedTaskCount: 0 }
+            : prev.windowMeta,
+        };
+      });
     } catch {
       // Allow retry on next month navigation.
     } finally {
@@ -1391,7 +1399,11 @@ export default function Workspace() {
   const stopPrompt = useCallback(() => {
     const wasBusy = aiRequest.current || aiBusyRef.current;
     const cancelledText = wasBusy ? lastSentPromptRef.current.trim() : "";
+    const cancelledImages = wasBusy ? lastSentImagesRef.current : [];
+    const cancelledMemories = wasBusy ? lastSentMemoriesRef.current : [];
     lastSentPromptRef.current = "";
+    lastSentImagesRef.current = [];
+    lastSentMemoriesRef.current = [];
     aiCancelledRef.current = true;
     const controller = aiAbortRef.current;
     aiAbortRef.current = null;
@@ -1410,11 +1422,17 @@ export default function Workspace() {
     if (cancelledText) {
       setPrompt((prev) => (prev.trim() ? prev : cancelledText));
     }
+    if (cancelledImages.length) {
+      setAttachedImages((prev) => (prev.length ? prev : cancelledImages));
+    }
+    if (cancelledMemories.length) {
+      setAttachedMemories((prev) => (prev.length ? prev : cancelledMemories));
+    }
   }, [streamChannel]);
 
   async function sendPromptText(
     rawText: string,
-    options?: { memoryIds?: string[]; isResend?: boolean },
+    options?: { memoryIds?: string[]; isResend?: boolean; isFirstMessage?: boolean },
   ) {
     const isResend = !!options?.isResend;
     const trimmed = rawText.trim();
@@ -1442,6 +1460,8 @@ export default function Workspace() {
 
     aiCancelledRef.current = false;
     lastSentPromptRef.current = trimmed;
+    lastSentImagesRef.current = prevAttachedImages;
+    lastSentMemoriesRef.current = options?.memoryIds ? [] : prevAttachedMemories;
     const controller = new AbortController();
     aiAbortRef.current = controller;
     aiRequest.current = true;
@@ -1525,7 +1545,7 @@ export default function Workspace() {
             )
               .slice(0, 100)
               .map((t) => t.id),
-            is_first_message: (data?.messages?.length || 0) === 0,
+            is_first_message: options?.isFirstMessage ?? (data?.messages?.length || 0) === 0,
           },
         },
         () => {
@@ -1604,6 +1624,8 @@ export default function Workspace() {
       if (aiAbortRef.current === controller) {
         aiAbortRef.current = null;
         lastSentPromptRef.current = "";
+        lastSentImagesRef.current = [];
+        lastSentMemoriesRef.current = [];
         streamChannel.finish();
         aiRequest.current = false;
         aiBusyRef.current = false;
@@ -1660,6 +1682,7 @@ export default function Workspace() {
         return;
       }
       truncatingRef.current = false;
+      const truncateIdx = data?.messages.findIndex((m) => m.id === truncateId) ?? -1;
       setData((current) => {
         if (!current) return current;
         const idx = current.messages.findIndex((m) => m.id === truncateId);
@@ -1669,6 +1692,7 @@ export default function Workspace() {
       void sendPromptTextRef.current(trimmed, {
         isResend: true,
         memoryIds: memoryIds ?? [],
+        isFirstMessage: truncateIdx === 0,
       });
     },
     [data?.aiConfigured, data?.messages, beginWorkspaceLoad],
@@ -1691,6 +1715,7 @@ export default function Workspace() {
         return;
       }
       truncatingRef.current = false;
+      const truncateIdx = data?.messages.findIndex((m) => m.id === messageId) ?? -1;
       setData((current) => {
         if (!current) return current;
         const idx = current.messages.findIndex((m) => m.id === messageId);
@@ -1700,6 +1725,7 @@ export default function Workspace() {
       void sendPromptTextRef.current(trimmed, {
         isResend: true,
         memoryIds: memoryIds ?? [],
+        isFirstMessage: truncateIdx === 0,
       });
     },
     [data?.aiConfigured, data?.messages, beginWorkspaceLoad],
@@ -1740,7 +1766,7 @@ export default function Workspace() {
           : proposal.map((_, idx) => idx);
         const appliedSubset = indices.map((idx) => proposal[idx]);
         const snapshots = appliedSubset.length
-          ? buildActionSnapshots(appliedSubset, currentData, tz, today)
+          ? buildActionSnapshots(appliedSubset, currentData, tz, today, proposal)
           : [];
         const applyRes = await api<{
           ok?: boolean;
@@ -1790,6 +1816,7 @@ export default function Workspace() {
       <LaunchSplash
         skip={splashSkipped}
         profileName={data?.profile?.name}
+        timezone={data?.profile?.timezone}
         dataReady={Boolean(data)}
         openTodayCount={splashOpenTodayCount}
         completedTodayCount={splashDoneTodayCount}

@@ -1838,6 +1838,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             JSONArray appliedActions = new JSONArray();
             int appliedCount = 0;
             JSONArray linkedTrackers = new JSONArray();
+            JSONArray affectedTaskIds = new JSONArray();
             for (int i = 0; i < actions.length(); i++) {
                 if (!selected.contains(i)) continue;
                 JSONObject a = actions.getJSONObject(i);
@@ -1854,33 +1855,44 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 switch (type) {
                     case "task": {
                         JSONObject created = createTask(fields);
+                        String createdId = created.getString("id");
+                        affectedTaskIds.put(createdId);
                         String linkedMetric = a.optString("metric_id", "").trim();
                         if (!linkedMetric.isEmpty()) {
                             linkedTrackers.put(new JSONObject()
-                                    .put("taskId", created.getString("id"))
+                                    .put("taskId", createdId)
                                     .put("metricId", linkedMetric));
                         }
                         break;
                     }
                     case "task_update": {
-                        updateTask(a.getString("id"), fields);
+                        String updatedId = a.getString("id");
+                        updateTask(updatedId, fields);
+                        affectedTaskIds.put(updatedId);
                         if (a.has("metric_id")) {
                             linkedTrackers.put(new JSONObject()
-                                    .put("taskId", a.getString("id"))
+                                    .put("taskId", updatedId)
                                     .put("metricId", a.optString("metric_id", "").trim()));
                         }
                         break;
                     }
-                    case "task_delete": deleteTask(a.getString("id")); break;
+                    case "task_delete": {
+                        String deletedId = a.getString("id");
+                        deleteTask(deletedId);
+                        affectedTaskIds.put(deletedId);
+                        break;
+                    }
                     case "journal": createJournal(fields); break;
                     case "journal_update": updateJournal(a.getString("id"), fields); break;
                     case "journal_delete": deleteJournal(a.getString("id")); break;
                     case "profile": updateProfile(fields); break;
                     case "metric": createdMetrics.put(i, createMetric(fields).getString("id")); break;
-                    case "tracker":
+                    case "tracker": {
                         fields.put("tag", "check-in");
-                        createTask(fields);
+                        JSONObject createdTrackerTask = createTask(fields);
+                        affectedTaskIds.put(createdTrackerTask.getString("id"));
                         break;
+                    }
                     case "metric_update": updateMetric(a.getString("id"), fields); break;
                     case "metric_delete": deleteMetric(a.getString("id")); break;
                     case "metric_entry":
@@ -1915,6 +1927,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             res.put("count", appliedCount);
             if (linkedTrackers.length() > 0) {
                 res.put("linkedTrackers", linkedTrackers);
+            }
+            if (affectedTaskIds.length() > 0) {
+                res.put("affectedTaskIds", affectedTaskIds);
             }
             return res;
         } finally {

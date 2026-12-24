@@ -738,7 +738,7 @@ const PendingProposalCard = memo(function PendingProposalCard({
             const rawVal = a.value ?? existingEntry?.value;
             const valueLabel =
               rawVal !== undefined
-                ? metric?.type === "yes_no"
+                ? (metric?.type ?? refMetric?.metric_type) === "yes_no"
                   ? rawVal
                     ? "Yes"
                     : "No"
@@ -1815,11 +1815,11 @@ export function ChatDrawer({
         !e.nativeEvent.isComposing
       ) {
         e.preventDefault();
-        if (aiBusy) return;
+        if (aiBusy || imagesBlocked) return;
         onSendPrompt();
       }
     },
-    [aiBusy, onSendPrompt],
+    [aiBusy, imagesBlocked, onSendPrompt],
   );
   const handleImageInputChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {

@@ -108,12 +108,20 @@ let cachedAutomations: AutomationItem[] | null = null;
 let cachedNotificationSettings: NotificationSettings | null = null;
 let prefetchStarted = false;
 
+function cloneAutomationItem(item: AutomationItem): AutomationItem {
+  return {
+    ...item,
+    days: [...item.days],
+    memory_ids: Array.isArray(item.memory_ids) ? [...item.memory_ids] : [],
+  };
+}
+
 export function getCachedAutomations(): AutomationItem[] | null {
-  return cachedAutomations ? cachedAutomations.map((item) => ({ ...item, days: [...item.days] })) : null;
+  return cachedAutomations ? cachedAutomations.map(cloneAutomationItem) : null;
 }
 
 export function setCachedAutomations(items: AutomationItem[]): void {
-  cachedAutomations = items.map((item) => ({ ...item, days: [...item.days] }));
+  cachedAutomations = items.map(cloneAutomationItem);
 }
 
 export function getCachedNotificationSettings(): NotificationSettings | null {

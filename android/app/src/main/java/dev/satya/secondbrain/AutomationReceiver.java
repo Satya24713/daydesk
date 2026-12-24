@@ -52,7 +52,7 @@ public class AutomationReceiver extends BroadcastReceiver {
                     JobInfo jobInfo = new JobInfo.Builder(jobId, new ComponentName(appContext, AutomationJobService.class))
                             .setExtras(extras)
                             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-                            .setOverrideDeadline(15_000L)
+                            .setBackoffCriteria(60_000L, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                             .build();
                     scheduled = scheduler.schedule(jobInfo) == JobScheduler.RESULT_SUCCESS;
                 }
@@ -73,18 +73,18 @@ public class AutomationReceiver extends BroadcastReceiver {
         EXECUTOR.execute(() -> executeAutomation(appContext, autoId, false));
     }
 
-    static void executeAutomation(Context appContext, String autoId, boolean fromAlarm) {
+    static boolean executeAutomation(Context appContext, String autoId, boolean fromAlarm) {
         DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
         try {
             JSONObject auto = dbHelper.getAutomation(autoId);
-            if (auto == null) return;
+            if (auto == null) return false;
 
             AlarmScheduler.AutomationRecord rec = AlarmScheduler.AutomationRecord.fromJson(auto);
-            if (fromAlarm && rec != null && !rec.enabled) return;
+            if (fromAlarm && rec != null && !rec.enabled) return false;
 
             String name = auto.optString("name", "Automation").trim();
             String prompt = auto.optString("prompt", "").trim();
-            if (prompt.isEmpty()) return;
+            if (prompt.isEmpty()) return false;
 
             JSONObject contextObj = dbHelper.getAutomationContext(auto);
             String nowIso = contextObj.getString("now");
@@ -95,7 +95,7 @@ public class AutomationReceiver extends BroadcastReceiver {
             if (actions == null) actions = new JSONArray();
             if (reply.isEmpty()) {
                 android.util.Log.w("DaydeskAuto", "Automation '" + name + "' returned empty reply (recall=" + result.optJSONArray("recall") + "); skipping notification.");
-                return;
+                return false;
             }
 
             String labeledPrompt = "[" + name + "]\n" + prompt;
@@ -104,8 +104,10 @@ public class AutomationReceiver extends BroadcastReceiver {
             WidgetUpdater.markMutated(appContext);
             WidgetUpdater.refreshAll(appContext);
             NotificationHelper.showAiNotification(appContext, name, reply);
+            return false;
         } catch (Exception e) {
             android.util.Log.w("DaydeskAuto", "Automation failed: " + e.getMessage());
+            return isTransientError(e);
         } finally {
             if (fromAlarm) {
                 JSONObject latest = dbHelper.getAutomation(autoId);
@@ -115,5 +117,23 @@ public class AutomationReceiver extends BroadcastReceiver {
                 }
             }
         }
+    }
+
+    private static boolean isTransientError(Exception e) {
+        if (e instanceof java.io.IOException) return true;
+        String msg = e.getMessage();
+        if (msg == null) return false;
+        String lower = msg.toLowerCase(java.util.Locale.US);
+        if (lower.contains("no ai provider configured")) return false;
+        return lower.contains("timeout")
+                || lower.contains("timed out")
+                || lower.contains("network")
+                || lower.contains("unreachable")
+                || lower.contains("connection")
+                || lower.contains("temporarily")
+                || lower.contains("429")
+                || lower.contains("502")
+                || lower.contains("503")
+                || lower.contains("504");
     }
 }

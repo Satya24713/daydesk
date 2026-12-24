@@ -248,8 +248,10 @@ export function buildActionSnapshots(
   data: AppData | null,
   tz: string,
   todayIso: string,
+  sourceProposal?: Action[] | null,
 ): AppliedActionSnapshot[] {
-  return actions.map((a) => buildActionSnapshot(a, data, actions, tz, todayIso));
+  const refProposal = sourceProposal ?? actions;
+  return actions.map((a) => buildActionSnapshot(a, data, refProposal, tz, todayIso));
 }
 
 function groupTitleForType(

@@ -6,7 +6,10 @@ import { buildSearchIndex, querySearchIndex } from "../lib/search-index.ts";
 import { computeAllTagColors, tagColors } from "../lib/task-display.ts";
 import { zonedDateTime } from "../lib/assistant-time.ts";
 import { animateSpring } from "../lib/spring.ts";
-import { buildDistribution } from "../lib/tracker-helpers.ts";
+import { buildDistribution, entryTime } from "../lib/tracker-helpers.ts";
+import { buildActionSnapshots } from "../lib/action-snapshots.ts";
+import { groupUpcomingTasks } from "../lib/workspace-helpers.ts";
+import { getCachedAutomations, setCachedAutomations, invalidateAutomationsCache } from "../lib/automations-cache.ts";
 
 test("backup: neutralizes multi-pass Zip Slip and rejects CRC-32 tampering", async () => {
   const zip = buildZip([
@@ -130,4 +133,128 @@ test("tracker-helpers: single-pass buildDistribution buckets accurately", () => 
   const bins = buildDistribution(entries);
   assert.equal(bins.length, 5);
   assert.equal(bins.reduce((s, b) => s + b.count, 0), entries.length);
+});
+
+
+test("action-snapshots: resolves metric_ref against original proposal when applying partial subset (BUG-004)", () => {
+  const proposal = [
+    { type: "task", title: "Unselected task" },
+    { type: "metric", title: "Water", metric_type: "quantity", unit: "ml" },
+    { type: "metric_entry", metric_ref: 1, value: 500 },
+  ];
+  const subset = [proposal[1], proposal[2]];
+  const snapshots = buildActionSnapshots(subset, null, "UTC", "2026-12-23", proposal);
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots[1].title, "Water");
+  assert.match(snapshots[1].valueText ?? "", /500/);
+});
+
+test("workspace-helpers & tracker-helpers: malformed timestamps do not throw RangeError (BUG-007, BUG-008)", () => {
+  const groups = groupUpcomingTasks({
+    tasks: [
+      {
+        id: "bad-task",
+        title: "Corrupted due date",
+        notes: "",
+        tag: "",
+        priority: "normal",
+        done: false,
+        due_at: "not-a-valid-date",
+        completed_at: null,
+        created_at: "2026-12-23T00:00:00Z",
+        updated_at: "2026-12-23T00:00:00Z",
+      },
+    ],
+    tz: "UTC",
+    today: "2026-12-23",
+  });
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].label, "No date");
+  assert.equal(entryTime("not-a-valid-date", "UTC"), "");
+});
+
+test("backup: skips ZIP directory entries ending with slash without failing safeEntryName (BUG-012)", async () => {
+  const zip = new Uint8Array(
+    buildZip([
+      { name: "memoriesX", content: "" },
+      { name: "memories/note.md", content: "hello" },
+      { name: "workspace.json", content: JSON.stringify({ tasks: [], memories: [] }) },
+    ]),
+  );
+  // Replace "memoriesX" with "memories/" in local + central headers to simulate OS zip directory entries
+  const marker = new TextEncoder().encode("memoriesX");
+  for (let i = 0; i <= zip.length - marker.length; i++) {
+    let match = true;
+    for (let j = 0; j < marker.length; j++) {
+      if (zip[i + j] !== marker[j]) { match = false; break; }
+    }
+    if (match) zip[i + marker.length - 1] = 0x2f; // '/'
+  }
+  const files = await parseZip(zip);
+  assert.ok(!files.has("memories"));
+  assert.ok(!files.has("memories/"));
+  assert.equal(new TextDecoder().decode(files.get("memories/note.md")), "hello");
+});
+
+test("search-index: tokenizes Unicode and diacritics (BUG-020)", () => {
+  const now = new Date("2026-12-23T12:00:00Z");
+  const tasks = [
+    {
+      id: "t-fr",
+      title: "Réunion café",
+      notes: "",
+      tag: "",
+      kind: "task",
+      priority: "normal",
+      done: 0,
+      due_at: null,
+      completed_at: null,
+      created_at: now.toISOString(),
+      updated_at: now.toISOString(),
+    },
+    {
+      id: "t-hi",
+      title: "किराना सामान",
+      notes: "",
+      tag: "",
+      kind: "task",
+      priority: "normal",
+      done: 0,
+      due_at: null,
+      completed_at: null,
+      created_at: now.toISOString(),
+      updated_at: now.toISOString(),
+    },
+  ];
+  const index = buildSearchIndex(tasks, [], [], "UTC", now);
+  assert.equal(querySearchIndex(index, "cafe", "task").tasks.length, 1);
+  assert.equal(querySearchIndex(index, "reunion", "task").tasks.length, 1);
+  assert.equal(querySearchIndex(index, "किराना", "task").tasks.length, 1);
+});
+
+test("automations-cache: deep-clones memory_ids on read and write (BUG-023)", () => {
+  invalidateAutomationsCache();
+  const input = [
+    {
+      id: "a1",
+      name: "Morning",
+      prompt: "Summarize",
+      time_hhmm: "08:00",
+      days: ["mon", "tue"],
+      enabled: true,
+      last_run_at: null,
+      include_tasks: true,
+      include_journal: false,
+      include_trackers: false,
+      memory_ids: ["m1"],
+    },
+  ];
+  setCachedAutomations(input);
+  input[0].memory_ids.push("mutated-input");
+  const firstRead = getCachedAutomations();
+  assert.deepEqual(firstRead?.[0].memory_ids, ["m1"]);
+  firstRead?.[0].memory_ids.push("mutated-output");
+  const secondRead = getCachedAutomations();
+  assert.deepEqual(secondRead?.[0].memory_ids, ["m1"]);
+  invalidateAutomationsCache();
 });

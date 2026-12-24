@@ -3,7 +3,11 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
 set "MODE=release"
-if /I "%~1"=="--debug" set "MODE=debug"
+set "SKIP_AUDIT=0"
+for %%A in (%*) do (
+  if /I "%%~A"=="--debug" set "MODE=debug"
+  if /I "%%~A"=="--no-audit" set "SKIP_AUDIT=1"
+)
 
 if "%JAVA_HOME%"=="" (
   if exist "C:\Program Files\Android\Android Studio\jbr" (
@@ -58,9 +62,7 @@ if errorlevel 1 goto :fail
 echo Launching %PKG%...
 adb shell monkey -p %PKG% -c android.intent.category.LAUNCHER 1 >nul 2>&1
 
-set "SKIP_AUDIT=0"
-if /I "%~1"=="--no-audit" set "SKIP_AUDIT=1"
-if /I "%~2"=="--no-audit" set "SKIP_AUDIT=1"
+
 
 if "%SKIP_AUDIT%"=="0" (
   if exist "%~dp0scripts\perf_audit.py" (

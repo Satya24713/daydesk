@@ -19,10 +19,11 @@ public class AutomationJobService extends JobService {
             return false;
         }
         executor.execute(() -> {
+            boolean needsReschedule = false;
             try {
-                AutomationReceiver.executeAutomation(getApplicationContext(), autoId, false);
+                needsReschedule = AutomationReceiver.executeAutomation(getApplicationContext(), autoId, false);
             } finally {
-                jobFinished(params, false);
+                jobFinished(params, needsReschedule);
             }
         });
         return true;
@@ -30,7 +31,7 @@ public class AutomationJobService extends JobService {
 
     @Override
     public boolean onStopJob(JobParameters params) {
-        return false;
+        return true;
     }
 
     @Override

@@ -5,6 +5,24 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.7] - 2026-12-24
+
+﻿**Bug fixes and reliability improvements across native alarms, AI chat, automations, search, backup restore, and timezone handling.**
+
+### Fixed
+- **Native alarms & reminders:** Cancel task notifications when a task is deleted or has an empty `due_at`, guard `TaskReminderReceiver` against cleared or rescheduled future due dates, and sync alarms for all tasks affected when applying an AI proposal.
+- **Automation retries:** Retry transient network and HTTP errors (timeouts, 429, 502–504, `IOException`) with exponential backoff instead of using a 15s override deadline, while skipping retries when no AI provider is configured.
+- **SSRF host check:** Unbracket IPv6 literals and block the full `127.*` loopback range and expanded `0:0:0:0:0:0:0:1` loopback address in `AndroidBridge`.
+- **AI chat & proposals:** Merge consecutive user turns when images are attached, ignore null SSE deltas, block Enter-to-send when images are blocked, restore attached images and memories on cancel, preserve accurate `is_first_message` after edit/resend truncation, resolve `metric_ref` against the full original proposal for partial applies, and fall back to `refMetric.metric_type` for `yes_no` proposal labels.
+- **Assistant metric context:** Compute daily, weekly, and monthly streaks when summarizing `streak`-aggregated metrics in `AssistantTime`.
+- **Search tokenization:** Support Unicode letters/numbers and strip combining diacritics so accented and non-Latin queries match properly.
+- **Backup restore:** Skip ZIP directory entries ending in `/` or `\` before `safeEntryName` validation so OS-generated directory entries do not fail restore.
+- **Journal & trackers:** Reserve mood metadata length in journal editor `maxLength`, reset tracker full-history hydration state when refreshed props cover the current view, clear the archived task count badge after archive hydration completes, and guard `entryTime` and `groupUpcomingTasks` against malformed timestamps.
+- **Voice, splash & cache:** Clear `voiceSurface` when voice resets to idle or hits the 6s processing timeout, compute the splash greeting hour in the profile timezone, and deep-clone `memory_ids` in `lib/automations-cache.ts`.
+
+### Changed
+- **Tests & deploy script:** Update `UpgradeTest.java` to match `callGeminiAssistant` and `DatabaseHelper.DATABASE_VERSION` (and verify omit-preserves / empty-clears journal summary behavior), add regression tests in `tests/audit-fixes.test.mjs`, and allow `--debug` and `--no-audit` flags in any order in `deploy.bat`.
+
 ## [2.7.6] - 2026-12-24
 
 **Stability, security, React correctness, and native sync fixes across Android bridge, widgets, search, voice, journal, and trackers.**

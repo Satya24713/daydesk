@@ -246,7 +246,7 @@ export function JournalReaderOverlay({
             <textarea
               className="jn-editor-textarea"
               aria-label="Journal entry"
-              maxLength={12000}
+              maxLength={12000 - (draftMood ? attachJournalMood("x", draftMood).length - 1 : 0)}
               autoFocus
               value={draft}
               onChange={(e) => {

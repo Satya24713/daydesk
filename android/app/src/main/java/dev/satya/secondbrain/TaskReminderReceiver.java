@@ -36,6 +36,11 @@ public class TaskReminderReceiver extends BroadcastReceiver {
                     if (!NotificationHelper.isTaskRemindersEnabled(appContext)) return;
                     JSONObject task = dbHelper.getTaskById(taskId);
                     if (task == null || task.optInt("done", 0) == 1 || task.optBoolean("done", false)) return;
+                    if (task.isNull("due_at")) return;
+                    String dueAt = task.optString("due_at", "").trim();
+                    if (dueAt.isEmpty()) return;
+                    long dueMillis = WidgetUpdater.parseUtcMillis(dueAt);
+                    if (dueMillis <= 0L || dueMillis > System.currentTimeMillis() + 60_000L) return;
                     String title = task.optString("title", fallbackTitle);
                     String tag = task.optString("tag", fallbackTag);
                     String subtitle = (tag != null && !tag.trim().isEmpty())

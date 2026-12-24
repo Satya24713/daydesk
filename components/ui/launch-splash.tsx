@@ -35,20 +35,39 @@ export function shouldSkipColdStartSplash(): boolean {
   return false;
 }
 
+function getHourInTimezone(now: Date, timezone?: string | null): number {
+  if (timezone) {
+    try {
+      const formatted = new Intl.DateTimeFormat("en-US", {
+        timeZone: timezone,
+        hour: "numeric",
+        hourCycle: "h23",
+      }).format(now);
+      const parsed = Number.parseInt(formatted, 10);
+      if (Number.isFinite(parsed)) return parsed % 24;
+    } catch {
+      // Fall back to device local clock for invalid IANA zones.
+    }
+  }
+  return now.getHours();
+}
+
 export function buildSplashGreeting({
   now,
   profileName,
+  timezone,
   dataReady,
   openTodayCount,
   completedTodayCount,
 }: {
   now: Date;
   profileName?: string | null;
+  timezone?: string | null;
   dataReady: boolean;
   openTodayCount: number;
   completedTodayCount: number;
 }): string {
-  const hour = now.getHours();
+  const hour = getHourInTimezone(now, timezone);
   let greeting = "Wind down";
   if (hour >= 5 && hour <= 11) greeting = "Good morning";
   else if (hour >= 12 && hour <= 16) greeting = "Good afternoon";
@@ -75,6 +94,7 @@ export function buildSplashGreeting({
 export function LaunchSplash({
   skip = false,
   profileName,
+  timezone,
   dataReady,
   openTodayCount,
   completedTodayCount,
@@ -83,6 +103,7 @@ export function LaunchSplash({
 }: {
   skip?: boolean;
   profileName?: string | null;
+  timezone?: string | null;
   dataReady: boolean;
   openTodayCount: number;
   completedTodayCount: number;
@@ -151,6 +172,7 @@ export function LaunchSplash({
   const subtitle = buildSplashGreeting({
     now: greetingNow,
     profileName,
+    timezone,
     dataReady,
     openTodayCount,
     completedTodayCount,

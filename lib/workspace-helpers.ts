@@ -4,9 +4,9 @@ import {
   relativeTaskDate,
   safeTimeZone,
   zonedInput,
-} from "@/lib/dates";
-import { priorityRank, tagColors, taskVisibleOnView } from "@/lib/task-display";
-import type { Journal, Task } from "@/lib/types";
+} from "./dates.ts";
+import { priorityRank, tagColors, taskVisibleOnView } from "./task-display.ts";
+import type { Journal, Task } from "./types";
 
 export const HORIZONS = ["all", "7days", "unscheduled"] as const;
 export type Horizon = (typeof HORIZONS)[number];
@@ -305,7 +305,7 @@ export function groupUpcomingTasks({
   for (const task of tasks) {
     const dateStr = task.due_at ? dayKey(task.due_at, safeTz) : "";
     const key = dateStr || "__no_date__";
-    const label = task.due_at
+    const label = dateStr && task.due_at
       ? (dateStr.slice(0, 4) === todayYear ? sameYearFmt : otherYearFmt).format(
           new Date(task.due_at),
         )

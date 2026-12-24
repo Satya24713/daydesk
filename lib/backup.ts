@@ -228,10 +228,12 @@ export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Arra
     if (pos + 46 + nameLen > bytes.length) {
       throw new Error("Backup archive directory entry is truncated.");
     }
-    const name = safeEntryName(decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen)));
+    const rawName = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
     pos += 46 + nameLen + extraLen + commentLen;
 
-    if (!name || name.endsWith("/")) continue;
+    if (!rawName || rawName.endsWith("/") || rawName.endsWith("\\")) continue;
+    const name = safeEntryName(rawName);
+    if (!name) continue;
     if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) {
       throw new Error("Backup archive entry is corrupted.");
     }

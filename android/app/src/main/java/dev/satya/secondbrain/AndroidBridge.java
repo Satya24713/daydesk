@@ -665,9 +665,9 @@ public class AndroidBridge {
     private void syncTaskAlarm(String taskId) {
         if (taskId == null || taskId.trim().isEmpty()) return;
         JSONObject task = dbHelper.getTaskById(taskId);
-        if (task == null || task.optInt("done", 0) == 1 || task.isNull("due_at")) {
+        if (task == null || task.optInt("done", 0) == 1 || task.isNull("due_at") || task.optString("due_at", "").trim().isEmpty()) {
             AlarmScheduler.cancelTaskReminder(context, taskId);
-            if (task != null && task.optInt("done", 0) == 1) {
+            if (task == null || task.optInt("done", 0) == 1) {
                 NotificationHelper.cancelTaskNotification(context, taskId);
             }
             return;
@@ -1080,8 +1080,12 @@ public class AndroidBridge {
             String host = parsed.getHost();
             if (host == null || host.trim().isEmpty()) return null;
             String lower = host.toLowerCase(Locale.US);
-            if ("localhost".equals(lower) || "0.0.0.0".equals(lower) || "127.0.0.1".equals(lower)
-                    || "::1".equals(lower) || lower.startsWith("169.254.")) {
+            String unbracketed = (lower.startsWith("[") && lower.endsWith("]"))
+                    ? lower.substring(1, lower.length() - 1)
+                    : lower;
+            if ("localhost".equals(unbracketed) || "0.0.0.0".equals(unbracketed)
+                    || unbracketed.startsWith("127.") || "::1".equals(unbracketed)
+                    || "0:0:0:0:0:0:0:1".equals(unbracketed) || unbracketed.startsWith("169.254.")) {
                 return null;
             }
         } catch (Exception ignored) {
@@ -1406,10 +1410,17 @@ public class AndroidBridge {
             if ("assistant/apply".equals(route) && "POST".equals(method)) {
                 String messageId = body.optString("messageId", "").trim();
                 if (messageId.isEmpty()) throw new Exception("Choose a plan to apply.");
-                String res = dbHelper.applyProposal(messageId, body.optJSONArray("selectedIndices")).toString();
+                JSONObject applyResult = dbHelper.applyProposal(messageId, body.optJSONArray("selectedIndices"));
+                JSONArray affectedTasks = applyResult.optJSONArray("affectedTaskIds");
+                if (affectedTasks != null) {
+                    for (int i = 0; i < affectedTasks.length(); i++) {
+                        syncTaskAlarm(affectedTasks.optString(i, ""));
+                    }
+                    applyResult.remove("affectedTaskIds");
+                }
                 dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
                 WidgetUpdater.refreshAll(context);
-                return res;
+                return applyResult.toString();
             }
 
             if (("assistant".equals(route) && "DELETE".equals(method)) ||
@@ -2179,15 +2190,25 @@ public class AndroidBridge {
         }
         String finalUserTurn = buildUserTurnWithContext(userPrompt, promptContext);
         if (images != null && images.length() > 0) {
+            String combinedText = finalUserTurn;
+            boolean mergePrevUser = "user".equals(lastRole) && messages.length() > 0;
+            if (mergePrevUser) {
+                JSONObject prev = messages.getJSONObject(messages.length() - 1);
+                combinedText = prev.getString("content") + "\n\n" + finalUserTurn;
+            }
             JSONArray parts = new JSONArray();
-            parts.put(new JSONObject().put("type", "text").put("text", finalUserTurn));
+            parts.put(new JSONObject().put("type", "text").put("text", combinedText));
             for (int i = 0; i < images.length(); i++) {
                 JSONObject img = images.getJSONObject(i);
                 String dataUrl = "data:" + img.getString("mimeType") + ";base64," + img.getString("data");
                 parts.put(new JSONObject().put("type", "image_url")
                     .put("image_url", new JSONObject().put("url", dataUrl)));
             }
-            messages.put(new JSONObject().put("role", "user").put("content", parts));
+            if (mergePrevUser) {
+                messages.getJSONObject(messages.length() - 1).put("content", parts);
+            } else {
+                messages.put(new JSONObject().put("role", "user").put("content", parts));
+            }
         } else if ("user".equals(lastRole)) {
             JSONObject prev = messages.getJSONObject(messages.length() - 1);
             prev.put("content", prev.getString("content") + "\n\n" + finalUserTurn);
@@ -2297,7 +2318,12 @@ public class AndroidBridge {
         }
     }
 
-    private JSONObject callGeminiAssistant(String key, String userPrompt, JSONObject contextObj, ChunkListener listener, long deadlineAt, int expectedGen, int expectedAssistantGen, String requestedModel, JSONArray images, boolean thinkingEnabled) throws Exception {
+    JSONObject callGeminiAssistant(String key, String userPrompt, JSONObject contextObj, ChunkListener listener) throws Exception {
+        long deadlineAt = android.os.SystemClock.elapsedRealtime() + AI_STREAM_CEILING_MS;
+        return callGeminiAssistant(key, userPrompt, contextObj, listener, deadlineAt, bridgeGeneration.get(), assistantGeneration.get(), "auto", new JSONArray(), false);
+    }
+
+    JSONObject callGeminiAssistant(String key, String userPrompt, JSONObject contextObj, ChunkListener listener, long deadlineAt, int expectedGen, int expectedAssistantGen, String requestedModel, JSONArray images, boolean thinkingEnabled) throws Exception {
         return executeGeminiRequest(
                 key,
                 userPrompt,
@@ -2948,15 +2974,15 @@ public class AndroidBridge {
         JSONObject choice = choices.getJSONObject(0);
         JSONObject delta = choice.optJSONObject("delta");
         if (delta != null) {
-            String reasoning = delta.optString("reasoning_content", "");
-            if (reasoning.isEmpty() || "null".equals(reasoning)) {
+            String reasoning = delta.isNull("reasoning_content") ? "" : delta.optString("reasoning_content", "");
+            if (reasoning.isEmpty() && !delta.isNull("reasoning")) {
                 reasoning = delta.optString("reasoning", "");
             }
-            if (!reasoning.isEmpty() && !"null".equals(reasoning)) {
+            if (!reasoning.isEmpty()) {
                 listener.thinking(reasoning);
             }
-            String text = delta.optString("content", "");
-            if (!text.isEmpty() && !"null".equals(text)) {
+            String text = delta.isNull("content") ? "" : delta.optString("content", "");
+            if (!text.isEmpty()) {
                 thinkRouter.push(text, raw, listener);
             }
         }

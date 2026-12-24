@@ -195,6 +195,8 @@ export function defaultGroupingForRange(
 
 const entryTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 export function entryTime(value: string, timezone: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "";
   const tz = safeTimeZone(timezone);
   let formatter = entryTimeFormatters.get(tz);
   if (!formatter) {
@@ -208,7 +210,7 @@ export function entryTime(value: string, timezone: string) {
     });
     entryTimeFormatters.set(tz, formatter);
   }
-  return formatter.format(new Date(value));
+  return formatter.format(date);
 }
 
 const scatterFormatters = new Map<string, Intl.DateTimeFormat>();

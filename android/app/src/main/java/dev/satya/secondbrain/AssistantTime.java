@@ -6,8 +6,10 @@ import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -249,6 +251,7 @@ final class AssistantTime {
         Map<String, Double> latestVal = new HashMap<>();
         Map<String, String> latestKey = new HashMap<>();
         Map<String, String> latestLocal = new HashMap<>();
+        Map<String, Set<String>> positiveDates = new HashMap<>();
 
         if (entries != null) {
             for (int i = 0; i < entries.length(); i++) {
@@ -283,6 +286,9 @@ final class AssistantTime {
                     if (val > acc[5]) acc[5] = val;
                     if (val > 0) acc[7] += 1;
                 }
+                if (val > 0 && !effectiveDate.isEmpty()) {
+                    positiveDates.computeIfAbsent(mid, k -> new HashSet<>()).add(effectiveDate);
+                }
             }
         }
 
@@ -295,8 +301,9 @@ final class AssistantTime {
             String freq = m.optString("frequency", "daily");
             double[] acc = sums.get(id);
             Double goal = m.isNull("goal") ? null : m.optDouble("goal");
-            Double todayVal = computeAgg(agg, acc, true, latestVal.get(id));
-            Double weekVal = computeAgg(agg, acc, false, latestVal.get(id));
+            Double streakVal = "streak".equals(agg) ? (double) computeStreak(positiveDates.get(id), freq, todayLocal) : null;
+            Double todayVal = computeAgg(agg, acc, true, latestVal.get(id), streakVal);
+            Double weekVal = computeAgg(agg, acc, false, latestVal.get(id), streakVal);
             JSONObject s = new JSONObject()
                 .put("id", id)
                 .put("title", m.optString("title", ""))
@@ -331,8 +338,9 @@ final class AssistantTime {
         context.remove("metricEntryTotals");
     }
 
-    private static Double computeAgg(String agg, double[] acc, boolean isToday, Double latest) {
+    private static Double computeAgg(String agg, double[] acc, boolean isToday, Double latest, Double streak) {
         if ("latest".equals(agg)) return latest;
+        if ("streak".equals(agg)) return streak;
         if (acc == null) return null;
         double sum = isToday ? acc[0] : acc[3];
         double count = isToday ? acc[1] : acc[4];
@@ -346,6 +354,70 @@ final class AssistantTime {
             case "percentage": return (pos / count) * 100.0;
             default: return sum;
         }
+    }
+
+    private static int computeStreak(Set<String> dates, String freq, String todayLocal) throws Exception {
+        if (dates == null || dates.isEmpty() || todayLocal == null || todayLocal.isEmpty()) return 0;
+        TimeZone tz = TimeZone.getTimeZone("UTC");
+        SimpleDateFormat dayFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+        dayFmt.setTimeZone(tz);
+        Date todayDate = dayFmt.parse(todayLocal);
+        if (todayDate == null) return 0;
+        Calendar cal = Calendar.getInstance(tz);
+        cal.setTime(todayDate);
+        if ("monthly".equals(freq)) {
+            Set<String> months = new HashSet<>();
+            for (String d : dates) {
+                if (d.length() >= 7) months.add(d.substring(0, 7));
+            }
+            SimpleDateFormat monthFmt = new SimpleDateFormat("yyyy-MM", Locale.US);
+            monthFmt.setTimeZone(tz);
+            if (!months.contains(monthFmt.format(cal.getTime()))) {
+                cal.add(Calendar.MONTH, -1);
+            }
+            int streak = 0;
+            while (months.contains(monthFmt.format(cal.getTime()))) {
+                streak++;
+                cal.add(Calendar.MONTH, -1);
+            }
+            return streak;
+        }
+        if ("weekly".equals(freq)) {
+            Set<String> weeks = new HashSet<>();
+            Calendar parseCal = Calendar.getInstance(tz);
+            for (String d : dates) {
+                try {
+                    Date parsed = dayFmt.parse(d);
+                    if (parsed == null) continue;
+                    parseCal.setTime(parsed);
+                    int dow = parseCal.get(Calendar.DAY_OF_WEEK);
+                    int sinceMon = (dow == Calendar.SUNDAY) ? 6 : (dow - Calendar.MONDAY);
+                    parseCal.add(Calendar.DAY_OF_YEAR, -sinceMon);
+                    weeks.add(dayFmt.format(parseCal.getTime()));
+                } catch (Exception ignored) { }
+            }
+            int dow = cal.get(Calendar.DAY_OF_WEEK);
+            int sinceMon = (dow == Calendar.SUNDAY) ? 6 : (dow - Calendar.MONDAY);
+            cal.add(Calendar.DAY_OF_YEAR, -sinceMon);
+            if (!weeks.contains(dayFmt.format(cal.getTime()))) {
+                cal.add(Calendar.DAY_OF_YEAR, -7);
+            }
+            int streak = 0;
+            while (weeks.contains(dayFmt.format(cal.getTime()))) {
+                streak++;
+                cal.add(Calendar.DAY_OF_YEAR, -7);
+            }
+            return streak;
+        }
+        if (!dates.contains(dayFmt.format(cal.getTime()))) {
+            cal.add(Calendar.DAY_OF_YEAR, -1);
+        }
+        int streak = 0;
+        while (dates.contains(dayFmt.format(cal.getTime()))) {
+            streak++;
+            cal.add(Calendar.DAY_OF_YEAR, -1);
+        }
+        return streak;
     }
 
     private static double round2(double value) {

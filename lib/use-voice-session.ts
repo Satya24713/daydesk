@@ -148,12 +148,21 @@ export function useVoiceSession({
         setVoiceMode((prev) =>
           shouldResetIdle ? "idle" : prev === "listening" ? "processing" : prev,
         );
+        if (shouldResetIdle) {
+          setVoiceSurface(null);
+        }
         clearProcessingTimer();
         if (!shouldResetIdle) {
           // Guard against stuck "Processing..." if Android never emits another terminal event.
           processingTimerRef.current = setTimeout(() => {
             processingTimerRef.current = null;
-            setVoiceMode((prev) => (prev === "processing" ? "idle" : prev));
+            setVoiceMode((prev) => {
+              if (prev === "processing") {
+                setVoiceSurface(null);
+                return "idle";
+              }
+              return prev;
+            });
           }, 6000);
         }
       }

@@ -241,7 +241,7 @@ export const JournalView = memo(function JournalView({
             placeholder="What’s taking up space in your head?"
             value={journalDraft}
             onChange={(e) => setJournalDraft(e.target.value)}
-            maxLength={12000}
+            maxLength={12000 - (journalMood ? attachJournalMood("x", journalMood).length - 1 : 0)}
             rows={3}
           />
           <div
