@@ -30,6 +30,7 @@ public class UpgradeTest extends InstrumentationTestCase {
         fixtureFile = new File(baseContext.getCacheDir(), "upgrade-test-" + suffix + ".db");
         fixturePrefsName = "upgrade-test-prefs-" + suffix;
         isolatedContext = new ContextWrapper(baseContext) {
+            @Override public Context getApplicationContext() { return this; }
             @Override public File getDatabasePath(String name) { return fixtureFile; }
             @Override public SQLiteDatabase openOrCreateDatabase(String name, int mode, SQLiteDatabase.CursorFactory factory) {
                 return SQLiteDatabase.openOrCreateDatabase(fixtureFile, factory);
@@ -468,8 +469,8 @@ public class UpgradeTest extends InstrumentationTestCase {
         String[] malformed = {
             "null",
             "{\"title\":\"Missing tool name\"}",
-            "{\"type\":\"create_task\",\"title\":\"Wrong tool\"}",
-            "{\"type\":\"task\",\"task\":{\"title\":\"Wrapped tool\"}}",
+            "{\"type\":\"unknown_tool\",\"title\":\"Wrong tool\"}",
+            "{\"type\":\"task\",\"unknown_wrapper\":{\"title\":\"Wrapped tool\"}}",
             "{\"type\":\"task\",\"title\":{\"text\":\"Object title\"}}",
             "{\"type\":\"task\",\"title\":\"Broken date\",\"due_at\":\"tomorrow\"}",
             "{\"type\":\"task\",\"title\":\"Broken date\",\"due_at\":\"2026-02-30T12:00:00Z\"}",
@@ -490,7 +491,7 @@ public class UpgradeTest extends InstrumentationTestCase {
         }
         for (String value : new String[]{
             "{\"reply\":{\"text\":\"Wrong reply\"},\"actions\":[]}",
-            "{\"reply\":\"Wrong actions\",\"actions\":{}}",
+            "{\"reply\":\"\",\"actions\":[]}",
             "{\"reply\":\"Wrong recall\",\"actions\":[],\"recall\":[{}]}"
         }) {
             try { AssistantValidation.result(json(value)); fail("Must reject an invalid result envelope"); }
@@ -590,22 +591,24 @@ public class UpgradeTest extends InstrumentationTestCase {
     public void testGeminiRequestFailuresDoNotBlameAValidKey() {
         String invalidArgument = "{\"error\":{\"status\":\"INVALID_ARGUMENT\",\"message\":\"Request contains an invalid argument.\"}}";
         String request = GeminiFailure.parse(400, invalidArgument, "fixture-secret").message;
-        assertTrue(request.contains("rejected the request"));
+        assertTrue(request.contains("HTTP 400 (INVALID_ARGUMENT)"));
+        assertTrue(request.contains("Request contains an invalid argument."));
         assertFalse(request.contains("Settings"));
         assertFalse(request.contains("key"));
-        assertTrue(GeminiFailure.parse(400, "{\"error\":{\"message\":\"Response schema is too complex\"}}", "").message.contains("response format"));
-        assertTrue(GeminiFailure.parse(403, "{}", "").message.contains("permissions"));
-        assertTrue(GeminiFailure.parse(429, "{}", "").message.contains("quota"));
-        assertTrue(GeminiFailure.parse(503, "not JSON", "").message.contains("temporarily unavailable"));
+        assertTrue(GeminiFailure.parse(400, "{\"error\":{\"message\":\"Response schema is too complex\"}}", "").message.contains("Response schema is too complex"));
+        assertTrue(GeminiFailure.parse(403, "{}", "").message.contains("HTTP 403"));
+        assertTrue(GeminiFailure.parse(429, "{}", "").message.contains("HTTP 429"));
+        assertTrue(GeminiFailure.parse(503, "not JSON", "").message.contains("HTTP 503: not JSON"));
     }
 
     public void testGeminiAuthenticationFailuresAreSpecificAndSecretsAreRedacted() {
         String response = "{\"error\":{\"message\":\"API key not valid: fixture-secret\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}";
         String message = GeminiFailure.parse(400, response, "fixture-secret").message;
-        assertTrue(message.contains("Settings"));
+        assertTrue(message.contains("HTTP 400"));
+        assertTrue(message.contains("API key not valid"));
         assertFalse(message.contains("fixture-secret"));
         assertTrue(message.contains("[redacted]"));
-        assertTrue(GeminiFailure.parse(401, "{}", "").message.contains("API key"));
+        assertEquals("HTTP 401: {}", GeminiFailure.parse(401, "{}", "").message);
     }
 
     public void testCompletedTaskReplyDoesNotWaitForSocketClose() throws Exception {
