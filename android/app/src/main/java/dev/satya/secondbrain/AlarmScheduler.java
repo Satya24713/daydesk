@@ -110,6 +110,28 @@ public final class AlarmScheduler {
         return stableRequestCode(autoId, true);
     }
 
+    private static PendingIntent buildTaskPendingIntent(
+            Context ctx, String taskId, String title, String category) {
+        Intent intent = new Intent(ctx, TaskReminderReceiver.class);
+        intent.setAction(TaskReminderReceiver.ACTION_TASK_DUE);
+        if (title != null || category != null) {
+            intent.putExtra(TaskReminderReceiver.EXTRA_TASK_ID, taskId);
+            intent.putExtra(TaskReminderReceiver.EXTRA_TASK_TITLE, title == null ? "" : title);
+            intent.putExtra(TaskReminderReceiver.EXTRA_TASK_CATEGORY, category == null ? "" : category);
+        }
+        return PendingIntent.getBroadcast(ctx, taskRequestCode(taskId), intent, immutableFlags());
+    }
+
+    private static PendingIntent buildAutomationPendingIntent(
+            Context ctx, String autoId, boolean includeExtra) {
+        Intent intent = new Intent(ctx, AutomationReceiver.class);
+        intent.setAction(AutomationReceiver.ACTION_RUN_AUTOMATION);
+        if (includeExtra) {
+            intent.putExtra(AutomationReceiver.EXTRA_AUTOMATION_ID, autoId);
+        }
+        return PendingIntent.getBroadcast(ctx, autoRequestCode(autoId), intent, immutableFlags());
+    }
+
     private static void setAlarmSafe(AlarmManager am, long triggerAtMillis, PendingIntent pi) {
         if (am == null || pi == null) return;
         try {
@@ -139,13 +161,7 @@ public final class AlarmScheduler {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
-        Intent intent = new Intent(ctx, TaskReminderReceiver.class);
-        intent.setAction(TaskReminderReceiver.ACTION_TASK_DUE);
-        intent.putExtra(TaskReminderReceiver.EXTRA_TASK_ID, taskId);
-        intent.putExtra(TaskReminderReceiver.EXTRA_TASK_TITLE, title == null ? "" : title);
-        intent.putExtra(TaskReminderReceiver.EXTRA_TASK_CATEGORY, category == null ? "" : category);
-
-        PendingIntent pi = PendingIntent.getBroadcast(ctx, taskRequestCode(taskId), intent, immutableFlags());
+        PendingIntent pi = buildTaskPendingIntent(ctx, taskId, title == null ? "" : title, category == null ? "" : category);
         setAlarmSafe(am, dueMillis, pi);
     }
 
@@ -154,9 +170,7 @@ public final class AlarmScheduler {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
-        Intent intent = new Intent(ctx, TaskReminderReceiver.class);
-        intent.setAction(TaskReminderReceiver.ACTION_TASK_DUE);
-        PendingIntent pi = PendingIntent.getBroadcast(ctx, taskRequestCode(taskId), intent, immutableFlags());
+        PendingIntent pi = buildTaskPendingIntent(ctx, taskId, null, null);
         try {
             am.cancel(pi);
         } catch (Exception ignored) { }
@@ -173,6 +187,15 @@ public final class AlarmScheduler {
             userTz = WidgetUpdater.getUserTimeZone(
                     DatabaseHelper.getInstance(ctx.getApplicationContext()).getReadableDatabase());
         } catch (Exception ignored) { }
+        scheduleAutomation(ctx, auto, userTz);
+    }
+
+    public static void scheduleAutomation(Context ctx, AutomationRecord auto, TimeZone userTz) {
+        if (ctx == null || auto == null || auto.id == null || auto.id.trim().isEmpty()) return;
+        if (!auto.enabled) {
+            cancelAutomation(ctx, auto.id);
+            return;
+        }
         long nextTrigger = computeNextOccurrenceMillis(auto.timeHhmm, auto.daysJson, userTz);
         if (nextTrigger <= System.currentTimeMillis()) {
             cancelAutomation(ctx, auto.id);
@@ -181,11 +204,7 @@ public final class AlarmScheduler {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
 
-        Intent intent = new Intent(ctx, AutomationReceiver.class);
-        intent.setAction(AutomationReceiver.ACTION_RUN_AUTOMATION);
-        intent.putExtra(AutomationReceiver.EXTRA_AUTOMATION_ID, auto.id);
-
-        PendingIntent pi = PendingIntent.getBroadcast(ctx, autoRequestCode(auto.id), intent, immutableFlags());
+        PendingIntent pi = buildAutomationPendingIntent(ctx, auto.id, true);
         setAlarmSafe(am, nextTrigger, pi);
     }
 
@@ -194,9 +213,7 @@ public final class AlarmScheduler {
         int requestCode = autoRequestCode(id);
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am != null) {
-            Intent intent = new Intent(ctx, AutomationReceiver.class);
-            intent.setAction(AutomationReceiver.ACTION_RUN_AUTOMATION);
-            PendingIntent pi = PendingIntent.getBroadcast(ctx, requestCode, intent, immutableFlags());
+            PendingIntent pi = buildAutomationPendingIntent(ctx, id, false);
             try {
                 am.cancel(pi);
             } catch (Exception ignored) { }
@@ -210,6 +227,10 @@ public final class AlarmScheduler {
     }
 
     public static long computeNextOccurrenceMillis(String timeHhmm, String daysJson, TimeZone tz) {
+        return computeNextOccurrenceMillis(timeHhmm, daysJson, tz, System.currentTimeMillis());
+    }
+
+    static long computeNextOccurrenceMillis(String timeHhmm, String daysJson, TimeZone tz, long nowMillis) {
         if (timeHhmm == null || !timeHhmm.matches("^([01]\\d|2[0-3]):[0-5]\\d$")) return -1L;
         int hour = Integer.parseInt(timeHhmm.substring(0, 2));
         int minute = Integer.parseInt(timeHhmm.substring(3, 5));
@@ -218,9 +239,8 @@ public final class AlarmScheduler {
         if (allowedDays.isEmpty()) return -1L;
 
         TimeZone zone = tz != null ? tz : TimeZone.getDefault();
-        long now = System.currentTimeMillis();
         Calendar cal = Calendar.getInstance(zone);
-        cal.setTimeInMillis(now);
+        cal.setTimeInMillis(nowMillis);
         cal.set(Calendar.HOUR_OF_DAY, hour);
         cal.set(Calendar.MINUTE, minute);
         cal.set(Calendar.SECOND, 0);
@@ -228,7 +248,7 @@ public final class AlarmScheduler {
 
         for (int i = 0; i < 8; i++) {
             int dow = cal.get(Calendar.DAY_OF_WEEK);
-            if (allowedDays.contains(dow) && cal.getTimeInMillis() > now + 1000L) {
+            if (allowedDays.contains(dow) && cal.getTimeInMillis() > nowMillis + 1000L) {
                 return cal.getTimeInMillis();
             }
             cal.add(Calendar.DAY_OF_YEAR, 1);
@@ -236,25 +256,38 @@ public final class AlarmScheduler {
         return -1L;
     }
 
-    private static Set<Integer> parseDaysOfWeek(String daysJson) {
+    static Set<Integer> parseDaysOfWeek(String daysSpec) {
         Set<Integer> set = new HashSet<>();
-        try {
-            JSONArray arr = new JSONArray(daysJson == null || daysJson.trim().isEmpty() ? "[]" : daysJson);
-            for (int i = 0; i < arr.length(); i++) {
-                String d = arr.optString(i, "").trim().toLowerCase(Locale.US);
-                switch (d) {
-                    case "sun": set.add(Calendar.SUNDAY); break;
-                    case "mon": set.add(Calendar.MONDAY); break;
-                    case "tue": set.add(Calendar.TUESDAY); break;
-                    case "wed": set.add(Calendar.WEDNESDAY); break;
-                    case "thu": set.add(Calendar.THURSDAY); break;
-                    case "fri": set.add(Calendar.FRIDAY); break;
-                    case "sat": set.add(Calendar.SATURDAY); break;
-                    default: break;
+        if (daysSpec == null) return set;
+        String trimmed = daysSpec.trim();
+        if (trimmed.isEmpty()) return set;
+        if (trimmed.startsWith("[")) {
+            try {
+                JSONArray arr = new JSONArray(trimmed);
+                for (int i = 0; i < arr.length(); i++) {
+                    addDayToken(set, arr.optString(i, ""));
                 }
-            }
-        } catch (Exception ignored) { }
+            } catch (Exception ignored) { }
+            return set;
+        }
+        for (String token : trimmed.split(",")) {
+            addDayToken(set, token);
+        }
         return set;
+    }
+
+    private static void addDayToken(Set<Integer> set, String rawToken) {
+        if (rawToken == null) return;
+        switch (rawToken.trim().toLowerCase(Locale.US)) {
+            case "sun": set.add(Calendar.SUNDAY); break;
+            case "mon": set.add(Calendar.MONDAY); break;
+            case "tue": set.add(Calendar.TUESDAY); break;
+            case "wed": set.add(Calendar.WEDNESDAY); break;
+            case "thu": set.add(Calendar.THURSDAY); break;
+            case "fri": set.add(Calendar.FRIDAY); break;
+            case "sat": set.add(Calendar.SATURDAY); break;
+            default: break;
+        }
     }
 
     public static void rescheduleAll(Context ctx) {
@@ -282,11 +315,17 @@ public final class AlarmScheduler {
         }
 
         JSONArray autos = dbHelper.listAutomations();
+        TimeZone userTz = TimeZone.getDefault();
+        if (autos.length() > 0) {
+            try {
+                userTz = WidgetUpdater.getUserTimeZone(dbHelper.getReadableDatabase());
+            } catch (Exception ignored) { }
+        }
         for (int i = 0; i < autos.length(); i++) {
             AutomationRecord rec = AutomationRecord.fromJson(autos.optJSONObject(i));
             if (rec == null) continue;
             if (rec.enabled) {
-                scheduleAutomation(appContext, rec);
+                scheduleAutomation(appContext, rec, userTz);
             } else {
                 cancelAutomation(appContext, rec.id);
             }
