@@ -52,7 +52,16 @@ const output = ts.transpileModule(source, {
     target: ts.ScriptTarget.ES2022,
   },
 }).outputText;
-const { api, streamAssistant } = await import(
+const {
+  api,
+  deleteAutomationApi,
+  getNotificationSettingsApi,
+  listAutomationsApi,
+  runAutomationNowApi,
+  saveAutomationApi,
+  saveNotificationSettingsApi,
+  streamAssistant,
+} = await import(
   "data:text/javascript;base64," + Buffer.from(output).toString("base64")
 );
 
@@ -415,4 +424,60 @@ test("api() falls back to AndroidBridge.handleApi and handles errors cleanly", a
 
   shouldThrow = "non-error-throw";
   await assert.rejects(api("workspace"), /Could not reach your workspace\. Please try again\./);
+});
+
+test("Automations and notification settings APIs route through AndroidBridge.handleApiAsync", async (t) => {
+  restoreClientGlobals(t);
+  const requests = [];
+  globalThis.window = {
+    AndroidBridge: {
+      handleApiAsync(id, path, method, body) {
+        requests.push({ id, path, method, body });
+      },
+    },
+  };
+
+  const listP = listAutomationsApi();
+  assert.equal(requests[0].path, "automations");
+  assert.equal(requests[0].method, "GET");
+  window.onAndroidApiEvent(requests[0].id, { type: "done", result: [{ id: "a1", name: "Morning" }] });
+  assert.deepEqual(await listP, [{ id: "a1", name: "Morning" }]);
+
+  const saveP = saveAutomationApi({ name: "Morning", time_hhmm: "08:00", prompt: "Brief me" });
+  assert.equal(requests[1].path, "automations");
+  assert.equal(requests[1].method, "POST");
+  assert.equal(JSON.parse(requests[1].body).name, "Morning");
+  window.onAndroidApiEvent(requests[1].id, { type: "done", result: { id: "a1", name: "Morning" } });
+  assert.deepEqual(await saveP, { id: "a1", name: "Morning" });
+
+  const runP = runAutomationNowApi("a1");
+  assert.equal(requests[2].path, "automations/a1/run");
+  assert.equal(requests[2].method, "POST");
+  window.onAndroidApiEvent(requests[2].id, { type: "done", result: { ok: true } });
+  assert.deepEqual(await runP, { ok: true });
+
+  const delP = deleteAutomationApi("a1");
+  assert.equal(requests[3].path, "automations/a1");
+  assert.equal(requests[3].method, "DELETE");
+  window.onAndroidApiEvent(requests[3].id, { type: "done", result: { ok: true } });
+  assert.deepEqual(await delP, { ok: true });
+
+  const getNotifP = getNotificationSettingsApi();
+  assert.equal(requests[4].path, "notifications/settings");
+  assert.equal(requests[4].method, "GET");
+  window.onAndroidApiEvent(requests[4].id, {
+    type: "done",
+    result: { taskRemindersEnabled: true, aiNotificationsEnabled: false },
+  });
+  assert.deepEqual(await getNotifP, { taskRemindersEnabled: true, aiNotificationsEnabled: false });
+
+  const saveNotifP = saveNotificationSettingsApi({ aiNotificationsEnabled: true });
+  assert.equal(requests[5].path, "notifications/settings");
+  assert.equal(requests[5].method, "PATCH");
+  assert.equal(requests[5].body, JSON.stringify({ aiNotificationsEnabled: true }));
+  window.onAndroidApiEvent(requests[5].id, {
+    type: "done",
+    result: { taskRemindersEnabled: true, aiNotificationsEnabled: true },
+  });
+  assert.deepEqual(await saveNotifP, { taskRemindersEnabled: true, aiNotificationsEnabled: true });
 });

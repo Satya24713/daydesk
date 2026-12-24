@@ -597,74 +597,6 @@ public class AndroidBridge {
         if (context instanceof MainActivity) ((MainActivity) context).importBackupFile();
     }
 
-    @JavascriptInterface
-    public String listAutomations() {
-        return dbHelper.listAutomations().toString();
-    }
-
-    @JavascriptInterface
-    public String saveAutomation(String json) {
-        try {
-            JSONObject saved = dbHelper.saveAutomation(new JSONObject(json == null ? "{}" : json));
-            AlarmScheduler.AutomationRecord rec = AlarmScheduler.AutomationRecord.fromJson(saved);
-            if (rec != null) {
-                if (rec.enabled) {
-                    AlarmScheduler.scheduleAutomation(context, rec);
-                } else {
-                    AlarmScheduler.cancelAutomation(context, rec.id);
-                }
-            }
-            return saved.toString();
-        } catch (Exception e) {
-            return errorJson(sanitizeErrorMessage(e));
-        }
-    }
-
-    @JavascriptInterface
-    public String deleteAutomation(String id) {
-        try {
-            AlarmScheduler.cancelAutomation(context, id);
-            return dbHelper.deleteAutomation(id).toString();
-        } catch (Exception e) {
-            return errorJson(sanitizeErrorMessage(e));
-        }
-    }
-
-    @JavascriptInterface
-    public String runAutomationNow(String id) {
-        try {
-            if (id == null || id.trim().isEmpty()) {
-                return errorJson("Choose an automation to run.");
-            }
-            AutomationReceiver.runNow(context, id.trim());
-            return new JSONObject().put("ok", true).toString();
-        } catch (Exception e) {
-            return errorJson(sanitizeErrorMessage(e));
-        }
-    }
-
-    @JavascriptInterface
-    public String getNotificationSettings() {
-        return NotificationHelper.getSettingsJson(context).toString();
-    }
-
-    @JavascriptInterface
-    public String saveNotificationSettings(String json) {
-        try {
-            boolean wasTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
-            JSONObject updated = NotificationHelper.saveSettingsJson(
-                    context,
-                    new JSONObject(json == null || json.trim().isEmpty() ? "{}" : json)
-            );
-            boolean nowTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
-            if (wasTaskEnabled != nowTaskEnabled) {
-                dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
-            }
-            return updated.toString();
-        } catch (Exception e) {
-            return errorJson(sanitizeErrorMessage(e));
-        }
-    }
 
     @JavascriptInterface
     public void requestNotificationPermission() {
@@ -1437,6 +1369,52 @@ public class AndroidBridge {
             if (("assistant".equals(route) && "DELETE".equals(method)) ||
                 ("assistant/clear".equals(route) && ("POST".equals(method) || "DELETE".equals(method)))) {
                 return dbHelper.clearMessages().toString();
+            }
+
+            if ("automations".equals(route)) {
+                if ("GET".equals(method)) {
+                    return dbHelper.listAutomations().toString();
+                }
+                if ("POST".equals(method)) {
+                    JSONObject saved = dbHelper.saveAutomation(body);
+                    AlarmScheduler.AutomationRecord rec = AlarmScheduler.AutomationRecord.fromJson(saved);
+                    if (rec != null) {
+                        if (rec.enabled) {
+                            AlarmScheduler.scheduleAutomation(context, rec);
+                        } else {
+                            AlarmScheduler.cancelAutomation(context, rec.id);
+                        }
+                    }
+                    return saved.toString();
+                }
+            }
+            if (route.startsWith("automations/")) {
+                if (route.endsWith("/run") && "POST".equals(method)) {
+                    String id = route.substring("automations/".length(), route.length() - "/run".length()).trim();
+                    if (id.isEmpty()) return errorJson("Choose an automation to run.");
+                    AutomationReceiver.runNow(context, id);
+                    return new JSONObject().put("ok", true).toString();
+                }
+                String id = route.substring("automations/".length()).trim();
+                if ("DELETE".equals(method)) {
+                    if (id.isEmpty()) return errorJson("Choose an automation to delete.");
+                    AlarmScheduler.cancelAutomation(context, id);
+                    return dbHelper.deleteAutomation(id).toString();
+                }
+            }
+            if ("notifications/settings".equals(route)) {
+                if ("GET".equals(method)) {
+                    return NotificationHelper.getSettingsJson(context).toString();
+                }
+                if ("PATCH".equals(method) || "PUT".equals(method) || "POST".equals(method)) {
+                    boolean wasTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
+                    JSONObject updated = NotificationHelper.saveSettingsJson(context, body);
+                    boolean nowTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
+                    if (wasTaskEnabled != nowTaskEnabled) {
+                        dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
+                    }
+                    return updated.toString();
+                }
             }
 
             if ("assistant/truncate".equals(route) && "POST".equals(method)) {

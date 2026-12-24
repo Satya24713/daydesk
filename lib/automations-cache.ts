@@ -1,3 +1,9 @@
+import {
+  getNotificationSettingsApi,
+  hasNativeBridge,
+  listAutomationsApi,
+} from "./client.ts";
+
 export type AutomationItem = {
   id: string;
   name: string;
@@ -146,15 +152,11 @@ export function invalidateAutomationsCache(): void {
  * so Settings -> Automations opens in 0ms without a loading flash.
  */
 export function prefetchAutomationsAndNotifications(): void {
-  if (typeof window === "undefined" || prefetchStarted) return;
-  const bridge = window.AndroidBridge;
-  if (!bridge) return;
+  if (typeof window === "undefined" || prefetchStarted || !hasNativeBridge()) return;
   prefetchStarted = true;
 
-  if (typeof bridge.listAutomations === "function") {
-    try {
-      const raw = bridge.listAutomations();
-      const parsed = JSON.parse(raw || "[]");
+  void listAutomationsApi()
+    .then((parsed) => {
       if (Array.isArray(parsed)) {
         cachedAutomations = parsed
           .filter(
@@ -163,18 +165,20 @@ export function prefetchAutomationsAndNotifications(): void {
           )
           .map(normalizeAutomation);
       }
-    } catch {
+    })
+    .catch(() => {
       // Leave cache unset; AutomationsSettings will retry on open.
-    }
-  }
+    });
 
-  if (typeof bridge.getNotificationSettings === "function") {
-    try {
-      const raw = bridge.getNotificationSettings();
-      const parsed = JSON.parse(raw || "{}") as Partial<NotificationSettings>;
-      cachedNotificationSettings = normalizeNotificationSettings(parsed);
-    } catch {
+  void getNotificationSettingsApi()
+    .then((parsed) => {
+      if (parsed && typeof parsed === "object") {
+        cachedNotificationSettings = normalizeNotificationSettings(
+          parsed as Partial<NotificationSettings>,
+        );
+      }
+    })
+    .catch(() => {
       // Leave cache unset; AutomationsSettings will retry on open.
-    }
-  }
+    });
 }

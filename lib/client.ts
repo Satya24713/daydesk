@@ -88,12 +88,6 @@ declare global {
       consumePendingWidgetAction?: () => string | null;
       startVoiceInput?: () => void;
       stopVoiceInput?: () => void;
-      listAutomations?: () => string;
-      saveAutomation?: (json: string) => string;
-      deleteAutomation?: (id: string) => string;
-      runAutomationNow?: (id: string) => string;
-      getNotificationSettings?: () => string;
-      saveNotificationSettings?: (json: string) => string;
       requestNotificationPermission?: () => void;
       handleApiAsync?: (
         id: string,
@@ -390,4 +384,42 @@ export async function api<T = unknown>(
         "Could not save. Please try again.",
     );
   return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
+}
+
+export function hasNativeBridge(): boolean {
+  return typeof window !== "undefined" && Boolean(window.AndroidBridge);
+}
+
+export function requestNotificationPermission(): void {
+  if (typeof window !== "undefined") {
+    window.AndroidBridge?.requestNotificationPermission?.();
+  }
+}
+
+export function listAutomationsApi(): Promise<Record<string, unknown>[]> {
+  return api<Record<string, unknown>[]>("automations", "GET");
+}
+
+export function saveAutomationApi(
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return api<Record<string, unknown>>("automations", "POST", payload);
+}
+
+export function deleteAutomationApi(id: string): Promise<{ ok?: boolean }> {
+  return api<{ ok?: boolean }>(`automations/${encodeURIComponent(id)}`, "DELETE");
+}
+
+export function runAutomationNowApi(id: string): Promise<{ ok?: boolean }> {
+  return api<{ ok?: boolean }>(`automations/${encodeURIComponent(id)}/run`, "POST");
+}
+
+export function getNotificationSettingsApi(): Promise<Record<string, unknown>> {
+  return api<Record<string, unknown>>("notifications/settings", "GET");
+}
+
+export function saveNotificationSettingsApi(
+  patch: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  return api<Record<string, unknown>>("notifications/settings", "PATCH", patch);
 }

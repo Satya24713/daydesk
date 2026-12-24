@@ -15,6 +15,16 @@ import {
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  deleteAutomationApi,
+  getNotificationSettingsApi,
+  hasNativeBridge,
+  listAutomationsApi,
+  requestNotificationPermission,
+  runAutomationNowApi,
+  saveAutomationApi,
+  saveNotificationSettingsApi,
+} from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 import type { Memory } from "@/lib/types";
 import {
@@ -194,9 +204,7 @@ export function AutomationsSettings({
   onAutomationsLoaded?: (items: AutomationItem[]) => void;
   onNotifSettingsLoaded?: (settings: NotificationSettings) => void;
 }) {
-  const isNative =
-    typeof window !== "undefined" &&
-    typeof window.AndroidBridge?.listAutomations === "function";
+  const isNative = hasNativeBridge();
 
   const [automations, setAutomations] = useState<AutomationItem[]>(
     () => initialAutomations ?? getCachedAutomations() ?? [],
@@ -220,13 +228,11 @@ export function AutomationsSettings({
     [memories],
   );
 
-  const loadNotificationSettings = useCallback(() => {
-    if (typeof window === "undefined" || !window.AndroidBridge?.getNotificationSettings) {
-      return;
-    }
+  const loadNotificationSettings = useCallback(async () => {
+    if (!hasNativeBridge()) return;
     try {
-      const raw = window.AndroidBridge.getNotificationSettings();
-      const parsed = JSON.parse(raw || "{}") as Partial<NotificationSettings>;
+      const parsed = (await getNotificationSettingsApi()) as Partial<NotificationSettings>;
+      if (!parsed || typeof parsed !== "object") return;
       const nextNotif = normalizeNotificationSettings(parsed);
       setCachedNotificationSettings(nextNotif);
       setNotif(nextNotif);
@@ -236,13 +242,10 @@ export function AutomationsSettings({
     }
   }, [onNotifSettingsLoaded]);
 
-  const loadAutomations = useCallback(() => {
-    if (typeof window === "undefined" || !window.AndroidBridge?.listAutomations) {
-      return;
-    }
+  const loadAutomations = useCallback(async () => {
+    if (!hasNativeBridge()) return;
     try {
-      const raw = window.AndroidBridge.listAutomations();
-      const parsed = JSON.parse(raw || "[]");
+      const parsed = await listAutomationsApi();
       if (Array.isArray(parsed)) {
         const nextItems = parsed
           .filter((item): item is Record<string, unknown> => !!item && typeof item === "object")
@@ -299,21 +302,17 @@ export function AutomationsSettings({
     };
   }, []);
 
-  function updateNotificationToggle(
+  async function updateNotificationToggle(
     key: "taskRemindersEnabled" | "aiNotificationsEnabled",
   ) {
     haptic("selection");
     const nextValue = !notif[key];
     setNotif((prev) => ({ ...prev, [key]: nextValue }));
     try {
-      const raw = window.AndroidBridge?.saveNotificationSettings?.(
-        JSON.stringify({ [key]: nextValue }),
-      );
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<NotificationSettings> & {
-          error?: string;
-        };
-        if (parsed.error) throw new Error(parsed.error);
+      const parsed = (await saveNotificationSettingsApi({
+        [key]: nextValue,
+      })) as Partial<NotificationSettings>;
+      if (parsed && typeof parsed === "object") {
         const nextNotif: NotificationSettings = {
           taskRemindersEnabled: toBoolean(
             parsed.taskRemindersEnabled,
@@ -339,13 +338,13 @@ export function AutomationsSettings({
   function handleRequestPermission() {
     haptic("light");
     try {
-      window.AndroidBridge?.requestNotificationPermission?.();
+      requestNotificationPermission();
     } catch {
       toast.error("Could not request notification permission.");
     }
   }
 
-  function toggleAutomationEnabled(item: AutomationItem) {
+  async function toggleAutomationEnabled(item: AutomationItem) {
     haptic("selection");
     const nextEnabled = !item.enabled;
     setAutomations((prev) =>
@@ -366,10 +365,8 @@ export function AutomationsSettings({
         memory_ids: item.memory_ids,
         memory_ids_json: JSON.stringify(item.memory_ids),
       };
-      const raw = window.AndroidBridge?.saveAutomation?.(JSON.stringify(payload));
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (parsed.error) throw new Error(String(parsed.error));
+      const parsed = await saveAutomationApi(payload);
+      if (parsed && typeof parsed === "object") {
         const savedItem = normalizeAutomation(parsed);
         setAutomations((prev) => {
           const next = prev.map((a) => (a.id === item.id ? savedItem : a));
@@ -385,16 +382,12 @@ export function AutomationsSettings({
     }
   }
 
-  function handleRunNow(item: AutomationItem) {
+  async function handleRunNow(item: AutomationItem) {
     if (runningIds.has(item.id)) return;
     haptic("success");
     setRunningIds((prev) => new Set(prev).add(item.id));
     try {
-      const raw = window.AndroidBridge?.runAutomationNow?.(item.id);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
-        if (parsed.error) throw new Error(parsed.error);
-      }
+      await runAutomationNowApi(item.id);
       toast.success(`Running "${item.name}"…`);
     } catch (err) {
       toast.error((err as Error).message || "Could not run automation.");
@@ -414,7 +407,7 @@ export function AutomationsSettings({
         next.delete(item.id);
         return next;
       });
-      loadAutomations();
+      void loadAutomations();
     }, 3000);
     runTimersRef.current.set(item.id, timer);
   }
@@ -460,7 +453,7 @@ export function AutomationsSettings({
     });
   }
 
-  function handleSaveDraft() {
+  async function handleSaveDraft() {
     const trimmedName = draft.name.trim();
     const trimmedPrompt = draft.prompt.trim();
     if (!trimmedName) {
@@ -479,6 +472,7 @@ export function AutomationsSettings({
     setSaving(true);
     setFormError("");
     try {
+      if (!hasNativeBridge()) throw new Error("Automations require the Android app.");
       const payload = {
         ...(draft.id ? { id: draft.id } : {}),
         name: trimmedName,
@@ -493,13 +487,10 @@ export function AutomationsSettings({
         memory_ids: draft.memory_ids,
         memory_ids_json: JSON.stringify(draft.memory_ids),
       };
-      const raw = window.AndroidBridge?.saveAutomation?.(JSON.stringify(payload));
-      if (!raw) throw new Error("Automations require the Android app.");
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed.error) throw new Error(String(parsed.error));
+      await saveAutomationApi(payload);
 
       haptic("success");
-      loadAutomations();
+      void loadAutomations();
       setEditorOpen(false);
       toast.success(draft.id ? "Automation updated" : "Automation scheduled");
     } catch (err) {
@@ -509,7 +500,7 @@ export function AutomationsSettings({
     }
   }
 
-  function handleDeleteDraft() {
+  async function handleDeleteDraft() {
     if (!draft.id) return;
     if (!confirmDelete) {
       haptic("selection");
@@ -519,13 +510,9 @@ export function AutomationsSettings({
     setSaving(true);
     setFormError("");
     try {
-      const raw = window.AndroidBridge?.deleteAutomation?.(draft.id);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { ok?: boolean; error?: string };
-        if (parsed.error) throw new Error(parsed.error);
-      }
+      await deleteAutomationApi(draft.id);
       haptic("warning");
-      loadAutomations();
+      void loadAutomations();
       setEditorOpen(false);
       setConfirmDelete(false);
       toast.success("Automation deleted");
