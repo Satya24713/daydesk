@@ -146,16 +146,14 @@ function QuickChipBar({
 }
 
 function RulerInput(ctx: InputRenderContext) {
-  const lastRulerValueRef = useRef<number | null>(null);
-  if (ctx.schema.kind !== "ruler") return null;
-  const { ruler, chips } = ctx.schema;
+  const defaultVal = ctx.schema.kind === "ruler" ? ctx.schema.ruler.defaultValue : 0;
   const numericVal =
     ctx.value.trim() !== "" && Number.isFinite(Number(ctx.value))
       ? Number(ctx.value)
-      : ruler.defaultValue;
-  if (lastRulerValueRef.current === null) {
-    lastRulerValueRef.current = numericVal;
-  }
+      : defaultVal;
+  const lastRulerValueRef = useRef<number>(numericVal);
+  if (ctx.schema.kind !== "ruler") return null;
+  const { ruler, chips } = ctx.schema;
   return (
     <div className="ts-hero-box is-ruler">
       <RulerSlider
@@ -614,7 +612,7 @@ export function EntryEditor({
 
   if (typeof document === "undefined") return null;
 
-  const renderInput = ENTRY_INPUT_RENDERERS[metric.type];
+  const InputComponent = ENTRY_INPUT_RENDERERS[metric.type];
 
   return createPortal(
     <div
@@ -663,20 +661,20 @@ export function EntryEditor({
         </div>
 
         <form ref={bodyRef} id="ts-entry-form" className="ts-body" onSubmit={save} noValidate>
-          {renderInput({
-            metric,
-            schema,
-            value,
-            setValue,
-            recordedAt,
-            setRecordedAt,
-            endAt,
-            setEndAt,
-            timezone,
-            intervalPreview,
-            resetValue,
-            onExpandAnchor: setRulerAnchor,
-          })}
+          <InputComponent
+            metric={metric}
+            schema={schema}
+            value={value}
+            setValue={setValue}
+            recordedAt={recordedAt}
+            setRecordedAt={setRecordedAt}
+            endAt={endAt}
+            setEndAt={setEndAt}
+            timezone={timezone}
+            intervalPreview={intervalPreview}
+            resetValue={resetValue}
+            onExpandAnchor={setRulerAnchor}
+          />
 
           {preview && (
             <div

@@ -21,7 +21,6 @@ import {
   Pencil,
   Pin,
   Plus,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -853,10 +852,16 @@ export function TrackerPanel({
       mountedRef.current = false;
     };
   }, []);
+  const prevPropEntriesRef = useRef(propEntries);
   useEffect(() => {
+    const propEntriesChanged = prevPropEntriesRef.current !== propEntries;
+    prevPropEntriesRef.current = propEntries;
     const isNative =
       typeof window !== "undefined" && Boolean(window.AndroidBridge);
-    if (!isNative || !needsFullHistory || fullHydratedRef.current || fullHydratingRef.current) {
+    if (!isNative || !needsFullHistory || fullHydratingRef.current) {
+      return;
+    }
+    if (fullHydratedRef.current && !propEntriesChanged) {
       return;
     }
     fullHydratingRef.current = true;
@@ -873,7 +878,7 @@ export function TrackerPanel({
       .finally(() => {
         fullHydratingRef.current = false;
       });
-  }, [needsFullHistory]);
+  }, [needsFullHistory, propEntries]);
   const entries = useMemo(() => {
     if (!hydratedEntries || !hydratedEntries.length) return propEntries;
     const cutoffIso = propEntries.length

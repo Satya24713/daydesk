@@ -1140,10 +1140,18 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
+    private static String optNonNullString(JSONObject json, String key, String fallback) {
+        if (json == null || !json.has(key) || json.isNull(key)) return fallback;
+        return json.optString(key, fallback);
+    }
+
     private ContentValues metricValues(JSONObject json, boolean create) throws Exception {
         ContentValues cv = new ContentValues();
         if (create || json.has("title")) cv.put("title", requiredText(json, "title", 240));
-        if (create || json.has("type") || json.has("metric_type")) cv.put("type", choice(json.optString("metric_type", json.optString("type", "quantity")), "quantity|duration|count|score|event|yes_no|time_interval", "metric type"));
+        if (create || json.has("type") || json.has("metric_type")) {
+            String rawType = optNonNullString(json, "metric_type", optNonNullString(json, "type", "quantity"));
+            cv.put("type", choice(rawType, "quantity|duration|count|score|event|yes_no|time_interval", "metric type"));
+        }
         if (create || json.has("frequency")) cv.put("frequency", choice(json.optString("frequency", "daily"), "daily|weekly|monthly", "frequency"));
         if (create || json.has("aggregation")) cv.put("aggregation", choice(json.optString("aggregation", "sum"), "sum|average|count|latest|max|streak|percentage", "aggregation"));
         for (String field : new String[]{"unit", "category", "tags", "notes", "icon"}) if (create || json.has(field)) cv.put(field, limitedText(json, field, "notes".equals(field) ? 5000 : "tags".equals(field) ? 500 : "category".equals(field) ? 120 : "icon".equals(field) ? 32 : 40));
@@ -2099,7 +2107,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
     public synchronized JSONObject saveAutomation(JSONObject json) throws Exception {
         String now = nowIso();
-        String id = json.optString("id", "").trim();
+        String id = optNonNullString(json, "id", "").trim();
         boolean isNew = id.isEmpty();
         if (isNew) id = UUID.randomUUID().toString();
 

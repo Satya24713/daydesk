@@ -43,6 +43,7 @@ next-env.d.ts
 /.sites-runtime/
 /.agents/
 /.codex/
+/.serena/
 /outputs/
 /work/
 

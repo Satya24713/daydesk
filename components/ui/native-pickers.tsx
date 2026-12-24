@@ -516,9 +516,8 @@ export function DateTimeSheetPicker({
   showIcon?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const todayYmd = useMemo(
+  const [todayYmd, setTodayYmd] = useState(
     () => dayKey(new Date(), timezone) || new Date().toISOString().slice(0, 10),
-    [timezone, open],
   );
   const [draft, setDraft] = useState<DateTimeParts>(() =>
     parseYmdHm(value, todayYmd),
@@ -531,6 +530,7 @@ export function DateTimeSheetPicker({
     if (disabled) return;
     const currentTodayYmd =
       dayKey(new Date(), timezone) || new Date().toISOString().slice(0, 10);
+    setTodayYmd(currentTodayYmd);
     const initial = parseYmdHm(value, currentTodayYmd);
     setDraft(initial);
     setViewYear(initial.year);
@@ -574,8 +574,10 @@ export function DateTimeSheetPicker({
   }
 
   function applyQuickDay(offsetDays: number) {
-    haptic("selection");
     const target = addDaysToYmd(todayYmd, offsetDays);
+    const chipYmd = `${String(target.year).padStart(4, "0")}-${pad2(target.month + 1)}-${pad2(target.day)}`;
+    if (minYmd && chipYmd < minYmd) return;
+    haptic("selection");
     setDraft((prev) => ({ ...prev, ...target }));
     setViewYear(target.year);
     setViewMonth(target.month);
@@ -643,15 +645,19 @@ export function DateTimeSheetPicker({
               const target = addDaysToYmd(todayYmd, chip.offset);
               const chipYmd = `${String(target.year).padStart(4, "0")}-${pad2(target.month + 1)}-${pad2(target.day)}`;
               const active = selectedYmd === chipYmd;
+              const isBeforeMin = Boolean(minYmd && chipYmd < minYmd);
               return (
                 <button
                   key={chip.label}
                   type="button"
+                  disabled={isBeforeMin}
                   onClick={() => applyQuickDay(chip.offset)}
                   className={`px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors ${
-                    active
-                      ? "bg-[#2563eb] text-white"
-                      : "bg-[#f4f5f7] text-[#3c4351] hover:bg-[#e6e8ed]"
+                    isBeforeMin
+                      ? "bg-[#f4f5f7] text-[#9aa1ad] opacity-50 cursor-not-allowed"
+                      : active
+                        ? "bg-[#2563eb] text-white"
+                        : "bg-[#f4f5f7] text-[#3c4351] hover:bg-[#e6e8ed]"
                   }`}
                 >
                   {chip.label}

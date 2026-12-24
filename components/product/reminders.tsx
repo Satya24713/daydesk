@@ -12,8 +12,10 @@ export function Reminders({
   const seen = useRef(new Map<string, number>());
   const tasksRef = useRef(tasks);
   const onOpenRef = useRef(onOpen);
-  tasksRef.current = tasks;
-  onOpenRef.current = onOpen;
+  useEffect(() => {
+    tasksRef.current = tasks;
+    onOpenRef.current = onOpen;
+  }, [tasks, onOpen]);
 
   useEffect(() => {
     const check = () => {

@@ -78,8 +78,19 @@ public final class WidgetUpdater {
         context.startActivity(intent);
     }
 
+    private static volatile Runnable activeMutationListener = null;
+
+    public static void setMutationListener(Runnable listener) {
+        activeMutationListener = listener;
+    }
+
     public static void markMutated(Context context) {
         if (context == null) return;
+        Runnable listener = activeMutationListener;
+        if (listener != null) {
+            listener.run();
+            return;
+        }
         SharedPreferences prefs = context.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().putBoolean(KEY_MUTATED, true).apply();

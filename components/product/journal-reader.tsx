@@ -77,8 +77,11 @@ export function JournalReaderOverlay({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const editingRef = useRef(editing);
-  editingRef.current = editing;
   const lastEntryIdRef = useRef(entry.id);
+
+  useEffect(() => {
+    editingRef.current = editing;
+  }, [editing]);
 
   useEffect(() => {
     const switchedEntry = lastEntryIdRef.current !== entry.id;

@@ -37,6 +37,7 @@
   --font-editorial: "Instrument Serif", Georgia, serif;
   --font-empty-serif: "Instrument Serif", Georgia, "Iowan Old Style", serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --text-display: 28px;
   --text-page-title: 26px;
   --text-section: 16px;
   --text-card-title: 15px;
@@ -52,6 +53,7 @@
   --bg-hover: #f5f2eb;
   --border-subtle: #e5e0d8;
   --border-hairline: rgba(24, 24, 27, 0.08);
+  --border-muted: rgba(24, 24, 27, 0.12);
   --border-strong: rgba(24, 24, 27, 0.16);
 
   --ink-primary: #18181b;
@@ -71,6 +73,13 @@
   --med-soft: rgba(217, 119, 6, 0.1);
   --success: #059669;
   --success-soft: rgba(5, 150, 105, 0.1);
+
+  /* Spacing scale (4px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
 
   /* Radii (4-step concentric scale) */
   --radius-sm: 8px;

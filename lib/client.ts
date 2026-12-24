@@ -48,6 +48,7 @@ function isBridgeEvent(value: unknown): value is BridgeEvent {
 
 let activeAssistantBridgeId: string | null = null;
 const bridgeRequests = new Map<string, (event: BridgeEvent) => void>();
+const bridgeCancelHandlers = new Map<string, () => void>();
 const dispatchBridgeEvent = (requestId: string, event: unknown) => {
   if (!isBridgeEvent(event)) return;
   bridgeRequests.get(requestId)?.(event);
@@ -57,7 +58,12 @@ export function cancelActiveAssistant() {
   if (activeAssistantBridgeId) {
     const id = activeAssistantBridgeId;
     activeAssistantBridgeId = null;
-    bridgeRequests.delete(id);
+    const cancel = bridgeCancelHandlers.get(id);
+    if (cancel) {
+      cancel();
+    } else {
+      bridgeRequests.delete(id);
+    }
   }
   if (typeof window !== "undefined") {
     window.AndroidBridge?.cancelAiRequest?.();
@@ -70,6 +76,7 @@ declare global {
     __daydeskBackProgress?: (progress: number, edge: number) => void;
     __daydeskBackCancel?: () => void;
     __daydeskCloseTrackerDetail?: () => boolean;
+    __daydeskCloseJournalReader?: () => boolean;
     AndroidBridge?: {
       exportMemoryFile?: (filename: string, content: string) => void;
       exportBackupFile?: () => void;
@@ -138,6 +145,7 @@ function nativeRequest<T>(
       clearTimeout(timer);
       clearTimeout(deadline);
       bridgeRequests.delete(id);
+      bridgeCancelHandlers.delete(id);
       if (chat && activeAssistantBridgeId === id) activeAssistantBridgeId = null;
       if (signal) signal.removeEventListener("abort", onAbort);
     };
@@ -148,6 +156,12 @@ function nativeRequest<T>(
       err.name = "AbortError";
       reject(err);
     };
+    bridgeCancelHandlers.set(id, () => {
+      cleanup();
+      const err = new Error("Cancelled");
+      err.name = "AbortError";
+      reject(err);
+    });
     if (signal) {
       signal.addEventListener("abort", onAbort, { once: true });
     }

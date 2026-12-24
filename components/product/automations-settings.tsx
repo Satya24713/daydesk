@@ -261,8 +261,10 @@ export function AutomationsSettings({
 
   useEffect(() => {
     if (!isNative) return;
-    loadNotificationSettings();
-    loadAutomations();
+    const initTimer = window.setTimeout(() => {
+      loadNotificationSettings();
+      loadAutomations();
+    }, 0);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {
@@ -278,6 +280,7 @@ export function AutomationsSettings({
     document.addEventListener("visibilitychange", onFocusOrVisible);
     window.addEventListener("daydesk:refresh", onRefresh);
     return () => {
+      window.clearTimeout(initTimer);
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
       window.removeEventListener("daydesk:refresh", onRefresh);

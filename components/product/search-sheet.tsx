@@ -105,12 +105,12 @@ export function SearchSheet({
 }) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<SearchScope>(initialScope);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeSelection, setActiveSelection] = useState<{ key: string; index: number }>({ key: "", index: -1 });
   const [closing, setClosing] = useState(false);
   const [typingTick, setTypingTick] = useState(0);
-  const [recentSearches, setRecentSearches] = useState<string[]>([]);
-  const [ftsPayload, setFtsPayload] = useState<RemoteFtsPayload | null>(null);
-  const [ftsPending, setFtsPending] = useState(false);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => loadRecentSearches());
+  const [ftsState, setFtsState] = useState<{ key: string; payload: RemoteFtsPayload | null }>({ key: "", payload: null });
+  const [ftsDoneKey, setFtsDoneKey] = useState("");
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -147,31 +147,42 @@ export function SearchSheet({
     [tasks, journal, tagItems, timezone, now],
   );
 
+  const normalizedQuery = query.trim();
+  const selectionKey = `${scope}:${query}`;
+  const ftsKey = `${scope}:${normalizedQuery}`;
+  const isNative =
+    typeof window !== "undefined" && Boolean(window.AndroidBridge);
+  const shouldQueryFts = open && isNative && Boolean(normalizedQuery) && scope !== "tag";
+  const activeFtsPayload = shouldQueryFts && ftsState.key === ftsKey ? ftsState.payload : null;
+  const ftsPending = shouldQueryFts && ftsDoneKey !== ftsKey;
+  const activeIndex = activeSelection.key === selectionKey ? activeSelection.index : -1;
+  const setActiveIndex = (next: number | ((prev: number) => number)) => {
+    setActiveSelection((prev) => {
+      const cur = prev.key === selectionKey ? prev.index : -1;
+      const resolved = typeof next === "function" ? next(cur) : next;
+      return { key: selectionKey, index: resolved };
+    });
+  };
+
   const localResults = useMemo(
     () => querySearchIndex(index, query, scope),
     [index, query, scope],
   );
 
   const results = useMemo(
-    () => mergeSearchResults(localResults, ftsPayload, scope, timezone, now),
-    [localResults, ftsPayload, scope, timezone, now],
+    () => mergeSearchResults(localResults, activeFtsPayload, scope, timezone, now),
+    [localResults, activeFtsPayload, scope, timezone, now],
   );
 
   useEffect(() => {
-    const trimmed = query.trim();
-    const isNative =
-      typeof window !== "undefined" && Boolean(window.AndroidBridge);
-    if (!open || !isNative || !trimmed || scope === "tag") {
-      setFtsPayload(null);
-      setFtsPending(false);
+    if (!shouldQueryFts) {
       return;
     }
     let cancelled = false;
-    setFtsPending(true);
     const timer = window.setTimeout(() => {
       const ftsScope = scope === "task" || scope === "note" ? scope : "all";
       api<RemoteFtsPayload>(
-        `search?q=${encodeURIComponent(trimmed)}&scope=${encodeURIComponent(ftsScope)}&limit=40`,
+        `search?q=${encodeURIComponent(normalizedQuery)}&scope=${encodeURIComponent(ftsScope)}&limit=40`,
       )
         .then((res) => {
           if (!cancelled && res && typeof res === "object") {
@@ -187,21 +198,21 @@ export function SearchSheet({
                   return { ...t, done: isDone };
                 })
               : res.tasks;
-            setFtsPayload({ ...res, tasks: normalizedTasks });
+            setFtsState({ key: ftsKey, payload: { ...res, tasks: normalizedTasks } });
           }
         })
         .catch(() => {
-          if (!cancelled) setFtsPayload(null);
+          if (!cancelled) setFtsState({ key: ftsKey, payload: null });
         })
         .finally(() => {
-          if (!cancelled) setFtsPending(false);
+          if (!cancelled) setFtsDoneKey(ftsKey);
         });
     }, 120);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query, scope]);
+  }, [shouldQueryFts, ftsKey, scope, normalizedQuery]);
 
   const showCalmState = !query.trim() && scope === "all";
 
@@ -226,21 +237,19 @@ export function SearchSheet({
   }, [showCalmState, upNextTasks, results]);
 
   useEffect(() => {
-    if (!open) {
-      setQuery("");
-      setScope("all");
-      setActiveIndex(-1);
-      return;
-    }
-    setScope(initialScope);
-    setRecentSearches(loadRecentSearches());
-    const id = window.setTimeout(() => inputRef.current?.focus(), 40);
+    const id = window.setTimeout(() => {
+      if (!open) {
+        setQuery("");
+        setScope("all");
+        setActiveSelection({ key: "", index: -1 });
+        return;
+      }
+      setScope(initialScope);
+      setRecentSearches(loadRecentSearches());
+      inputRef.current?.focus();
+    }, open ? 40 : 0);
     return () => window.clearTimeout(id);
   }, [open, initialScope]);
-
-  useEffect(() => {
-    setActiveIndex(-1);
-  }, [query, scope]);
 
   useEffect(() => {
     if (activeIndex < 0 || !bodyRef.current) return;

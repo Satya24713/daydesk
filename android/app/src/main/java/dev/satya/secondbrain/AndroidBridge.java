@@ -804,7 +804,7 @@ public class AndroidBridge {
         boolean hasGemini = geminiKey != null && !geminiKey.isEmpty();
         boolean hasOpenAi = openAiKey != null && !openAiKey.isEmpty();
         if (!hasGemini && !hasOpenAi) throw new Exception("Connect Gemini or an OpenAI-compatible model in Settings to start a conversation.");
-        if (images.length() > 0 && !"auto".equalsIgnoreCase(requestedModel) && !modelSupportsImages(requestedModel)) {
+        if (images.length() > 0 && !"auto".equalsIgnoreCase(requestedModel) && !modelSupportsImagesCached(requestedModel)) {
             throw new Exception("The selected model does not support images. Remove attached photos or switch models.");
         }
         boolean useGemini = shouldUseGemini(requestedModel, hasGemini, hasOpenAi);
@@ -1330,7 +1330,7 @@ public class AndroidBridge {
                 if ("PUT".equals(method) || "POST".equals(method)) {
                     String baseUrl = normalizeBaseUrl(body.optString("baseUrl", ""));
                     if (baseUrl == null) {
-                        return errorJson("Enter a valid http:// or https:// base URL.");
+                        return errorJson("Enter a valid https:// base URL.");
                     }
                     String incomingKey = body.optString("key", "").trim();
                     String key;
@@ -1516,7 +1516,18 @@ public class AndroidBridge {
         return sb.toString();
     }
 
+    private static boolean sameOrigin(URL a, URL b) {
+        if (a == null || b == null) return false;
+        int portA = a.getPort() >= 0 ? a.getPort() : a.getDefaultPort();
+        int portB = b.getPort() >= 0 ? b.getPort() : b.getDefaultPort();
+        return a.getProtocol().equalsIgnoreCase(b.getProtocol())
+                && a.getHost() != null
+                && a.getHost().equalsIgnoreCase(b.getHost())
+                && portA == portB;
+    }
+
     private static HttpURLConnection openGetWithRedirects(String initialUrl, String bearerKey) throws Exception {
+        URL origin = new URL(initialUrl);
         String current = initialUrl;
         for (int hop = 0; hop < 4; hop++) {
             URL url = new URL(current);
@@ -1525,7 +1536,7 @@ public class AndroidBridge {
             conn.setRequestMethod("GET");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("User-Agent", "Daydesk/2.6");
-            if (bearerKey != null && !bearerKey.isEmpty()) {
+            if (bearerKey != null && !bearerKey.isEmpty() && sameOrigin(origin, url)) {
                 conn.setRequestProperty("Authorization", "Bearer " + bearerKey);
             }
             conn.setConnectTimeout(15000);
@@ -1610,6 +1621,24 @@ public class AndroidBridge {
     }
 
     private static boolean modelSupportsImages(String modelId) {
+        return modelSupportsImages(modelId, "", null);
+    }
+
+    private static boolean modelSupportsImagesCached(String modelId) {
+        if (modelId != null && !modelId.isEmpty()) {
+            JSONArray[] caches = { cachedModels, cachedGeminiModels };
+            for (JSONArray cache : caches) {
+                if (cache == null) continue;
+                for (int i = 0; i < cache.length(); i++) {
+                    JSONObject item = cache.optJSONObject(i);
+                    if (item != null && modelId.equalsIgnoreCase(item.optString("id", ""))) {
+                        if (item.has("supportsImages")) {
+                            return item.optBoolean("supportsImages", false);
+                        }
+                    }
+                }
+            }
+        }
         return modelSupportsImages(modelId, "", null);
     }
 
@@ -2622,6 +2651,9 @@ public class AndroidBridge {
                     obj.put("actions", new JSONArray());
                 }
                 return AssistantValidation.result(obj, timezone);
+            } catch (AssistantValidation.PlanValidationException planErr) {
+                android.util.Log.w("DaydeskAI", "Model JSON plan validation failed: " + planErr.getMessage(), planErr);
+                throw planErr;
             } catch (Exception invalid) {
                 android.util.Log.w("DaydeskAI", "Model JSON validation failed: " + invalid.getMessage(), invalid);
                 throw new Exception(AssistantValidation.INVALID_PLAN, invalid);

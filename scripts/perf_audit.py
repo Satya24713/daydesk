@@ -35,7 +35,7 @@ from typing import Any
 DEFAULT_PKG = "dev.satya.secondbrain"
 DEBUG_PKG = "dev.satya.secondbrain.debug"
 MAIN_ACTIVITY = "dev.satya.secondbrain.MainActivity"
-REPORT_DIR = Path("perf-reports")
+REPORT_DIR = Path(__file__).resolve().parent / "perf-reports"
 
 
 def run_adb_full(args: list[str], timeout: int = 30) -> tuple[int, str, str]:

@@ -121,11 +121,14 @@ export function useVoiceSession({
         clearProcessingTimer();
         if (voiceActionRef.current === "cancel") {
           resetVoiceUi();
-        } else if (text) {
-          voiceCommittedRef.current = voiceCommittedRef.current.trim()
-            ? `${voiceCommittedRef.current.trim()} ${text}`
-            : text;
-          syncVoiceTranscript(voiceCommittedRef.current, "");
+        } else {
+          if (text) {
+            voiceCommittedRef.current = voiceCommittedRef.current.trim()
+              ? `${voiceCommittedRef.current.trim()} ${text}`
+              : text;
+            syncVoiceTranscript(voiceCommittedRef.current, "");
+          }
+          setVoiceMode((prev) => (prev === "processing" ? "idle" : prev));
         }
       } else if (state === "permission_needed") {
         resetVoiceUi();

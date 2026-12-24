@@ -94,8 +94,10 @@ export function useSheetDrag({
   const springRef = useRef<SpringHandle | null>(null);
   const dismissingRef = useRef(false);
 
-  onCloseRef.current = onClose;
-  disabledRef.current = disabled;
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    disabledRef.current = disabled;
+  }, [onClose, disabled]);
 
   useEffect(() => {
     return () => {
@@ -109,7 +111,6 @@ export function useSheetDrag({
       dismissingRef.current = false;
       springRef.current?.cancel();
       springRef.current = null;
-      setIsDragging(false);
       return;
     }
 
@@ -530,5 +531,5 @@ export function useSheetDrag({
     style: { touchAction: "none" } as CSSProperties,
   };
 
-  return { handleProps, isDragging };
+  return { handleProps, isDragging: active ? isDragging : false };
 }

@@ -11,7 +11,6 @@ import {
   type FormEvent,
 } from "react";
 import {
-  Sparkles,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -106,11 +105,7 @@ const TaskEditor = lazy(() =>
 const JournalEditor = lazy(() =>
   import("./product/journal-editor").then((m) => ({ default: m.JournalEditor })),
 );
-const UpcomingCalendar = lazy(() =>
-  import("./product/upcoming-calendar").then((m) => ({
-    default: m.UpcomingCalendar,
-  })),
-);
+
 const VoiceOrbOverlay = lazy(() =>
   import("./ui/voice-orb-overlay").then((m) => ({
     default: m.VoiceOrbOverlay,
@@ -423,7 +418,8 @@ export default function Workspace() {
         data.tasks.length === 0 &&
         data.journal.length === 0
       ) {
-        setTourOpen(true);
+        const timer = window.setTimeout(() => setTourOpen(true), 0);
+        return () => window.clearTimeout(timer);
       }
     } catch {
       // Ignore storage errors.
@@ -1355,6 +1351,9 @@ export default function Workspace() {
       if (window.__daydeskCloseTrackerDetail?.()) {
         return true;
       }
+      if (window.__daydeskCloseJournalReader?.()) {
+        return true;
+      }
       return false;
     };
     return () => {
@@ -1652,6 +1651,7 @@ export default function Workspace() {
         regenSpinTimer.current = null;
         setRegenId((current) => (current === id ? null : current));
       }, MOTION_DURATION.regenerateSpin);
+      beginWorkspaceLoad();
       try {
         await api("assistant/truncate", "POST", { messageId: truncateId });
       } catch (e) {
@@ -1671,7 +1671,7 @@ export default function Workspace() {
         memoryIds: memoryIds ?? [],
       });
     },
-    [data?.aiConfigured, data?.messages],
+    [data?.aiConfigured, data?.messages, beginWorkspaceLoad],
   );
 
   const handleEditUserMessage = useCallback(
@@ -1682,6 +1682,7 @@ export default function Workspace() {
       const targetUserMsg = data?.messages.find((m) => m.id === messageId);
       const memoryIds = targetUserMsg?.memories?.map((m) => m.id);
       truncatingRef.current = true;
+      beginWorkspaceLoad();
       try {
         await api("assistant/truncate", "POST", { messageId });
       } catch (e) {
@@ -1701,7 +1702,7 @@ export default function Workspace() {
         memoryIds: memoryIds ?? [],
       });
     },
-    [data?.aiConfigured, data?.messages],
+    [data?.aiConfigured, data?.messages, beginWorkspaceLoad],
   );
 
   const handleToggleDismissProposal = useCallback((id: string) => {
@@ -1934,33 +1935,38 @@ export default function Workspace() {
                 onLoadOlder={async () => {
                   const oldestEntry = journal[journal.length - 1];
                   if (!oldestEntry) return;
-                  const older = await api<Journal[]>(
-                    `journal/page?before=${encodeURIComponent(oldestEntry.created_at)}&beforeId=${encodeURIComponent(oldestEntry.id)}&limit=30`,
-                  );
-                  if (!Array.isArray(older) || older.length === 0) {
+                  try {
+                    const older = await api<Journal[]>(
+                      `journal/page?before=${encodeURIComponent(oldestEntry.created_at)}&beforeId=${encodeURIComponent(oldestEntry.id)}&limit=30`,
+                    );
+                    if (!Array.isArray(older) || older.length === 0) {
+                      setData((prev) => {
+                        if (!prev?.windowMeta) return prev;
+                        return {
+                          ...prev,
+                          windowMeta: {
+                            ...prev.windowMeta,
+                            totalJournalCount: prev.journal.length,
+                          },
+                        };
+                      });
+                      return;
+                    }
                     setData((prev) => {
-                      if (!prev?.windowMeta) return prev;
-                      return {
-                        ...prev,
-                        windowMeta: {
-                          ...prev.windowMeta,
-                          totalJournalCount: prev.journal.length,
-                        },
-                      };
+                      if (!prev) return prev;
+                      const seen = new Set(prev.journal.map((j) => j.id));
+                      const next = [
+                        ...prev.journal,
+                        ...older.filter((j) => !seen.has(j.id)),
+                      ];
+                      return { ...prev, journal: next };
                     });
-                    return;
+                  } catch (e) {
+                    toast.error((e as Error)?.message || "Could not load older entries.");
                   }
-                  setData((prev) => {
-                    if (!prev) return prev;
-                    const seen = new Set(prev.journal.map((j) => j.id));
-                    const next = [
-                      ...prev.journal,
-                      ...older.filter((j) => !seen.has(j.id)),
-                    ];
-                    return { ...prev, journal: next };
-                  });
                 }}
                 tz={tz}
+                now={now}
                 onOpenSearch={openJournalSearch}
                 onOpenSettings={openSettings}
                 onReflect={startPrompt}

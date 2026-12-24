@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import { api } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 import { dayKey } from "@/lib/dates";
+import { shiftDay } from "@/lib/tracking";
 import { captureMorphOrigin } from "@/lib/shared-transition";
 import type { Journal } from "@/lib/types";
 import {
@@ -36,6 +37,7 @@ export const JournalView = memo(function JournalView({
   totalJournalCount,
   onLoadOlder,
   tz,
+  now,
   onOpenSearch,
   onOpenSettings,
   onReflect,
@@ -49,6 +51,7 @@ export const JournalView = memo(function JournalView({
   totalJournalCount?: number;
   onLoadOlder?: () => Promise<void>;
   tz: string;
+  now?: Date;
   onOpenSearch?: () => void;
   onOpenSettings: () => void;
   onReflect: (value: string) => void;
@@ -72,10 +75,24 @@ export const JournalView = memo(function JournalView({
     [journal, activeEntryId],
   );
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.__daydeskCloseJournalReader = () => {
+      if (activeEntryId) {
+        setActiveEntryId(null);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__daydeskCloseJournalReader;
+    };
+  }, [activeEntryId]);
+
+  const todayIso = dayKey(now ?? new Date(), tz);
+  const yesterdayIso = shiftDay(todayIso, -1);
+
   const dayGroups = useMemo(() => {
-    const todayIso = dayKey(new Date(), tz);
-    const yesterdayDate = new Date(Date.now() - 86400000);
-    const yesterdayIso = dayKey(yesterdayDate, tz);
     const dayFmt = new Intl.DateTimeFormat("en-US", {
       timeZone: tz,
       weekday: "short",
@@ -110,7 +127,7 @@ export const JournalView = memo(function JournalView({
       bucket.items.push(entry);
     }
     return Array.from(buckets.entries());
-  }, [journal, tz]);
+  }, [journal, tz, todayIso, yesterdayIso]);
 
   const timeFmt = useMemo(
     () =>
@@ -365,6 +382,8 @@ export const JournalView = memo(function JournalView({
                   setLoadingOlder(true);
                   try {
                     await onLoadOlder();
+                  } catch (e) {
+                    toast.error((e as Error)?.message || "Could not load older entries.");
                   } finally {
                     setLoadingOlder(false);
                   }

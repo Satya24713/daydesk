@@ -307,6 +307,11 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         isAppInForeground = true;
+        WidgetUpdater.setMutationListener(() -> runOnUiThread(() -> {
+            if (isAppInForeground && !isFinishing() && !isDestroyed() && bridge != null) {
+                bridge.emitRefreshEvent();
+            }
+        }));
         if (bridge != null) {
             bridge.onAppResumed();
             if (WidgetUpdater.consumeMutated(this)) {
@@ -318,6 +323,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         isAppInForeground = false;
+        WidgetUpdater.setMutationListener(null);
         if (voiceActive) {
             stopVoiceInput();
         }
@@ -669,7 +675,8 @@ public class MainActivity extends AppCompatActivity {
             SQLiteDatabase checkDb = SQLiteDatabase.openDatabase(
                     tempDb.getPath(), null, SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
             try {
-                if (checkDb.getVersion() > DatabaseHelper.DATABASE_VERSION) {
+                int backupVersion = checkDb.getVersion();
+                if (backupVersion > DatabaseHelper.DATABASE_VERSION) {
                     throw new IOException("Backup is from a newer app version");
                 }
                 try (Cursor c = checkDb.rawQuery("PRAGMA quick_check", null)) {
@@ -677,7 +684,9 @@ public class MainActivity extends AppCompatActivity {
                         throw new IOException("Backup integrity check failed");
                     }
                 }
-                String[] requiredTables = {"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"};
+                String[] requiredTables = backupVersion >= 7
+                        ? new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"}
+                        : new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories"};
                 for (String table : requiredTables) {
                     try (Cursor tc = checkDb.rawQuery(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",

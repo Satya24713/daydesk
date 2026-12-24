@@ -20,8 +20,8 @@ if [[ -x "$SCRIPT_DIR/android/gradlew" ]]; then
   GRADLE_BIN="$SCRIPT_DIR/android/gradlew"
 elif [[ -f "$SCRIPT_DIR/android/gradlew.bat" ]]; then
   GRADLE_BIN="$SCRIPT_DIR/android/gradlew.bat"
-elif [[ -f "/c/Users/satya/.gradle/wrapper/dists/gradle-8.14.3-all/10utluxaxniiv4wxiphsi49nj/gradle-8.14.3/bin/gradle" ]]; then
-  GRADLE_BIN="/c/Users/satya/.gradle/wrapper/dists/gradle-8.14.3-all/10utluxaxniiv4wxiphsi49nj/gradle-8.14.3/bin/gradle"
+elif [[ -f "$HOME/.gradle/wrapper/dists/gradle-8.14.3-all/10utluxaxniiv4wxiphsi49nj/gradle-8.14.3/bin/gradle" ]]; then
+  GRADLE_BIN="$HOME/.gradle/wrapper/dists/gradle-8.14.3-all/10utluxaxniiv4wxiphsi49nj/gradle-8.14.3/bin/gradle"
 elif command -v gradle >/dev/null 2>&1; then
   GRADLE_BIN="$(command -v gradle)"
 else

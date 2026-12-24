@@ -31,7 +31,7 @@ import {
 
 import { AutomationsSettings } from "./automations-settings";
 
-const SETTINGS_TABS = ["memories", "automations", "profile", "model", "app"] as const;
+type SettingsTab = "memories" | "automations" | "profile" | "model" | "app";
 const OPENAI_BASE_URL_PLACEHOLDER = "https://api.example.com/v1";
 
 const COMMON_TIMEZONES = [
@@ -61,7 +61,7 @@ export function SettingsSheet({
   models?: AiModelOption[];
   selectedModel?: string;
   onSelectModel?: (modelId: string) => void;
-  initialTab?: (typeof SETTINGS_TABS)[number];
+  initialTab?: SettingsTab;
   onClose: () => void;
   onSaved: (m: string) => Promise<void>;
   onChange: () => Promise<void>;
@@ -87,7 +87,7 @@ export function SettingsSheet({
     forDataValue: boolean;
     value: boolean;
   } | null>(null);
-  const [tab, setTab] = useState<(typeof SETTINGS_TABS)[number]>(initialTab);
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const tabsNavRef = useRef<HTMLElement | null>(null);
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [thumb, setThumb] = useState<{ x: number; width: number; ready: boolean }>({

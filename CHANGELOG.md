@@ -5,6 +5,28 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.6] - 2026-12-24
+
+**Stability, security, React correctness, and native sync fixes across Android bridge, widgets, search, voice, journal, and trackers.**
+
+### Changed
+- Tightened `AndroidBridge` custom base URL error copy to require `https://` and added `--text-display`, `--border-muted`, and 4px spacing scale tokens (`--space-1` through `--space-6`) in `app/tokens.css`.
+- Refactored `SearchSheet`, `JournalReaderOverlay`, `Reminders`, `AutomationsSettings`, `SettingsSheet`, `ChatDrawer`, `Workspace`, and `useSheetDrag` to eliminate synchronous ref/state updates inside render or effects and remove unused props/imports (`UpcomingCalendar`, `Sparkles`, `isLastAssistant`, `voiceState`).
+- Updated `deploy.sh` to use `$HOME` instead of a hardcoded user path for the fallback Gradle binary and anchored `scripts/perf_audit.py`'s `REPORT_DIR` relative to the script directory.
+- Added `/.serena/` to `.gitignore` so local tool state is excluded from version control.
+
+### Fixed
+- Prevented bearer API keys from being forwarded across origins during HTTP redirects in `AndroidBridge.openGetWithRedirects`.
+- Checked cached `/models` `supportsImages` metadata before falling back to heuristic matching when validating image attachments, and preserved `PlanValidationException` instead of swallowing it as generic invalid JSON.
+- Handled explicit JSON `null` values safely in `DatabaseHelper` for metric types and automation IDs, and allowed restoring pre-v7 SQLite backups without requiring the `automations` table.
+- Added a live foreground mutation listener in `WidgetUpdater` / `MainActivity` so home-screen widget edits emit `daydesk:refresh` immediately while the app is open.
+- Fixed `cancelActiveAssistant()` to invoke the active request's cancel handler (cleaning up timers/listeners and rejecting with `AbortError`) instead of leaving promises hanging.
+- Fixed `useVoiceSession` getting stuck in `"processing"` when the final transcript is empty.
+- Fixed conditional hook execution in `TrackerEntryEditor`'s `RulerInput`, rendered the metric input as a proper JSX component, and re-hydrated full tracker history when `propEntries` updates.
+- Disabled quick-day chips earlier than `minYmd` in `DateTimeSheetPicker` and refreshed `todayYmd` when opening the picker.
+- Wired Android back handling (`__daydeskCloseJournalReader`) to close the Journal reader overlay, computed `yesterdayIso` timezone-safely via `shiftDay`, and surfaced error toasts when loading older journal entries fails.
+- Called `beginWorkspaceLoad()` before assistant truncate/edit/retry requests to avoid stale concurrent refreshes.
+
 ## [2.7.5] - 2026-12-24
 
 ﻿**Tactile editorial Paper & Ink visual overhaul, AI orb nav redesign, polished task/tab motion, widget refinements, and repository CI & health files.**
