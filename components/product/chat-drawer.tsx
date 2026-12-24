@@ -434,6 +434,554 @@ type PendingProposalCardProps = {
   onDismiss: (id: string) => void;
 };
 
+type ProposalRowBaseProps = {
+  action: Action;
+  title: string;
+  checked: boolean;
+  showCheck: boolean;
+  isApplying: boolean;
+  onToggle: () => void;
+};
+
+type FallbackMetricSummary = Pick<AppData["metrics"][number], "type" | "title" | "unit" | "aggregation" | "category">;
+
+function TaskProposalRow({
+  action: a,
+  title,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+  data,
+  tagColorMap,
+  tz,
+  todayIso,
+}: ProposalRowBaseProps & {
+  data: AppData | null;
+  tagColorMap: Map<string, TagColors>;
+  tz: string;
+  todayIso: string;
+}) {
+  const existingTask =
+    a.type === "task_update" || a.type === "task_delete"
+      ? data?.tasks.find((t) => t.id === a.id)
+      : undefined;
+  const taskTag = a.tag ?? existingTask?.tag ?? "";
+  const colors = taskTag ? tagColorMap.get(taskTag) : undefined;
+  const hasStripe = !!taskTag;
+  const isDel = a.type.endsWith("_delete");
+  const oldDue =
+    a.type === "task_update" && existingTask?.due_at && a.due_at !== undefined
+      ? formatShortDue(existingTask.due_at, tz, todayIso)
+      : "";
+  const newDue = a.due_at
+    ? formatShortDue(a.due_at, tz, todayIso)
+    : a.type === "task_update" && a.due_at === null
+      ? "Unscheduled"
+      : existingTask?.due_at
+        ? formatShortDue(existingTask.due_at, tz, todayIso)
+        : "Unscheduled";
+  const prio = a.priority ?? existingTask?.priority ?? "normal";
+  const linkedMetric = a.metric_id
+    ? data?.metrics?.find((m) => m.id === a.metric_id)
+    : undefined;
+
+  return (
+    <div
+      className={`native-row ${isDel ? "is-danger" : hasStripe ? "has-stripe" : ""} ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
+      style={
+        !isDel && colors
+          ? ({
+              "--tag-color": colors["--tag-color"],
+              "--tag-bg": colors["--tag-bg"],
+            } as CSSProperties)
+          : undefined
+      }
+      onClick={showCheck && !isApplying ? onToggle : undefined}
+    >
+      {showCheck &&
+        renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
+      <div className="row-body">
+        <span className="row-title">{title}</span>
+        <span className="row-meta tabular">
+          {oldDue ? (
+            <>
+              <span className="diff-old">{oldDue}</span>
+              <span className="diff-arrow" aria-hidden="true">→</span>
+              {newDue}
+            </>
+          ) : a.type === "task_update" && a.done !== undefined ? (
+            a.done ? "Mark complete" : "Reopen task"
+          ) : (
+            `${newDue}${isDel && taskTag ? ` · ${taskTag}` : ""}`
+          )}
+          {linkedMetric ? (
+            <>
+              {" · "}
+              <Link2 size={11} strokeWidth={2.2} style={{ display: "inline", verticalAlign: "-1px" }} aria-hidden="true" />{" "}
+              {linkedMetric.title}
+            </>
+          ) : a.type === "task_update" && a.metric_id === "" ? (
+            <>{" · Unlink tracker"}</>
+          ) : null}
+        </span>
+      </div>
+      <div className="row-right">
+        {!isDel && taskTag && <span className="cat-label">{taskTag}</span>}
+        <span
+          className={`prio-dot ${prioClass(prio)}`}
+          title={prioLabel(prio)}
+          aria-label={prioLabel(prio)}
+        />
+      </div>
+    </div>
+  );
+}
+
+function MetricUpdateDiffs({
+  action: a,
+  existingMetric,
+  unit,
+  fallbackMetric,
+}: {
+  action: Action;
+  existingMetric: AppData["metrics"][number] | undefined;
+  unit: string;
+  fallbackMetric: FallbackMetricSummary;
+}) {
+  return (
+    <div className="inline-diffs tabular">
+      {a.goal !== undefined && (
+        <span className="diff-item">
+          <span className="diff-item-key">Goal</span>
+          {existingMetric?.goal != null && (
+            <>
+              <span className="diff-old">
+                {existingMetric.goal.toLocaleString()} {existingMetric.unit}
+              </span>
+              <span className="diff-arrow" aria-hidden="true">→</span>
+            </>
+          )}
+          <strong>
+            {a.goal === null ? "None" : `${a.goal.toLocaleString()} ${unit}`.trim()}
+          </strong>
+        </span>
+      )}
+      {a.icon !== undefined && (
+        <span className="diff-item">
+          <span className="diff-item-key">Icon</span>
+          <span className="inline-icon-pair">
+            {existingMetric?.icon && (
+              <>
+                <TrackerIcon icon={existingMetric.icon} metric={fallbackMetric} size={12} />
+                <span>{existingMetric.icon}</span>
+                <span className="diff-arrow" aria-hidden="true">→</span>
+              </>
+            )}
+            <span className="is-new">
+              {a.icon ? (
+                <>
+                  <TrackerIcon icon={a.icon} metric={fallbackMetric} size={12} />
+                  <span>{a.icon}</span>
+                </>
+              ) : (
+                "Default"
+              )}
+            </span>
+          </span>
+        </span>
+      )}
+      {a.unit !== undefined && a.goal === undefined && (
+        <span className="diff-item">
+          <span className="diff-item-key">Unit</span>
+          <strong>{a.unit || "none"}</strong>
+        </span>
+      )}
+      {a.frequency && (
+        <span className="diff-item">
+          <span className="diff-item-key">Cadence</span>
+          <strong>{a.frequency}</strong>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function MetricProposalRow({
+  action: a,
+  title,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+  data,
+  isLinkedParent,
+  isBrokenTarget,
+}: ProposalRowBaseProps & {
+  data: AppData | null;
+  isLinkedParent: boolean;
+  isBrokenTarget: boolean;
+}) {
+  const existingMetric = data?.metrics.find((m) => m.id === a.id);
+  const unit = a.unit ?? existingMetric?.unit ?? "";
+  const hasDiffs =
+    a.type === "metric_update" &&
+    (a.goal !== undefined || a.icon !== undefined || a.unit !== undefined || a.frequency !== undefined);
+  const fallbackMetric: FallbackMetricSummary = {
+    type: a.metric_type || existingMetric?.type || "quantity",
+    title: a.title || existingMetric?.title || "",
+    unit,
+    aggregation: a.aggregation || existingMetric?.aggregation || "sum",
+    category: a.category || existingMetric?.category || "",
+  };
+  const showPinned = a.pinned ?? existingMetric?.pinned;
+
+  if (isLinkedParent) {
+    return (
+      <div
+        className={`native-row ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
+        onClick={showCheck && !isApplying ? onToggle : undefined}
+      >
+        <div className="link-gutter has-out">
+          {showCheck &&
+            renderCheckBtn(
+              checked,
+              `Create ${title} tracker`,
+              onToggle,
+              isApplying,
+              isBrokenTarget,
+            )}
+        </div>
+        <div className="row-body">
+          <span className="row-title">{title}</span>
+          <span className="row-meta tabular">
+            New tracker
+            {a.goal ? ` · ${a.goal}${unit ? ` ${unit}` : ""}` : ""}
+            {a.frequency ? ` ${a.frequency}` : ""}
+            {a.aggregation ? ` · ${a.aggregation}` : ""}
+          </span>
+        </div>
+        <div className="row-right">
+          {a.icon && (
+            <TrackerIcon icon={a.icon} metric={fallbackMetric} size={14} />
+          )}
+          {showPinned && <span className="mini-tag">Pinned</span>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`plain-row ${!checked ? "is-skipped" : ""}`}
+      onClick={showCheck && !isApplying ? onToggle : undefined}
+      style={showCheck ? { cursor: "pointer" } : undefined}
+    >
+      <div className="plain-row-head">
+        <div className="plain-row-title-wrap">
+          {showCheck &&
+            renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
+          <span className="row-title">{title}</span>
+        </div>
+        {a.pinned !== undefined ? (
+          <span className={`mini-tag ${a.pinned ? "" : "is-muted"}`}>
+            {a.pinned ? "Pinned" : "Unpin"}
+          </span>
+        ) : showPinned ? (
+          <span className="mini-tag">Pinned</span>
+        ) : null}
+      </div>
+      {hasDiffs ? (
+        <MetricUpdateDiffs
+          action={a}
+          existingMetric={existingMetric}
+          unit={unit}
+          fallbackMetric={fallbackMetric}
+        />
+      ) : (
+        <span className="row-meta tabular">
+          {a.type === "metric" ? "New tracker" : "Update tracker"}
+          {a.metric_type ? ` · ${a.metric_type.replaceAll("_", " ")}` : ""}
+          {a.goal ? ` · ${a.goal}${unit ? ` ${unit}` : ""}` : ""}
+          {a.frequency ? ` · ${a.frequency}` : ""}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function MetricEntryProposalRow({
+  action: a,
+  title,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+  actions,
+  data,
+  tz,
+  todayIso,
+  isBroken,
+}: ProposalRowBaseProps & {
+  actions: Action[];
+  data: AppData | null;
+  tz: string;
+  todayIso: string;
+  isBroken: boolean;
+}) {
+  const isDel = a.type.endsWith("_delete");
+  const existingEntry = data?.metricEntries.find((e) => e.id === a.id);
+  const refMetric = resolveReferencedMetric(a, actions);
+  const metric = data?.metrics.find(
+    (m) => m.id === (a.metric_id || existingEntry?.metric_id),
+  );
+  const unit = a.unit || refMetric?.unit || metric?.unit || "";
+  const rawVal = a.value ?? existingEntry?.value;
+  const valueLabel =
+    rawVal !== undefined
+      ? (metric?.type ?? refMetric?.metric_type) === "yes_no"
+        ? rawVal
+          ? "Yes"
+          : "No"
+        : `${rawVal}${unit ? ` ${unit}` : ""}`
+      : "";
+  const startIso = a.recorded_at ?? existingEntry?.recorded_at;
+  const endIso = a.end_at ?? existingEntry?.end_at;
+  const entryNotes = a.notes ?? existingEntry?.notes;
+  const isLinkedChild = typeof a.metric_ref === "number";
+
+  return (
+    <div
+      className={`native-row ${isDel ? "is-danger" : ""} ${isBroken ? "is-broken" : ""} ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
+      onClick={showCheck && !isApplying ? onToggle : undefined}
+    >
+      <div className={isLinkedChild ? "link-gutter has-in" : undefined}>
+        {showCheck &&
+          renderCheckBtn(
+            checked,
+            isDel
+              ? `Delete ${title}${valueLabel ? ` ${valueLabel}` : ""}`
+              : `Log ${valueLabel} ${title}`,
+            onToggle,
+            isApplying,
+          )}
+      </div>
+      <div className="row-body">
+        <span className="row-title">
+          {a.type === "metric_entry" && valueLabel
+            ? `Log ${valueLabel} · `
+            : isDel && valueLabel
+              ? `${title} · ${valueLabel}`
+              : ""}
+          {!(isDel && valueLabel) && title}
+        </span>
+        <span className="row-meta tabular">
+          {isDel ? "Delete entry" : ""}
+          {isDel && (endIso || startIso) ? " · " : ""}
+          {startIso ? formatShortDue(startIso, tz, todayIso) : ""}
+          {endIso ? ` → ${formatClock(endIso, tz)}` : ""}
+          {entryNotes ? ` · ${entryNotes}` : ""}
+        </span>
+      </div>
+      <div className="row-right">
+        {isBroken ? (
+          <span className="mini-tag is-warn">Needs tracker</span>
+        ) : isLinkedChild && checked ? (
+          <span className="row-meta">Linked</span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function JournalProposalRow({
+  action: a,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+}: Omit<ProposalRowBaseProps, "title">) {
+  const body = a.body || "";
+  const preview = body.length > 88 ? `${body.slice(0, 88)}…` : body;
+  return (
+    <div className={`plain-row ${!checked ? "is-skipped" : ""}`}>
+      <div className="plain-row-head">
+        <div className="plain-row-title-wrap">
+          {showCheck &&
+            renderCheckBtn(checked, `Include journal entry`, onToggle, isApplying)}
+          <span className="row-title">
+            {a.summary || (a.type === "journal" ? "New journal entry" : "Update journal entry")}
+          </span>
+        </div>
+      </div>
+      {body && (
+        <details className="inline-disclosure">
+          <summary>
+            <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
+            <span>Full entry</span>
+          </summary>
+          <div className="disclosure-panel">{body}</div>
+        </details>
+      )}
+      {preview && <p className="excerpt-line">“{preview}”</p>}
+    </div>
+  );
+}
+
+function MemoryProposalRow({
+  action: a,
+  title,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+}: ProposalRowBaseProps) {
+  const firstLine = (a.content || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  return (
+    <div className={`plain-row ${!checked ? "is-skipped" : ""}`}>
+      <div className="plain-row-head">
+        <div className="plain-row-title-wrap">
+          {showCheck &&
+            renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
+          <span className="row-title">{title}</span>
+        </div>
+        {a.filename && <span className="mini-tag is-mono">{a.filename}</span>}
+      </div>
+      {firstLine && <p className="mem-added-preview">+ {firstLine}</p>}
+      {a.content && (
+        <details className="inline-disclosure">
+          <summary>
+            <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
+            <span>View full file</span>
+          </summary>
+          <div className="disclosure-panel">{a.content}</div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function DefaultProposalRow({
+  action: a,
+  title,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+}: ProposalRowBaseProps) {
+  const isDel = a.type.endsWith("_delete");
+  return (
+    <div
+      className={`native-row ${isDel ? "is-danger" : ""} ${!checked ? "is-skipped" : ""}`}
+    >
+      {showCheck &&
+        renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
+      <div className="row-body">
+        <span className="row-title">{title}</span>
+        <span className="row-meta">
+          {String(a.type || "change").replaceAll("_", " ")}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function PendingProposalRow({
+  action: a,
+  actions,
+  data,
+  tagColorMap,
+  tz,
+  todayIso,
+  checked,
+  showCheck,
+  isApplying,
+  isLinkedParent,
+  isBrokenTarget,
+  isBrokenRef,
+  onToggle,
+}: {
+  action: Action;
+  actions: Action[];
+  data: AppData | null;
+  tagColorMap: Map<string, TagColors>;
+  tz: string;
+  todayIso: string;
+  checked: boolean;
+  showCheck: boolean;
+  isApplying: boolean;
+  isLinkedParent: boolean;
+  isBrokenTarget: boolean;
+  isBrokenRef: boolean;
+  onToggle: () => void;
+}) {
+  const title = actionTitle(a, data, actions);
+  const baseProps: ProposalRowBaseProps = {
+    action: a,
+    title,
+    checked,
+    showCheck,
+    isApplying,
+    onToggle,
+  };
+
+  if (a.type === "task" || a.type === "task_update" || a.type === "task_delete") {
+    return (
+      <TaskProposalRow
+        {...baseProps}
+        data={data}
+        tagColorMap={tagColorMap}
+        tz={tz}
+        todayIso={todayIso}
+      />
+    );
+  }
+  if (a.type === "metric" || a.type === "metric_update") {
+    return (
+      <MetricProposalRow
+        {...baseProps}
+        data={data}
+        isLinkedParent={isLinkedParent}
+        isBrokenTarget={isBrokenTarget}
+      />
+    );
+  }
+  if (
+    a.type === "metric_entry" ||
+    a.type === "metric_entry_update" ||
+    a.type === "metric_entry_delete"
+  ) {
+    return (
+      <MetricEntryProposalRow
+        {...baseProps}
+        actions={actions}
+        data={data}
+        tz={tz}
+        todayIso={todayIso}
+        isBroken={isBrokenRef}
+      />
+    );
+  }
+  if (a.type === "journal" || a.type === "journal_update") {
+    return (
+      <JournalProposalRow
+        action={a}
+        checked={checked}
+        showCheck={showCheck}
+        isApplying={isApplying}
+        onToggle={onToggle}
+      />
+    );
+  }
+  if (a.type === "memory" || a.type === "memory_update") {
+    return <MemoryProposalRow {...baseProps} />;
+  }
+  return <DefaultProposalRow {...baseProps} />;
+}
+
 const PendingProposalCard = memo(function PendingProposalCard({
   messageId,
   actions,
@@ -493,401 +1041,24 @@ const PendingProposalCard = memo(function PendingProposalCard({
       aria-label={total === 1 ? "Suggested change" : `${total} suggested changes`}
     >
       <div className="row-stack" style={{ "--link-rail": railColor } as CSSProperties}>
-        {actions.map((a, i) => {
-          const checked = !deselectedIndices?.has(i);
-          const title = actionTitle(a, data, actions);
-          const showCheck = total > 1;
-          const isTask = a.type === "task" || a.type === "task_update" || a.type === "task_delete";
-          const existingTask =
-            a.type === "task_update" || a.type === "task_delete"
-              ? data?.tasks.find((t) => t.id === a.id)
-              : undefined;
-          const taskTag = a.tag ?? existingTask?.tag ?? "";
-          const colors = taskTag ? tagColorMap.get(taskTag) : undefined;
-          const hasStripe = isTask && !!taskTag;
-          const isDel = a.type.endsWith("_delete");
-
-          if (isTask) {
-            const oldDue =
-              a.type === "task_update" && existingTask?.due_at && a.due_at !== undefined
-                ? formatShortDue(existingTask.due_at, tz, todayIso)
-                : "";
-            const newDue = a.due_at
-              ? formatShortDue(a.due_at, tz, todayIso)
-              : a.type === "task_update" && a.due_at === null
-                ? "Unscheduled"
-                : existingTask?.due_at
-                  ? formatShortDue(existingTask.due_at, tz, todayIso)
-                  : "Unscheduled";
-            const prio = a.priority ?? existingTask?.priority ?? "normal";
-            const linkedMetric = a.metric_id
-              ? data?.metrics?.find((m) => m.id === a.metric_id)
-              : undefined;
-            return (
-              <div
-                key={i}
-                className={`native-row ${isDel ? "is-danger" : hasStripe ? "has-stripe" : ""} ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
-                style={
-                  !isDel && colors
-                    ? ({
-                        "--tag-color": colors["--tag-color"],
-                        "--tag-bg": colors["--tag-bg"],
-                      } as CSSProperties)
-                    : undefined
-                }
-                onClick={showCheck && !isApplying ? () => onToggleIndex(messageId, i) : undefined}
-              >
-                {showCheck &&
-                  renderCheckBtn(
-                    checked,
-                    `Include ${title}`,
-                    () => onToggleIndex(messageId, i),
-                    isApplying,
-                  )}
-                <div className="row-body">
-                  <span className="row-title">{title}</span>
-                  <span className="row-meta tabular">
-                    {oldDue ? (
-                      <>
-                        <span className="diff-old">{oldDue}</span>
-                        <span className="diff-arrow" aria-hidden="true">→</span>
-                        {newDue}
-                      </>
-                    ) : a.type === "task_update" && a.done !== undefined ? (
-                      a.done ? "Mark complete" : "Reopen task"
-                    ) : (
-                      `${newDue}${isDel && taskTag ? ` · ${taskTag}` : ""}`
-                    )}
-                    {linkedMetric ? (
-                      <>
-                        {" · "}
-                        <Link2 size={11} strokeWidth={2.2} style={{ display: "inline", verticalAlign: "-1px" }} aria-hidden="true" />{" "}
-                        {linkedMetric.title}
-                      </>
-                    ) : a.type === "task_update" && a.metric_id === "" ? (
-                      <>{" · Unlink tracker"}</>
-                    ) : null}
-                  </span>
-                </div>
-                <div className="row-right">
-                  {!isDel && taskTag && <span className="cat-label">{taskTag}</span>}
-                  <span
-                    className={`prio-dot ${prioClass(prio)}`}
-                    title={prioLabel(prio)}
-                    aria-label={prioLabel(prio)}
-                  />
-                </div>
-              </div>
-            );
-          }
-
-          if (a.type === "metric" || a.type === "metric_update") {
-            const existingMetric = data?.metrics.find((m) => m.id === a.id);
-            const unit = a.unit ?? existingMetric?.unit ?? "";
-            const isLinkedParent = referencedMetricIndices.has(i);
-            const hasDiffs =
-              a.type === "metric_update" &&
-              (a.goal !== undefined || a.icon !== undefined || a.unit !== undefined || a.frequency !== undefined);
-            const fallbackMetric = {
-              type: a.metric_type || existingMetric?.type || "quantity",
-              title: a.title || existingMetric?.title || "",
-              unit,
-              aggregation: a.aggregation || existingMetric?.aggregation || "sum",
-              category: a.category || existingMetric?.category || "",
-            };
-            const showPinned = a.pinned ?? existingMetric?.pinned;
-            if (isLinkedParent) {
-              return (
-                <div
-                  key={i}
-                  className={`native-row ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
-                  onClick={showCheck && !isApplying ? () => onToggleIndex(messageId, i) : undefined}
-                >
-                  <div className="link-gutter has-out">
-                    {showCheck &&
-                      renderCheckBtn(
-                        checked,
-                        `Create ${title} tracker`,
-                        () => onToggleIndex(messageId, i),
-                        isApplying,
-                        brokenTargets.has(i),
-                      )}
-                  </div>
-                  <div className="row-body">
-                    <span className="row-title">{title}</span>
-                    <span className="row-meta tabular">
-                      New tracker
-                      {a.goal ? ` · ${a.goal}${unit ? ` ${unit}` : ""}` : ""}
-                      {a.frequency ? ` ${a.frequency}` : ""}
-                      {a.aggregation ? ` · ${a.aggregation}` : ""}
-                    </span>
-                  </div>
-                  <div className="row-right">
-                    {a.icon && (
-                      <TrackerIcon icon={a.icon} metric={fallbackMetric} size={14} />
-                    )}
-                    {showPinned && <span className="mini-tag">Pinned</span>}
-                  </div>
-                </div>
-              );
-            }
-            return (
-              <div
-                key={i}
-                className={`plain-row ${!checked ? "is-skipped" : ""}`}
-                onClick={showCheck && !isApplying ? () => onToggleIndex(messageId, i) : undefined}
-                style={showCheck ? { cursor: "pointer" } : undefined}
-              >
-                <div className="plain-row-head">
-                  <div className="plain-row-title-wrap">
-                    {showCheck &&
-                      renderCheckBtn(
-                        checked,
-                        `Include ${title}`,
-                        () => onToggleIndex(messageId, i),
-                        isApplying,
-                      )}
-                    <span className="row-title">{title}</span>
-                  </div>
-                  {a.pinned !== undefined ? (
-                    <span className={`mini-tag ${a.pinned ? "" : "is-muted"}`}>
-                      {a.pinned ? "Pinned" : "Unpin"}
-                    </span>
-                  ) : showPinned ? (
-                    <span className="mini-tag">Pinned</span>
-                  ) : null}
-                </div>
-                {hasDiffs ? (
-                  <div className="inline-diffs tabular">
-                    {a.goal !== undefined && (
-                      <span className="diff-item">
-                        <span className="diff-item-key">Goal</span>
-                        {existingMetric?.goal != null && (
-                          <>
-                            <span className="diff-old">
-                              {existingMetric.goal.toLocaleString()} {existingMetric.unit}
-                            </span>
-                            <span className="diff-arrow" aria-hidden="true">→</span>
-                          </>
-                        )}
-                        <strong>
-                          {a.goal === null ? "None" : `${a.goal.toLocaleString()} ${unit}`.trim()}
-                        </strong>
-                      </span>
-                    )}
-                    {a.icon !== undefined && (
-                      <span className="diff-item">
-                        <span className="diff-item-key">Icon</span>
-                        <span className="inline-icon-pair">
-                          {existingMetric?.icon && (
-                            <>
-                              <TrackerIcon icon={existingMetric.icon} metric={fallbackMetric} size={12} />
-                              <span>{existingMetric.icon}</span>
-                              <span className="diff-arrow" aria-hidden="true">→</span>
-                            </>
-                          )}
-                          <span className="is-new">
-                            {a.icon ? (
-                              <>
-                                <TrackerIcon icon={a.icon} metric={fallbackMetric} size={12} />
-                                <span>{a.icon}</span>
-                              </>
-                            ) : (
-                              "Default"
-                            )}
-                          </span>
-                        </span>
-                      </span>
-                    )}
-                    {a.unit !== undefined && a.goal === undefined && (
-                      <span className="diff-item">
-                        <span className="diff-item-key">Unit</span>
-                        <strong>{a.unit || "none"}</strong>
-                      </span>
-                    )}
-                    {a.frequency && (
-                      <span className="diff-item">
-                        <span className="diff-item-key">Cadence</span>
-                        <strong>{a.frequency}</strong>
-                      </span>
-                    )}
-                  </div>
-                ) : (
-                  <span className="row-meta tabular">
-                    {a.type === "metric" ? "New tracker" : "Update tracker"}
-                    {a.metric_type ? ` · ${a.metric_type.replaceAll("_", " ")}` : ""}
-                    {a.goal ? ` · ${a.goal}${unit ? ` ${unit}` : ""}` : ""}
-                    {a.frequency ? ` · ${a.frequency}` : ""}
-                  </span>
-                )}
-              </div>
-            );
-          }
-
-          if (
-            a.type === "metric_entry" ||
-            a.type === "metric_entry_update" ||
-            a.type === "metric_entry_delete"
-          ) {
-            const existingEntry = data?.metricEntries.find((e) => e.id === a.id);
-            const refMetric = resolveReferencedMetric(a, actions);
-            const metric = data?.metrics.find(
-              (m) => m.id === (a.metric_id || existingEntry?.metric_id),
-            );
-            const unit = a.unit || refMetric?.unit || metric?.unit || "";
-            const rawVal = a.value ?? existingEntry?.value;
-            const valueLabel =
-              rawVal !== undefined
-                ? (metric?.type ?? refMetric?.metric_type) === "yes_no"
-                  ? rawVal
-                    ? "Yes"
-                    : "No"
-                  : `${rawVal}${unit ? ` ${unit}` : ""}`
-                : "";
-            const startIso = a.recorded_at ?? existingEntry?.recorded_at;
-            const endIso = a.end_at ?? existingEntry?.end_at;
-            const entryNotes = a.notes ?? existingEntry?.notes;
-            const isLinkedChild = typeof a.metric_ref === "number";
-            const isBroken = brokenRefs.has(i);
-            return (
-              <div
-                key={i}
-                className={`native-row ${isDel ? "is-danger" : ""} ${isBroken ? "is-broken" : ""} ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
-                onClick={showCheck && !isApplying ? () => onToggleIndex(messageId, i) : undefined}
-              >
-                <div className={isLinkedChild ? "link-gutter has-in" : undefined}>
-                  {showCheck &&
-                    renderCheckBtn(
-                      checked,
-                      isDel
-                        ? `Delete ${title}${valueLabel ? ` ${valueLabel}` : ""}`
-                        : `Log ${valueLabel} ${title}`,
-                      () => onToggleIndex(messageId, i),
-                      isApplying,
-                    )}
-                </div>
-                <div className="row-body">
-                  <span className="row-title">
-                    {a.type === "metric_entry" && valueLabel
-                      ? `Log ${valueLabel} · `
-                      : isDel && valueLabel
-                        ? `${title} · ${valueLabel}`
-                        : ""}
-                    {!(isDel && valueLabel) && title}
-                  </span>
-                  <span className="row-meta tabular">
-                    {isDel ? "Delete entry" : ""}
-                    {isDel && (endIso || startIso) ? " · " : ""}
-                    {startIso ? formatShortDue(startIso, tz, todayIso) : ""}
-                    {endIso ? ` → ${formatClock(endIso, tz)}` : ""}
-                    {entryNotes ? ` · ${entryNotes}` : ""}
-                  </span>
-                </div>
-                <div className="row-right">
-                  {isBroken ? (
-                    <span className="mini-tag is-warn">Needs tracker</span>
-                  ) : isLinkedChild && checked ? (
-                    <span className="row-meta">Linked</span>
-                  ) : null}
-                </div>
-              </div>
-            );
-          }
-
-          if (a.type === "journal" || a.type === "journal_update") {
-            const body = a.body || "";
-            const preview = body.length > 88 ? `${body.slice(0, 88)}…` : body;
-            return (
-              <div
-                key={i}
-                className={`plain-row ${!checked ? "is-skipped" : ""}`}
-              >
-                <div className="plain-row-head">
-                  <div className="plain-row-title-wrap">
-                    {showCheck &&
-                      renderCheckBtn(
-                        checked,
-                        `Include journal entry`,
-                        () => onToggleIndex(messageId, i),
-                        isApplying,
-                      )}
-                    <span className="row-title">
-                      {a.summary || (a.type === "journal" ? "New journal entry" : "Update journal entry")}
-                    </span>
-                  </div>
-                </div>
-                {body && (
-                  <details className="inline-disclosure">
-                    <summary>
-                      <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
-                      <span>Full entry</span>
-                    </summary>
-                    <div className="disclosure-panel">{body}</div>
-                  </details>
-                )}
-                {preview && <p className="excerpt-line">“{preview}”</p>}
-              </div>
-            );
-          }
-
-          if (a.type === "memory" || a.type === "memory_update") {
-            const firstLine = (a.content || "")
-              .split("\n")
-              .map((l) => l.trim())
-              .find(Boolean);
-            return (
-              <div
-                key={i}
-                className={`plain-row ${!checked ? "is-skipped" : ""}`}
-              >
-                <div className="plain-row-head">
-                  <div className="plain-row-title-wrap">
-                    {showCheck &&
-                      renderCheckBtn(
-                        checked,
-                        `Include ${title}`,
-                        () => onToggleIndex(messageId, i),
-                        isApplying,
-                      )}
-                    <span className="row-title">{title}</span>
-                  </div>
-                  {a.filename && <span className="mini-tag is-mono">{a.filename}</span>}
-                </div>
-                {firstLine && <p className="mem-added-preview">+ {firstLine}</p>}
-                {a.content && (
-                  <details className="inline-disclosure">
-                    <summary>
-                      <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
-                      <span>View full file</span>
-                    </summary>
-                    <div className="disclosure-panel">{a.content}</div>
-                  </details>
-                )}
-              </div>
-            );
-          }
-
-          return (
-            <div
-              key={i}
-              className={`native-row ${isDel ? "is-danger" : ""} ${!checked ? "is-skipped" : ""}`}
-            >
-              {showCheck &&
-                renderCheckBtn(
-                  checked,
-                  `Include ${title}`,
-                  () => onToggleIndex(messageId, i),
-                  isApplying,
-                )}
-              <div className="row-body">
-                <span className="row-title">{title}</span>
-                <span className="row-meta">
-                  {String(a.type || "change").replaceAll("_", " ")}
-                </span>
-              </div>
-            </div>
-          );
-        })}
+        {actions.map((a, i) => (
+          <PendingProposalRow
+            key={i}
+            action={a}
+            actions={actions}
+            data={data}
+            tagColorMap={tagColorMap}
+            tz={tz}
+            todayIso={todayIso}
+            checked={!deselectedIndices?.has(i)}
+            showCheck={total > 1}
+            isApplying={isApplying}
+            isLinkedParent={referencedMetricIndices.has(i)}
+            isBrokenTarget={brokenTargets.has(i)}
+            isBrokenRef={brokenRefs.has(i)}
+            onToggle={() => onToggleIndex(messageId, i)}
+          />
+        ))}
       </div>
 
       {hasBrokenLink && (
