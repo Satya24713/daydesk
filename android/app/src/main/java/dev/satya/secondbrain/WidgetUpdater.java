@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.net.Uri;
 import android.os.Build;
+import android.widget.RemoteViews;
 
 import org.json.JSONObject;
 
@@ -51,6 +53,48 @@ public final class WidgetUpdater {
             flags |= PendingIntent.FLAG_MUTABLE;
         }
         return flags;
+    }
+
+    public static PendingIntent createActionPendingIntent(
+            Context context, int appWidgetId, int slot, String action) {
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        intent.putExtra(TodayMomentumWidgetProvider.EXTRA_WIDGET_ACTION, buildActionJson(action, null));
+        intent.setData(Uri.parse("daydesk://widget/" + action + "/" + appWidgetId));
+        return PendingIntent.getActivity(
+                context,
+                appWidgetId * 100 + slot,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void bindListAdapter(
+            Context context,
+            RemoteViews views,
+            int appWidgetId,
+            int listViewId,
+            int emptyViewId,
+            Class<?> serviceClass,
+            String itemClickAction,
+            int templateSlot) {
+        Intent serviceIntent = new Intent(context, serviceClass);
+        serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        serviceIntent.setData(Uri.parse(serviceIntent.toUri(Intent.URI_INTENT_SCHEME)));
+        views.setRemoteAdapter(listViewId, serviceIntent);
+        views.setEmptyView(listViewId, emptyViewId);
+
+        Intent templateIntent = new Intent(context, WidgetActionReceiver.class);
+        templateIntent.setAction(itemClickAction);
+        templateIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
+        PendingIntent templatePending = PendingIntent.getBroadcast(
+                context,
+                appWidgetId * 100 + templateSlot,
+                templateIntent,
+                mutablePendingIntentFlags()
+        );
+        views.setPendingIntentTemplate(listViewId, templatePending);
     }
 
     public static String buildActionJson(String action, String metricId) {

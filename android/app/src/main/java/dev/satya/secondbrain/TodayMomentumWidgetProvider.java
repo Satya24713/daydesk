@@ -1,16 +1,12 @@
 package dev.satya.secondbrain;
 
-import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
-import android.net.Uri;
 import android.widget.RemoteViews;
-
-import org.json.JSONObject;
 
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
@@ -49,56 +45,34 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
         });
     }
 
-    @SuppressWarnings("deprecation")
     private static void updateWidget(Context context, AppWidgetManager manager, int appWidgetId) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_today);
 
         // Open Today page when tapping widget container header/empty space
-        Intent openIntent = new Intent(context, MainActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        openIntent.putExtra(EXTRA_WIDGET_ACTION, WidgetUpdater.buildActionJson("open_today", null));
-        openIntent.setData(Uri.parse("daydesk://widget/open_today/" + appWidgetId));
-        PendingIntent openPending = PendingIntent.getActivity(
-                context,
-                appWidgetId * 100 + 1,
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        views.setOnClickPendingIntent(
+                R.id.widget_today_root,
+                WidgetUpdater.createActionPendingIntent(context, appWidgetId, 1, "open_today")
         );
-        views.setOnClickPendingIntent(R.id.widget_today_root, openPending);
 
         // Quick-add "+" button opens New Task modal inside MainActivity
-        Intent addIntent = new Intent(context, MainActivity.class);
-        addIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        addIntent.putExtra(EXTRA_WIDGET_ACTION, WidgetUpdater.buildActionJson("new_task", null));
-        addIntent.setData(Uri.parse("daydesk://widget/new_task/" + appWidgetId));
-        PendingIntent addPending = PendingIntent.getActivity(
-                context,
-                appWidgetId * 100 + 2,
-                addIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        views.setOnClickPendingIntent(
+                R.id.widget_today_add,
+                WidgetUpdater.createActionPendingIntent(context, appWidgetId, 2, "new_task")
         );
-        views.setOnClickPendingIntent(R.id.widget_today_add, addPending);
 
-        // Bind scrollable ListView to TodayTasksWidgetService
-        Intent serviceIntent = new Intent(context, TodayTasksWidgetService.class);
-        serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-        serviceIntent.setData(Uri.parse(serviceIntent.toUri(Intent.URI_INTENT_SCHEME)));
-        views.setRemoteAdapter(R.id.widget_today_list, serviceIntent);
-        views.setEmptyView(R.id.widget_today_list, R.id.widget_today_empty);
-
-        // Explicit mutable PendingIntent template routed to non-exported WidgetActionReceiver
-        Intent templateIntent = new Intent(context, WidgetActionReceiver.class);
-        templateIntent.setAction(ACTION_ITEM_CLICK);
-        templateIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);
-        PendingIntent templatePending = PendingIntent.getBroadcast(
+        // Bind scrollable ListView to TodayTasksWidgetService and WidgetActionReceiver template
+        WidgetUpdater.bindListAdapter(
                 context,
-                appWidgetId * 100 + 3,
-                templateIntent,
-                WidgetUpdater.mutablePendingIntentFlags()
+                views,
+                appWidgetId,
+                R.id.widget_today_list,
+                R.id.widget_today_empty,
+                TodayTasksWidgetService.class,
+                ACTION_ITEM_CLICK,
+                3
         );
-        views.setPendingIntentTemplate(R.id.widget_today_list, templatePending);
 
-        // Compute completedToday vs totalToday badge
+        // Compute completedToday vs totalToday badge in a single scan
         int openDueCount = 0;
         int unscheduledOpenCount = 0;
         int completedToday = 0;
@@ -112,24 +86,20 @@ public class TodayMomentumWidgetProvider extends AppWidgetProvider {
             String endIso = WidgetUpdater.formatUtc(bounds[1]);
 
             try (Cursor c = db.rawQuery(
-                    "SELECT COUNT(*) FROM tasks WHERE user_id = ? AND done = 0 AND due_at IS NOT NULL AND due_at < ?",
-                    new String[]{DatabaseHelper.DEFAULT_USER_ID, endIso})) {
-                if (c.moveToFirst()) openDueCount = c.getInt(0);
-            }
-
-            try (Cursor c = db.rawQuery(
-                    "SELECT COUNT(*) FROM tasks WHERE user_id = ? AND done = 0 AND due_at IS NULL",
-                    new String[]{DatabaseHelper.DEFAULT_USER_ID})) {
-                if (c.moveToFirst()) unscheduledOpenCount = c.getInt(0);
-            }
-
-            try (Cursor c = db.rawQuery(
-                    "SELECT COUNT(*) FROM tasks WHERE user_id = ? AND done = 1 AND (" +
+                    "SELECT " +
+                            "COALESCE(SUM(CASE WHEN done = 0 AND due_at IS NOT NULL AND due_at < ? THEN 1 ELSE 0 END), 0), " +
+                            "COALESCE(SUM(CASE WHEN done = 0 AND due_at IS NULL THEN 1 ELSE 0 END), 0), " +
+                            "COALESCE(SUM(CASE WHEN done = 1 AND (" +
                             "(completed_at IS NOT NULL AND completed_at >= ? AND completed_at < ?) OR " +
                             "(completed_at IS NULL AND due_at IS NOT NULL AND due_at >= ? AND due_at < ?)" +
-                            ")",
-                    new String[]{DatabaseHelper.DEFAULT_USER_ID, startIso, endIso, startIso, endIso})) {
-                if (c.moveToFirst()) completedToday = c.getInt(0);
+                            ") THEN 1 ELSE 0 END), 0) " +
+                            "FROM tasks WHERE user_id = ?",
+                    new String[]{endIso, startIso, endIso, startIso, endIso, DatabaseHelper.DEFAULT_USER_ID})) {
+                if (c.moveToFirst()) {
+                    openDueCount = c.getInt(0);
+                    unscheduledOpenCount = c.getInt(1);
+                    completedToday = c.getInt(2);
+                }
             }
         } catch (Exception ignored) {
         }
