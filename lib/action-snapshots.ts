@@ -59,7 +59,7 @@ function resolveRefMetric(action: Action, proposal?: Action[] | null) {
   return target?.type === "metric" ? target : undefined;
 }
 
-export function actionVerb(action: Action): string {
+function actionVerb(action: Action): string {
   if (action.type.endsWith("_delete")) return "Deleted";
   if (action.type === "task") return "Added";
   if (action.type === "task_update" && action.done) return "Completed";
@@ -77,7 +77,171 @@ function truncateExcerpt(text?: string | null, max = 90): string | undefined {
 }
 
 /** Captures a static display snapshot of an action before any mutation removes the live record. */
-export function buildActionSnapshot(
+function snapshotMetricEntryAction(
+  action: Action,
+  data: AppData | null,
+  proposal: Action[] | null | undefined,
+  tz: string,
+  todayIso: string,
+  verb: string,
+  isDelete: boolean,
+): AppliedActionSnapshot {
+  const existingEntry = data?.metricEntries?.find((e) => e.id === action.id);
+  const refMetric = resolveRefMetric(action, proposal);
+  const metric = data?.metrics?.find(
+    (m) => m.id === (action.metric_id || existingEntry?.metric_id),
+  );
+  const title =
+    action.title ||
+    metric?.title ||
+    refMetric?.title ||
+    "Tracker entry";
+  const unit = action.unit || metric?.unit || refMetric?.unit || "";
+  const metricType = metric?.type || refMetric?.metric_type;
+  const rawVal = action.value ?? existingEntry?.value;
+  const valueText =
+    rawVal !== undefined
+      ? metricType === "yes_no"
+        ? rawVal
+          ? "Yes"
+          : "No"
+        : `${action.type === "metric_entry" ? "+" : ""}${formatNum(rawVal)}${unit ? ` ${unit}` : ""}`
+      : undefined;
+  const rawTs =
+    action.end_at ||
+    existingEntry?.end_at ||
+    action.recorded_at ||
+    existingEntry?.recorded_at;
+  const timestampText = rawTs
+    ? formatSnapshotTime(rawTs, tz, todayIso)
+    : undefined;
+  const detailText =
+    truncateExcerpt(action.notes ?? existingEntry?.notes, 72) || undefined;
+
+  return {
+    actionType: action.type,
+    title,
+    valueText,
+    timestampText,
+    detailText,
+    isDelete,
+    verb,
+  };
+}
+
+function snapshotTaskAction(
+  action: Action,
+  data: AppData | null,
+  tz: string,
+  todayIso: string,
+  verb: string,
+  isDelete: boolean,
+): AppliedActionSnapshot {
+  const task = data?.tasks?.find((t) => t.id === action.id);
+  const title = action.title || task?.title || "Task";
+  const rawDue =
+    action.due_at !== undefined ? action.due_at : (task?.due_at ?? null);
+  const timestampText = rawDue
+    ? formatSnapshotTime(rawDue, tz, todayIso)
+    : action.type === "task_update" && action.due_at === null
+      ? "Unscheduled"
+      : undefined;
+  const tag = action.tag ?? task?.tag;
+  const detailText =
+    action.type === "task_update" && action.done !== undefined
+      ? action.done
+        ? "Marked complete"
+        : "Reopened"
+      : tag || undefined;
+
+  return {
+    actionType: action.type,
+    title,
+    timestampText,
+    detailText,
+    isDelete,
+    verb,
+  };
+}
+
+function snapshotMetricAction(
+  action: Action,
+  data: AppData | null,
+  verb: string,
+  isDelete: boolean,
+): AppliedActionSnapshot {
+  const metric = data?.metrics?.find((m) => m.id === action.id);
+  const title = action.title || metric?.title || "Tracker";
+  const unit = action.unit ?? metric?.unit ?? "";
+  const goal = action.goal !== undefined ? action.goal : metric?.goal;
+  const valueText =
+    goal !== null && goal !== undefined
+      ? `Goal ${formatNum(goal)}${unit ? ` ${unit}` : ""}`
+      : undefined;
+  const detailText =
+    action.pinned !== undefined
+      ? action.pinned
+        ? "Pinned"
+        : "Unpinned"
+      : unit || undefined;
+
+  return {
+    actionType: action.type,
+    title,
+    valueText,
+    detailText,
+    isDelete,
+    verb,
+  };
+}
+
+function snapshotJournalAction(
+  action: Action,
+  data: AppData | null,
+  tz: string,
+  todayIso: string,
+  verb: string,
+  isDelete: boolean,
+): AppliedActionSnapshot {
+  const journal = data?.journal?.find((j) => j.id === action.id);
+  const title =
+    action.summary ||
+    truncateExcerpt(action.body ?? journal?.body, 90) ||
+    "Journal entry";
+  const timestampText = journal?.created_at
+    ? formatSnapshotTime(journal.created_at, tz, todayIso)
+    : undefined;
+
+  return {
+    actionType: action.type,
+    title,
+    timestampText,
+    isDelete,
+    verb,
+  };
+}
+
+function snapshotMemoryAction(
+  action: Action,
+  data: AppData | null,
+  verb: string,
+  isDelete: boolean,
+): AppliedActionSnapshot {
+  const memory = data?.memories?.find((m) => m.id === action.id);
+  const title =
+    action.title || memory?.title || action.filename || memory?.filename || "Memory";
+  const detailText = action.filename || memory?.filename || undefined;
+
+  return {
+    actionType: action.type,
+    title,
+    detailText,
+    isDelete,
+    verb,
+  };
+}
+
+function buildActionSnapshot(
   action: Action,
   data: AppData | null,
   proposal: Action[] | null | undefined,
@@ -87,160 +251,35 @@ export function buildActionSnapshot(
   const isDelete = action.type.endsWith("_delete");
   const verb = actionVerb(action);
 
-  if (
-    action.type === "metric_entry" ||
-    action.type === "metric_entry_update" ||
-    action.type === "metric_entry_delete"
-  ) {
-    const existingEntry = data?.metricEntries?.find((e) => e.id === action.id);
-    const refMetric = resolveRefMetric(action, proposal);
-    const metric = data?.metrics?.find(
-      (m) => m.id === (action.metric_id || existingEntry?.metric_id),
-    );
-    const title =
-      action.title ||
-      metric?.title ||
-      refMetric?.title ||
-      "Tracker entry";
-    const unit = action.unit || metric?.unit || refMetric?.unit || "";
-    const metricType = metric?.type || refMetric?.metric_type;
-    const rawVal = action.value ?? existingEntry?.value;
-    const valueText =
-      rawVal !== undefined
-        ? metricType === "yes_no"
-          ? rawVal
-            ? "Yes"
-            : "No"
-          : `${action.type === "metric_entry" ? "+" : ""}${formatNum(rawVal)}${unit ? ` ${unit}` : ""}`
-        : undefined;
-    const rawTs =
-      action.end_at ||
-      existingEntry?.end_at ||
-      action.recorded_at ||
-      existingEntry?.recorded_at;
-    const timestampText = rawTs
-      ? formatSnapshotTime(rawTs, tz, todayIso)
-      : undefined;
-    const detailText =
-      truncateExcerpt(action.notes ?? existingEntry?.notes, 72) || undefined;
-
-    return {
-      actionType: action.type,
-      title,
-      valueText,
-      timestampText,
-      detailText,
-      isDelete,
-      verb,
-    };
+  switch (action.type) {
+    case "metric_entry":
+    case "metric_entry_update":
+    case "metric_entry_delete":
+      return snapshotMetricEntryAction(action, data, proposal, tz, todayIso, verb, isDelete);
+    case "task":
+    case "task_update":
+    case "task_delete":
+      return snapshotTaskAction(action, data, tz, todayIso, verb, isDelete);
+    case "metric":
+    case "metric_update":
+    case "metric_delete":
+      return snapshotMetricAction(action, data, verb, isDelete);
+    case "journal":
+    case "journal_update":
+    case "journal_delete":
+      return snapshotJournalAction(action, data, tz, todayIso, verb, isDelete);
+    case "memory":
+    case "memory_update":
+    case "memory_delete":
+      return snapshotMemoryAction(action, data, verb, isDelete);
+    default:
+      return {
+        actionType: action.type,
+        title: action.name || "Your profile",
+        isDelete: false,
+        verb,
+      };
   }
-
-  if (
-    action.type === "task" ||
-    action.type === "task_update" ||
-    action.type === "task_delete"
-  ) {
-    const task = data?.tasks?.find((t) => t.id === action.id);
-    const title = action.title || task?.title || "Task";
-    const rawDue =
-      action.due_at !== undefined ? action.due_at : (task?.due_at ?? null);
-    const timestampText = rawDue
-      ? formatSnapshotTime(rawDue, tz, todayIso)
-      : action.type === "task_update" && action.due_at === null
-        ? "Unscheduled"
-        : undefined;
-    const tag = action.tag ?? task?.tag;
-    const detailText =
-      action.type === "task_update" && action.done !== undefined
-        ? action.done
-          ? "Marked complete"
-          : "Reopened"
-        : tag || undefined;
-    return {
-      actionType: action.type,
-      title,
-      timestampText,
-      detailText,
-      isDelete,
-      verb,
-    };
-  }
-
-  if (
-    action.type === "metric" ||
-    action.type === "metric_update" ||
-    action.type === "metric_delete"
-  ) {
-    const metric = data?.metrics?.find((m) => m.id === action.id);
-    const title = action.title || metric?.title || "Tracker";
-    const unit = action.unit ?? metric?.unit ?? "";
-    const goal = action.goal !== undefined ? action.goal : metric?.goal;
-    const valueText =
-      goal !== null && goal !== undefined
-        ? `Goal ${formatNum(goal)}${unit ? ` ${unit}` : ""}`
-        : undefined;
-    const detailText =
-      action.pinned !== undefined
-        ? action.pinned
-          ? "Pinned"
-          : "Unpinned"
-        : unit || undefined;
-    return {
-      actionType: action.type,
-      title,
-      valueText,
-      detailText,
-      isDelete,
-      verb,
-    };
-  }
-
-  if (
-    action.type === "journal" ||
-    action.type === "journal_update" ||
-    action.type === "journal_delete"
-  ) {
-    const journal = data?.journal?.find((j) => j.id === action.id);
-    const title =
-      action.summary ||
-      truncateExcerpt(action.body ?? journal?.body, 90) ||
-      "Journal entry";
-    const timestampText = journal?.created_at
-      ? formatSnapshotTime(journal.created_at, tz, todayIso)
-      : undefined;
-    return {
-      actionType: action.type,
-      title,
-      timestampText,
-      isDelete,
-      verb,
-    };
-  }
-
-  if (
-    action.type === "memory" ||
-    action.type === "memory_update" ||
-    action.type === "memory_delete"
-  ) {
-    const memory = data?.memories?.find((m) => m.id === action.id);
-    const title =
-      action.title || memory?.title || action.filename || memory?.filename || "Memory";
-    const detailText = action.filename || memory?.filename || undefined;
-    return {
-      actionType: action.type,
-      title,
-      detailText,
-      isDelete,
-      verb,
-    };
-  }
-
-  return {
-    actionType: action.type,
-    title: action.name || "Your profile",
-    isDelete: false,
-    verb,
-  };
 }
 
 export function buildActionSnapshots(

@@ -4,15 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 let splashPlayed = false;
 
-export function hasSplashPlayed(): boolean {
-  return splashPlayed;
-}
-
-export function markSplashPlayed(): void {
-  splashPlayed = true;
-}
-
-export function shouldSkipColdStartSplash(): boolean {
+function shouldSkipColdStartSplash(): boolean {
   if (splashPlayed) return true;
   if (typeof window === "undefined") return true;
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
@@ -52,7 +44,7 @@ function getHourInTimezone(now: Date, timezone?: string | null): number {
   return now.getHours();
 }
 
-export function buildSplashGreeting({
+function buildSplashGreeting({
   now,
   profileName,
   timezone,
