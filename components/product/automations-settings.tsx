@@ -214,7 +214,6 @@ export function AutomationsSettings({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [formError, setFormError] = useState("");
   const runTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
-  const permTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const memoryMap = useMemo(
     () => new Map(memories.map((m) => [m.id, m])),
@@ -276,14 +275,19 @@ export function AutomationsSettings({
       loadAutomations();
       loadNotificationSettings();
     };
+    const onPermissionResult = () => {
+      loadNotificationSettings();
+    };
     window.addEventListener("focus", onFocusOrVisible);
     document.addEventListener("visibilitychange", onFocusOrVisible);
     window.addEventListener("daydesk:refresh", onRefresh);
+    window.addEventListener("daydesk:notification-permission-result", onPermissionResult);
     return () => {
       window.clearTimeout(initTimer);
       window.removeEventListener("focus", onFocusOrVisible);
       document.removeEventListener("visibilitychange", onFocusOrVisible);
       window.removeEventListener("daydesk:refresh", onRefresh);
+      window.removeEventListener("daydesk:notification-permission-result", onPermissionResult);
     };
   }, [isNative, loadAutomations, loadNotificationSettings]);
 
@@ -292,7 +296,6 @@ export function AutomationsSettings({
     return () => {
       timers.forEach((timer) => clearTimeout(timer));
       timers.clear();
-      if (permTimerRef.current) clearTimeout(permTimerRef.current);
     };
   }, []);
 
@@ -337,11 +340,6 @@ export function AutomationsSettings({
     haptic("light");
     try {
       window.AndroidBridge?.requestNotificationPermission?.();
-      if (permTimerRef.current) clearTimeout(permTimerRef.current);
-      permTimerRef.current = setTimeout(() => {
-        permTimerRef.current = null;
-        loadNotificationSettings();
-      }, 900);
     } catch {
       toast.error("Could not request notification permission.");
     }

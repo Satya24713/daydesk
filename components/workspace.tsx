@@ -811,6 +811,7 @@ export default function Workspace() {
       if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
       const previousTask: Task = { ...task };
       const previousDue = task.due_at;
+      const previousCompletedAt = task.completed_at;
       const wasDone = !!task.done;
       const target = computeSnoozeTarget(task, today, tz);
       if (!target) {
@@ -868,7 +869,14 @@ export default function Workspace() {
               );
               void api<Task>(`tasks/${task.id}`, "PATCH", {
                 due_at: previousDue,
-                ...(wasDone ? { done: true } : {}),
+                ...(wasDone
+                  ? {
+                      done: true,
+                      ...(previousCompletedAt
+                        ? { completed_at: previousCompletedAt }
+                        : {}),
+                    }
+                  : {}),
               })
                 .then((reconciled) => {
                   if (reconciled && reconciled.id) {

@@ -1525,8 +1525,17 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (patch.has("done")) {
                 boolean done = patch.getBoolean("done");
                 cv.put("done", done ? 1 : 0);
-                if (done) cv.put("completed_at", now);
-                else cv.putNull("completed_at");
+                if (done) {
+                    if (patch.has("completed_at") && !patch.isNull("completed_at")
+                            && patch.opt("completed_at") instanceof String
+                            && !patch.getString("completed_at").trim().isEmpty()) {
+                        cv.put("completed_at", validTimestamp(patch.getString("completed_at")));
+                    } else {
+                        cv.put("completed_at", now);
+                    }
+                } else {
+                    cv.putNull("completed_at");
+                }
             }
             db.update("tasks", cv, "id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
             db.setTransactionSuccessful();
