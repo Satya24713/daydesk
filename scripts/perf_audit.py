@@ -70,8 +70,8 @@ def build_auto_label() -> str:
             ver = json.loads(pkg_json.read_text(encoding="utf-8")).get("version")
             if ver:
                 version = f"v{ver}"
-        except Exception:
-            pass
+        except (OSError, ValueError) as exc:
+            print(f"Warning: could not read package.json version: {exc}", file=sys.stderr)
 
     sha = ""
     try:
@@ -84,8 +84,8 @@ def build_auto_label() -> str:
         )
         if res.returncode == 0 and res.stdout.strip():
             sha = f"-{res.stdout.strip()}"
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"Warning: could not read git SHA: {exc}", file=sys.stderr)
 
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     return f"{version}{sha}-{ts}"
@@ -106,7 +106,7 @@ def find_previous_report(report_dir: Path, exclude_path: Path | None = None) -> 
 
 def detect_device_and_refresh_rate() -> dict[str, Any]:
     devices_out = run_adb(["devices"])
-    lines = [l.strip() for l in devices_out.splitlines()[1:] if l.strip() and "\tdevice" in l]
+    lines = [line.strip() for line in devices_out.splitlines()[1:] if line.strip() and "\tdevice" in line]
     if not lines:
         sys.exit("Error: No authorized Android device connected over ADB.")
     serial = lines[0].split("\t")[0]

@@ -36,6 +36,157 @@ export {
   setLinkedTrackerId,
 };
 
+function TaskTagField({
+  tag,
+  tags,
+  onChange,
+}: {
+  tag: string;
+  tags: string[];
+  onChange: (value: string) => void;
+}) {
+  const [tagMenuOpen, setTagMenuOpen] = useState(false);
+  const [tagTyping, setTagTyping] = useState(false);
+  const tagWrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!tagMenuOpen) return;
+    function onPointerDown(e: MouseEvent) {
+      if (tagWrapRef.current && !tagWrapRef.current.contains(e.target as Node)) {
+        setTagMenuOpen(false);
+        setTagTyping(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [tagMenuOpen]);
+
+  const trimmedTag = tag.trim();
+  const normalizedQuery = trimmedTag.toLowerCase();
+  const visibleTags =
+    tagTyping && normalizedQuery
+      ? tags.filter((t) => t.toLowerCase().includes(normalizedQuery))
+      : tags;
+  const exactMatch = tags.some((t) => t.toLowerCase() === normalizedQuery);
+  const selectTag = (next: string) => {
+    onChange(next);
+    setTagMenuOpen(false);
+    setTagTyping(false);
+  };
+
+  return (
+    <div className="cm-tag-wrap" ref={tagWrapRef}>
+      {trimmedTag ? (
+        <span
+          className="cm-tag-dot"
+          aria-hidden="true"
+          style={tagColors(trimmedTag, tags) as CSSProperties}
+        />
+      ) : (
+        <span className="cm-tag-hash" aria-hidden="true">
+          #
+        </span>
+      )}
+      <input
+        type="text"
+        maxLength={60}
+        className="cm-tag-input"
+        placeholder="Tag (e.g. college)"
+        aria-label="Tag"
+        aria-expanded={tagMenuOpen}
+        aria-haspopup="listbox"
+        value={tag}
+        onFocus={() => {
+          setTagMenuOpen(true);
+          setTagTyping(false);
+        }}
+        onClick={() => {
+          setTagMenuOpen(true);
+          setTagTyping(false);
+        }}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setTagMenuOpen(true);
+          setTagTyping(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setTagMenuOpen(false);
+            setTagTyping(false);
+          }
+        }}
+      />
+      {tag && (
+        <button
+          type="button"
+          className="cm-clear-btn"
+          aria-label="Clear tag"
+          onClick={() => {
+            onChange("");
+            setTagTyping(false);
+            setTagMenuOpen(true);
+          }}
+        >
+          <X size={12} />
+        </button>
+      )}
+      <button
+        type="button"
+        className={`cm-tag-chevron ${tagMenuOpen ? "is-open" : ""}`}
+        aria-label="Toggle tags menu"
+        onClick={() => {
+          setTagMenuOpen((open) => !open);
+          setTagTyping(false);
+        }}
+      >
+        <ChevronDown size={14} />
+      </button>
+      {tagMenuOpen && (
+        <div className="cm-tag-menu" role="listbox" aria-label="Tags">
+          {visibleTags.map((t) => {
+            const active = t.toLowerCase() === normalizedQuery;
+            return (
+              <button
+                key={t}
+                type="button"
+                role="option"
+                aria-selected={active}
+                className={`cm-tag-option ${active ? "is-selected" : ""}`}
+                style={tagColors(t, tags) as CSSProperties}
+                onClick={() => selectTag(t)}
+              >
+                <span className="cm-tag-option-dot" aria-hidden="true" />
+                <span className="cm-tag-option-label">{t}</span>
+                {active && <Check size={14} className="cm-tag-check" />}
+              </button>
+            );
+          })}
+          {trimmedTag && !exactMatch && (
+            <button
+              type="button"
+              className="cm-tag-option cm-tag-create"
+              style={tagColors(trimmedTag, tags) as CSSProperties}
+              onClick={() => selectTag(trimmedTag)}
+            >
+              <Plus size={13} className="cm-tag-create-icon" />
+              <span className="cm-tag-option-label">Use “{trimmedTag}”</span>
+            </button>
+          )}
+          {!visibleTags.length && !(trimmedTag && !exactMatch) && (
+            <div className="cm-tag-empty">No tags yet</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const PRIORITY_OPTIONS = [
+  ["low", "Low", "low"],
+  ["normal", "Medium", "med"],
+  ["high", "High", "high"],
+] as const;
+
 export function TaskEditor({
   task,
   tags,
@@ -69,11 +220,8 @@ export function TaskEditor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const [tagMenuOpen, setTagMenuOpen] = useState(false);
-  const [tagTyping, setTagTyping] = useState(false);
   const [closing, setClosing] = useState(false);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const tagWrapRef = useRef<HTMLDivElement>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const { handleProps } = useSheetDrag({
@@ -101,25 +249,6 @@ export function TaskEditor({
     }, MOTION_DURATION.exit);
   }
 
-  useEffect(() => {
-    if (!tagMenuOpen) return;
-    function onPointerDown(e: MouseEvent) {
-      if (tagWrapRef.current && !tagWrapRef.current.contains(e.target as Node)) {
-        setTagMenuOpen(false);
-        setTagTyping(false);
-      }
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [tagMenuOpen]);
-
-  const trimmedTag = tag.trim();
-  const normalizedQuery = trimmedTag.toLowerCase();
-  const visibleTags = tagTyping && normalizedQuery
-    ? tags.filter((t) => t.toLowerCase().includes(normalizedQuery))
-    : tags;
-  const exactMatch = tags.some((t) => t.toLowerCase() === normalizedQuery);
-
   async function save(e?: React.FormEvent) {
     e?.preventDefault();
     const trimmedTitle = title.trim();
@@ -132,20 +261,11 @@ export function TaskEditor({
     setError("");
     try {
       const dueAt = due ? fromZonedInput(due, timezone) : null;
-      if (due && !dueAt) {
-        throw new Error("Choose a valid date and time.");
-      }
+      if (due && !dueAt) throw new Error("Choose a valid date and time.");
       const savedTask = await api<Task | undefined>(
         task ? `tasks/${task.id}` : "tasks",
         task ? "PATCH" : "POST",
-        {
-          title: trimmedTitle,
-          notes,
-          tag,
-          kind,
-          priority,
-          due_at: dueAt,
-        },
+        { title: trimmedTitle, notes, tag, kind, priority, due_at: dueAt },
       );
       const savedId = savedTask?.id || task?.id || "";
       if (savedId) {
@@ -160,8 +280,8 @@ export function TaskEditor({
         toast.info("Saved — past due time won't trigger a reminder");
       }
       requestClose();
-    } catch (e) {
-      setError((e as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -174,8 +294,8 @@ export function TaskEditor({
       setLinkedTrackerId(task!.id, "");
       await onSaved("Task deleted");
       requestClose();
-    } catch (e) {
-      setError((e as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
       setBusy(false);
     }
   }
@@ -205,24 +325,18 @@ export function TaskEditor({
         <form onSubmit={save} autoComplete="off">
           <div className="cm-head" {...handleProps}>
             <div role="radiogroup" aria-label="Type" className="cm-type-group">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={kind === "task"}
-                className={`cm-type-btn ${kind === "task" ? "is-active" : ""}`}
-                onClick={() => setKind("task")}
-              >
-                Task
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={kind === "event"}
-                className={`cm-type-btn ${kind === "event" ? "is-active" : ""}`}
-                onClick={() => setKind("event")}
-              >
-                Event
-              </button>
+              {(["task", "event"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  role="radio"
+                  aria-checked={kind === k}
+                  className={`cm-type-btn ${kind === k ? "is-active" : ""}`}
+                  onClick={() => setKind(k)}
+                >
+                  {k === "task" ? "Task" : "Event"}
+                </button>
+              ))}
             </div>
             <button
               type="button"
@@ -248,11 +362,7 @@ export function TaskEditor({
                 if (error) setError("");
               }}
               onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void save();
                 }
@@ -298,136 +408,13 @@ export function TaskEditor({
                   </button>
                 )}
               </div>
-
-              <div className="cm-tag-wrap" ref={tagWrapRef}>
-                {trimmedTag ? (
-                  <span
-                    className="cm-tag-dot"
-                    aria-hidden="true"
-                    style={tagColors(trimmedTag, tags) as CSSProperties}
-                  />
-                ) : (
-                  <span className="cm-tag-hash" aria-hidden="true">
-                    #
-                  </span>
-                )}
-                <input
-                  type="text"
-                  maxLength={60}
-                  className="cm-tag-input"
-                  placeholder="Tag (e.g. college)"
-                  aria-label="Tag"
-                  aria-expanded={tagMenuOpen}
-                  aria-haspopup="listbox"
-                  value={tag}
-                  onFocus={() => {
-                    setTagMenuOpen(true);
-                    setTagTyping(false);
-                  }}
-                  onClick={() => {
-                    setTagMenuOpen(true);
-                    setTagTyping(false);
-                  }}
-                  onChange={(e) => {
-                    setTag(e.target.value);
-                    setTagMenuOpen(true);
-                    setTagTyping(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      setTagMenuOpen(false);
-                      setTagTyping(false);
-                    }
-                  }}
-                />
-                {tag && (
-                  <button
-                    type="button"
-                    className="cm-clear-btn"
-                    aria-label="Clear tag"
-                    onClick={() => {
-                      setTag("");
-                      setTagTyping(false);
-                      setTagMenuOpen(true);
-                    }}
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`cm-tag-chevron ${tagMenuOpen ? "is-open" : ""}`}
-                  aria-label="Toggle tags menu"
-                  onClick={() => {
-                    setTagMenuOpen((open) => !open);
-                    setTagTyping(false);
-                  }}
-                >
-                  <ChevronDown size={14} />
-                </button>
-                {tagMenuOpen && (
-                  <div className="cm-tag-menu" role="listbox" aria-label="Tags">
-                    {visibleTags.map((t) => {
-                      const active = t.toLowerCase() === normalizedQuery;
-                      return (
-                        <button
-                          key={t}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          className={`cm-tag-option ${active ? "is-selected" : ""}`}
-                          style={tagColors(t, tags) as CSSProperties}
-                          onClick={() => {
-                            setTag(t);
-                            setTagMenuOpen(false);
-                            setTagTyping(false);
-                          }}
-                        >
-                          <span className="cm-tag-option-dot" aria-hidden="true" />
-                          <span className="cm-tag-option-label">{t}</span>
-                          {active && <Check size={14} className="cm-tag-check" />}
-                        </button>
-                      );
-                    })}
-                    {trimmedTag && !exactMatch && (
-                      <button
-                        type="button"
-                        className="cm-tag-option cm-tag-create"
-                        style={tagColors(trimmedTag, tags) as CSSProperties}
-                        onClick={() => {
-                          setTag(trimmedTag);
-                          setTagMenuOpen(false);
-                          setTagTyping(false);
-                        }}
-                      >
-                        <Plus size={13} className="cm-tag-create-icon" />
-                        <span className="cm-tag-option-label">
-                          Use “{trimmedTag}”
-                        </span>
-                      </button>
-                    )}
-                    {!visibleTags.length && !(trimmedTag && !exactMatch) && (
-                      <div className="cm-tag-empty">No tags yet</div>
-                    )}
-                  </div>
-                )}
-              </div>
+              <TaskTagField tag={tag} tags={tags} onChange={setTag} />
             </div>
 
             <div className="cm-prio-row">
               <span className="cm-prio-label">Priority</span>
-              <div
-                role="radiogroup"
-                aria-label="Priority"
-                className="cm-prio-group"
-              >
-                {(
-                  [
-                    ["low", "Low", "low"],
-                    ["normal", "Medium", "med"],
-                    ["high", "High", "high"],
-                  ] as const
-                ).map(([value, label, dotClass]) => (
+              <div role="radiogroup" aria-label="Priority" className="cm-prio-group">
+                {PRIORITY_OPTIONS.map(([value, label, dotClass]) => (
                   <button
                     key={value}
                     type="button"
@@ -436,10 +423,7 @@ export function TaskEditor({
                     className={`cm-prio-btn ${priority === value ? "is-active" : ""}`}
                     onClick={() => setPriority(value)}
                   >
-                    <span
-                      className={`cm-prio-dot ${dotClass}`}
-                      aria-hidden="true"
-                    />
+                    <span className={`cm-prio-dot ${dotClass}`} aria-hidden="true" />
                     <span>{label}</span>
                   </button>
                 ))}

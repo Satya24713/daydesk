@@ -147,6 +147,29 @@ type TooltipPayloadItem = {
   name?: string;
 };
 
+function formatTooltipValue(
+  numeric: number,
+  unit: string,
+  isYesNo: boolean,
+  isYesNoPercent: boolean,
+): string {
+  if (isYesNo && !isYesNoPercent) return numeric >= 1 ? "Yes" : "No";
+  if (isYesNoPercent && (numeric === 0 || numeric === 100)) {
+    return numeric === 100 ? "Yes · 100%" : "No · 0%";
+  }
+  return `${number(numeric)}${unit ? ` ${unit}` : ""}`;
+}
+
+function formatTooltipGoalDelta(
+  numeric: number,
+  goal: number | null,
+  unit: string,
+): { met: boolean; text: string } | null {
+  if (goal === null || goal <= 0) return null;
+  if (numeric >= goal) return { met: true, text: "Goal met ✓" };
+  return { met: false, text: `-${number(goal - numeric)}${unit ? ` ${unit}` : ""}` };
+}
+
 const TrackerChartTooltip = memo(function TrackerChartTooltip({
   active,
   payload,
@@ -170,41 +193,21 @@ const TrackerChartTooltip = memo(function TrackerChartTooltip({
 }) {
   if (!active || !payload?.length) return null;
   const raw = payload[0]?.value;
-  if (raw === null || raw === undefined || !Number.isFinite(Number(raw))) {
-    return null;
-  }
+  if (raw === null || raw === undefined || !Number.isFinite(Number(raw))) return null;
   const numeric = Number(raw);
-  const formattedLabel = label !== undefined
-    ? seriesBucketLabel(String(label), grouping, includeYear)
-    : "";
-  const formattedValue = isYesNo && !isYesNoPercent
-    ? numeric >= 1
-      ? "Yes"
-      : "No"
-    : isYesNoPercent && (numeric === 0 || numeric === 100)
-      ? numeric === 100
-        ? "Yes · 100%"
-        : "No · 0%"
-      : `${number(numeric)}${unit ? ` ${unit}` : ""}`;
-  const hasGoal = goal !== null && goal > 0;
-  const goalMet = hasGoal && numeric >= goal;
-  const delta = hasGoal ? goal - numeric : 0;
-  const deltaText = hasGoal
-    ? goalMet
-      ? "Goal met ✓"
-      : `-${number(delta)}${unit ? ` ${unit}` : ""}`
-    : null;
+  const formattedLabel =
+    label !== undefined ? seriesBucketLabel(String(label), grouping, includeYear) : "";
+  const formattedValue = formatTooltipValue(numeric, unit, isYesNo, isYesNoPercent);
+  const deltaInfo = formatTooltipGoalDelta(numeric, goal, unit);
 
   return (
     <div className="tk-chart-tooltip">
       {formattedLabel && <div className="tk-chart-tooltip-label">{formattedLabel}</div>}
       <div className="tk-chart-tooltip-row">
         <span className="tk-chart-tooltip-value">{formattedValue}</span>
-        {deltaText && (
-          <span
-            className={`tk-chart-tooltip-pill ${goalMet ? "is-met" : "is-pending"}`}
-          >
-            {deltaText}
+        {deltaInfo && (
+          <span className={`tk-chart-tooltip-pill ${deltaInfo.met ? "is-met" : "is-pending"}`}>
+            {deltaInfo.text}
           </span>
         )}
       </div>
@@ -265,6 +268,68 @@ const TrackerSimpleTooltip = memo(function TrackerSimpleTooltip({
 
 type MetricStatsResult = ReturnType<typeof metricStats>;
 
+function formatMetricRowPeriodStatus(
+  m: Metric,
+  s: MetricStatsResult,
+  unit: string,
+  isFutureRange: boolean,
+  isProrated: boolean,
+): string {
+  if (isFutureRange) return "Upcoming";
+  if (isProrated) return `Day ${s.elapsedDays}/${s.totalDays} · ${number(s.fullTarget)} ${unit} full`;
+  if (s.isPartialPeriod) {
+    if (m.aggregation === "streak" && s.totalPeriods > s.periods) {
+      return `Day ${s.elapsedDays}/${s.totalDays} · ${s.totalPeriods} ${frequencyLabels[m.frequency]}s full`;
+    }
+    return `Day ${s.elapsedDays}/${s.totalDays}`;
+  }
+  return s.totalDays > 1 && s.target !== null ? "Full period" : "";
+}
+
+function TrackerRowProgress({
+  title,
+  pct,
+  isStreakSegmented,
+  segCount,
+  segFilled,
+}: {
+  title: string;
+  pct: number;
+  isStreakSegmented: boolean;
+  segCount: number;
+  segFilled: number;
+}) {
+  if (isStreakSegmented) {
+    return (
+      <div
+        className="tk-streak-track"
+        style={{ gridTemplateColumns: `repeat(${segCount}, 1fr)` }}
+        role="progressbar"
+        aria-label={`${title} progress`}
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        {Array.from({ length: segCount }, (_, i) => (
+          <span key={i} className={`tk-streak-seg ${i < segFilled ? "is-filled" : ""}`} />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div
+      className="tk-progress-track"
+      role="progressbar"
+      aria-label={`${title} progress`}
+      aria-valuenow={pct}
+      aria-valuemin={0}
+      aria-valuemax={100}
+    >
+      <div className="tk-progress-fill" style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
 const TrackerMetricRow = memo(function TrackerMetricRow({
   metric: m,
   stats: s,
@@ -286,34 +351,16 @@ const TrackerMetricRow = memo(function TrackerMetricRow({
   const usesPeriodGoal =
     m.frequency !== "daily" && s.goalValue !== null && s.goalValue !== s.value;
   const displayValue =
-    m.aggregation === "streak"
-      ? s.value
-      : usesPeriodGoal
-        ? s.goalValue
-        : s.value;
+    m.aggregation === "streak" ? s.value : usesPeriodGoal ? s.goalValue : s.value;
   const pct =
     s.progress !== null
       ? Math.min(100, Math.max(0, Math.round(s.progress)))
       : (s.value ?? 0) > 0
         ? 100
         : 0;
-  const goalMet = s.goalMet;
   const isProrated =
-    s.isPartialPeriod &&
-    s.fullTarget !== null &&
-    s.target !== null &&
-    s.fullTarget !== s.target;
-  const periodStatus = isFutureRange
-    ? "Upcoming"
-    : isProrated
-      ? `Day ${s.elapsedDays}/${s.totalDays} · ${number(s.fullTarget)} ${unit} full`
-      : s.isPartialPeriod
-        ? m.aggregation === "streak" && s.totalPeriods > s.periods
-          ? `Day ${s.elapsedDays}/${s.totalDays} · ${s.totalPeriods} ${frequencyLabels[m.frequency]}s full`
-          : `Day ${s.elapsedDays}/${s.totalDays}`
-        : s.totalDays > 1 && s.target !== null
-          ? "Full period"
-          : "";
+    s.isPartialPeriod && s.fullTarget !== null && s.target !== null && s.fullTarget !== s.target;
+  const periodStatus = formatMetricRowPeriodStatus(m, s, unit, isFutureRange, isProrated);
   const subtitle = [
     m.category || typeLabels[m.type],
     m.aggregation !== "sum" ? aggregationLabels[m.aggregation] : "",
@@ -332,7 +379,7 @@ const TrackerMetricRow = memo(function TrackerMetricRow({
     <div
       role="listitem"
       style={staggerStyle(rowIdx)}
-      className={`tk-row tk-row-stagger ${goalMet ? "is-reached" : ""} ${pinned ? "is-featured" : ""} ${isSelected ? "is-selected" : ""}`}
+      className={`tk-row tk-row-stagger ${s.goalMet ? "is-reached" : ""} ${pinned ? "is-featured" : ""} ${isSelected ? "is-selected" : ""}`}
     >
       <button
         type="button"
@@ -349,11 +396,7 @@ const TrackerMetricRow = memo(function TrackerMetricRow({
               <h3 className="tk-name">
                 {m.title}
                 {pinned && (
-                  <Pin
-                    size={11}
-                    className="ledger-pin-icon"
-                    aria-label="Pinned to Today"
-                  />
+                  <Pin size={11} className="ledger-pin-icon" aria-label="Pinned to Today" />
                 )}
               </h3>
               {subtitle && <span className="tk-meta">{subtitle}</span>}
@@ -364,10 +407,7 @@ const TrackerMetricRow = memo(function TrackerMetricRow({
                   <strong>
                     <AnimatedNumber value={metCount} decimals={0} />
                   </strong>
-                  <span>
-                    {" "}
-                    / {s.periods} {frequencyLabels[m.frequency]}s
-                  </span>
+                  <span> / {s.periods} {frequencyLabels[m.frequency]}s</span>
                 </>
               ) : (
                 <>
@@ -375,13 +415,11 @@ const TrackerMetricRow = memo(function TrackerMetricRow({
                     <AnimatedNumber value={displayValue} />
                   </strong>
                   <span>
-                    {s.target !== null ? (
+                    {s.target !== null && (
                       <>
                         {" / "}
                         <AnimatedNumber value={s.target} />
                       </>
-                    ) : (
-                      ""
                     )}{" "}
                     {unit}
                   </span>
@@ -390,40 +428,13 @@ const TrackerMetricRow = memo(function TrackerMetricRow({
               {isProrated && <span className="tk-value-note">to date</span>}
             </div>
           </div>
-          {isStreakSegmented ? (
-            <div
-              className="tk-streak-track"
-              style={{
-                gridTemplateColumns: `repeat(${segCount}, 1fr)`,
-              }}
-              role="progressbar"
-              aria-label={`${m.title} progress`}
-              aria-valuenow={pct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              {Array.from({ length: segCount }, (_, i) => (
-                <span
-                  key={i}
-                  className={`tk-streak-seg ${i < segFilled ? "is-filled" : ""}`}
-                />
-              ))}
-            </div>
-          ) : (
-            <div
-              className="tk-progress-track"
-              role="progressbar"
-              aria-label={`${m.title} progress`}
-              aria-valuenow={pct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div
-                className="tk-progress-fill"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-          )}
+          <TrackerRowProgress
+            title={m.title}
+            pct={pct}
+            isStreakSegmented={isStreakSegmented}
+            segCount={segCount}
+            segFilled={segFilled}
+          />
         </div>
       </button>
       <button
@@ -806,6 +817,642 @@ const TrackerChart = memo(function TrackerChart({
         )}
       </ResponsiveContainer>
     </div>
+  );
+});
+
+function formatDetailTargetSub(
+  selected: Metric,
+  stats: MetricStatsResult,
+  isFutureRange: boolean,
+): string {
+  if (isFutureRange) return "Upcoming range — no elapsed days yet";
+  if (stats.target === null) return "No period target";
+  if (selected.aggregation === "streak" && stats.periods > 1) {
+    const unit = `${frequencyLabels[selected.frequency]}s`;
+    return stats.isPartialPeriod
+      ? `To date (${stats.periods} of ${stats.totalPeriods} ${unit}): ${number(stats.goalCompletion)}%`
+      : `Completed (${stats.periods} ${unit}): ${number(stats.goalCompletion)}%`;
+  }
+  const valueText = `${number(stats.goalValue ?? 0)} / ${number(stats.target)} ${metricUnit(selected)}`;
+  if (stats.isPartialPeriod) {
+    const label =
+      stats.fullTarget !== null && stats.fullTarget !== stats.target
+        ? "To date"
+        : "In progress";
+    return `${label} (day ${stats.elapsedDays} of ${stats.totalDays}): ${valueText}`;
+  }
+  return `${stats.totalDays > 1 ? "Period target" : "Day target"}: ${valueText}`;
+}
+
+function formatDetailGoalMeta(
+  selected: Metric,
+  stats: MetricStatsResult,
+  isFutureRange: boolean,
+): string {
+  const freqLabel = selected.frequency[0].toUpperCase() + selected.frequency.slice(1);
+  const unit = metricUnit(selected);
+  const showFullTarget =
+    stats.fullTarget !== null &&
+    stats.totalDays > 1 &&
+    (isFutureRange || (stats.isPartialPeriod && stats.fullTarget !== stats.target));
+  if (showFullTarget) {
+    return `Full period: ${number(stats.fullTarget!)} ${unit} · ${freqLabel} goal: ${number(selected.goal ?? 0)} ${unit}`;
+  }
+  if (selected.goal !== null) {
+    return `${freqLabel} goal: ${number(selected.goal)} ${unit}`;
+  }
+  return "No goal set";
+}
+
+function getDetailAverageStat(
+  selected: Metric,
+  stats: MetricStatsResult,
+  rangeStart: string,
+  today: string,
+): { value: number; suffix: string } {
+  const unit = metricUnit(selected);
+  if (stats.dailyAverage !== null && stats.elapsedDays > 1 && stats.elapsedDays < 7) {
+    return { value: stats.dailyAverage, suffix: `${unit} / day avg` };
+  }
+  if (stats.weeklyAverage !== null && stats.elapsedDays >= 7) {
+    return { value: stats.weeklyAverage, suffix: `${unit} / week avg` };
+  }
+  const tail =
+    stats.elapsedDays === 1 ? (rangeStart === today ? "today" : "/ day") : "/ period";
+  return { value: stats.value ?? 0, suffix: `${unit} ${tail}` };
+}
+
+const CHART_VIEW_OPTIONS = [
+  { value: "line", label: "Line chart" },
+  { value: "bar", label: "Bar chart" },
+  { value: "heatmap", label: "Calendar heatmap" },
+  { value: "timeline", label: "Timeline" },
+  { value: "scatter", label: "Time of day" },
+  { value: "distribution", label: "Distribution" },
+];
+
+const TrackerControlsBar = memo(function TrackerControlsBar({
+  period,
+  range,
+  showYear,
+  anchor,
+  today,
+  customStart,
+  customEnd,
+  metricsCount,
+  reachedCount,
+  ringOffset,
+  totalEntries,
+  isFutureRange,
+  onNewTracker,
+  onSelectPeriod,
+  onUpdateCustomStart,
+  onUpdateCustomEnd,
+  onMove,
+  onSetAnchor,
+}: {
+  period: TrackerRange;
+  range: { start: string; end: string };
+  showYear: boolean;
+  anchor: string;
+  today: string;
+  customStart: string;
+  customEnd: string;
+  metricsCount: number;
+  reachedCount: number;
+  ringOffset: number;
+  totalEntries: number;
+  isFutureRange: boolean;
+  onNewTracker: () => void;
+  onSelectPeriod: (next: TrackerRange) => void;
+  onUpdateCustomStart: (value: string) => void;
+  onUpdateCustomEnd: (value: string) => void;
+  onMove: (direction: number) => void;
+  onSetAnchor: (next: string) => void;
+}) {
+  return (
+    <div className="tracker-fixed-top shrink-0">
+      <div className="tracker-heading">
+        <h2>Trackers</h2>
+        <button type="button" className="tk-new-btn" onClick={onNewTracker}>
+          <Plus size={15} strokeWidth={2.3} />
+          New tracker
+        </button>
+      </div>
+      <div className="tracker-controls">
+        <div className="tk-segmented" role="tablist" aria-label="Time period">
+          <div
+            className="tk-segmented-thumb"
+            aria-hidden="true"
+            style={{
+              width: `calc((100% - 6px) / ${PERIODS.length})`,
+              transform: `translateX(${PERIODS.indexOf(period) * 100}%)`,
+            }}
+          />
+          {PERIODS.map((p) => (
+            <button
+              key={p}
+              type="button"
+              role="tab"
+              className="tk-seg-btn"
+              aria-selected={period === p}
+              onClick={() => onSelectPeriod(p)}
+            >
+              {p[0].toUpperCase() + p.slice(1)}
+            </button>
+          ))}
+        </div>
+        {period === "custom" ? (
+          <div className="tk-custom-range">
+            <label className="tk-custom-field">
+              <span>Start date</span>
+              <input
+                aria-label="Start date"
+                type="date"
+                value={customStart}
+                max={customEnd}
+                onChange={(e) => onUpdateCustomStart(e.target.value)}
+              />
+            </label>
+            <label className="tk-custom-field">
+              <span>End date</span>
+              <input
+                aria-label="End date"
+                type="date"
+                value={customEnd}
+                min={customStart}
+                onChange={(e) => onUpdateCustomEnd(e.target.value)}
+              />
+            </label>
+          </div>
+        ) : (
+          <div className="date-bar">
+            <button
+              type="button"
+              className="date-nav-btn"
+              aria-label="Previous period"
+              onClick={() => onMove(-1)}
+            >
+              <ChevronLeft size={17} />
+            </button>
+            <label className="date-picker-wrap">
+              <span className="date-trigger-btn">
+                <span
+                  key={`${period}-${range.start}-${range.end}`}
+                  className="tabular tk-date-swap"
+                >
+                  {dateLabel(range.start, showYear)}
+                  {range.start !== range.end && ` – ${dateLabel(range.end, showYear)}`}
+                </span>
+                <CalendarDays size={15} />
+              </span>
+              <input
+                aria-label="Date in selected period"
+                className="native-date-overlay"
+                type="date"
+                value={anchor}
+                onChange={(e) => e.target.value && onSetAnchor(e.target.value)}
+              />
+            </label>
+            {anchor !== today && (
+              <button
+                type="button"
+                className="today-chip"
+                onClick={() => onSetAnchor(today)}
+              >
+                Today
+              </button>
+            )}
+            <button
+              type="button"
+              className="date-nav-btn"
+              aria-label="Next period"
+              onClick={() => onMove(1)}
+            >
+              <ChevronRight size={17} />
+            </button>
+          </div>
+        )}
+      </div>
+      {metricsCount > 0 && (
+        <div className="tk-summary-bar" aria-live="polite">
+          <div className="tk-summary-left">
+            <svg
+              className={`tk-summary-ring ${reachedCount === metricsCount ? "is-complete" : ""}`}
+              viewBox="0 0 20 20"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle className="ring-track" cx="10" cy="10" r="7.5" strokeWidth="2.5" />
+              <circle
+                className="ring-fill"
+                cx="10"
+                cy="10"
+                r="7.5"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeDasharray={RING_CIRCUMFERENCE}
+                strokeDashoffset={ringOffset}
+              />
+            </svg>
+            <span className="tabular tabular-nums">
+              {isFutureRange ? (
+                "Upcoming range · no elapsed days yet"
+              ) : (
+                <>
+                  <strong>
+                    <AnimatedNumber value={reachedCount} decimals={0} />
+                  </strong>{" "}
+                  of <strong>{metricsCount}</strong> targets reached
+                </>
+              )}
+            </span>
+          </div>
+          <span className="tabular tabular-nums">
+            <strong>
+              <AnimatedNumber value={totalEntries} decimals={0} />
+            </strong>{" "}
+            entries
+          </span>
+        </div>
+      )}
+    </div>
+  );
+});
+
+const TrackerDetailEntries = memo(function TrackerDetailEntries({
+  selected,
+  entries,
+  timezone,
+  onEditEntry,
+}: {
+  selected: Metric;
+  entries: MetricEntry[];
+  timezone: string;
+  onEditEntry: (metric: Metric, entry: MetricEntry) => void;
+}) {
+  return (
+    <div className="section-card">
+      <div className="entries-header">
+        <h4 className="entries-title">Entries</h4>
+        <span className="entries-count">{entries.length} in this period</span>
+      </div>
+      {entries.length > 0 ? (
+        <div>
+          {entries.slice(0, 50).map((e) => (
+            <div className="entry-row" key={e.id}>
+              <div style={{ minWidth: 0 }}>
+                <div className="entry-time">{entryTime(entryTimestamp(e), timezone)}</div>
+                {(e.notes || e.end_at) && (
+                  <div className="entry-note">
+                    {e.notes || `Started ${entryTime(e.recorded_at, timezone)}`}
+                  </div>
+                )}
+              </div>
+              <div className="entry-right">
+                <span className="entry-val">
+                  {selected.type === "yes_no"
+                    ? e.value
+                      ? "Yes"
+                      : "No"
+                    : `${number(e.value)} ${selected.unit}`}
+                </span>
+                <button
+                  type="button"
+                  className="entry-edit-btn"
+                  aria-label="Edit entry"
+                  onClick={() => onEditEntry(selected, e)}
+                >
+                  <Pencil size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
+          {entries.length > 50 && (
+            <p className="tracker-chart-note">
+              Showing the latest 50 entries. Choose Timeline to see all entries, or narrow the date
+              range.
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="tracker-no-data">No entries in this period yet.</p>
+      )}
+    </div>
+  );
+});
+
+const TrackerDetailSheet = memo(function TrackerDetailSheet({
+  selected,
+  selectedStats,
+  selectedEntries,
+  detailClosing,
+  pinBusyId,
+  range,
+  showYear,
+  today,
+  timezone,
+  isFutureRange,
+  chart,
+  grouping,
+  showGoalsInfo,
+  areaGradId,
+  chartUnit,
+  series,
+  scatterData,
+  distribution,
+  heatmapMonths,
+  maxValue,
+  chartGoal,
+  chartYDomain,
+  chartYTicks,
+  isYesNo,
+  isYesNoPercent,
+  isYesNoBinary,
+  goalLabelText,
+  onClose,
+  onTogglePin,
+  onEditMetric,
+  onLogEntry,
+  onEditEntry,
+  onSetChart,
+  onSetGrouping,
+  onToggleGoalsInfo,
+}: {
+  selected: Metric;
+  selectedStats: MetricStatsResult;
+  selectedEntries: MetricEntry[];
+  detailClosing: boolean;
+  pinBusyId: string | null;
+  range: { start: string; end: string };
+  showYear: boolean;
+  today: string;
+  timezone: string;
+  isFutureRange: boolean;
+  chart: string;
+  grouping: "daily" | "weekly" | "monthly";
+  showGoalsInfo: boolean;
+  areaGradId: string;
+  chartUnit: string;
+  series: SeriesPoint[];
+  scatterData: ReturnType<typeof buildScatterData>;
+  distribution: ReturnType<typeof buildDistribution>;
+  heatmapMonths: ReturnType<typeof buildHeatmapMonths>;
+  maxValue: number;
+  chartGoal: number | null;
+  chartYDomain: [number, number];
+  chartYTicks: number[] | undefined;
+  isYesNo: boolean;
+  isYesNoPercent: boolean;
+  isYesNoBinary: boolean;
+  goalLabelText: string;
+  onClose: () => void;
+  onTogglePin: (m: Metric) => void;
+  onEditMetric: (m: Metric) => void;
+  onLogEntry: (m: Metric) => void;
+  onEditEntry: (metric: Metric, entry: MetricEntry) => void;
+  onSetChart: (next: string) => void;
+  onSetGrouping: (next: "daily" | "weekly" | "monthly") => void;
+  onToggleGoalsInfo: () => void;
+}) {
+  const pinned = isMetricPinned(selected);
+  const avgStat = getDetailAverageStat(selected, selectedStats, range.start, today);
+  const freqLabel = selected.frequency[0].toUpperCase() + selected.frequency.slice(1);
+
+  return createPortal(
+    <div
+      className={`detail-sheet is-open ${detailClosing ? "is-closing" : ""}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${selected.title} details`}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className={`detail-sheet-frame ${detailClosing ? "is-closing" : ""}`}>
+        <div className="detail-topbar">
+          <button type="button" className="back-btn" onClick={onClose}>
+            <ChevronLeft size={18} />
+            <span>Trackers</span>
+          </button>
+          <div className="detail-topbar-actions">
+            <button
+              type="button"
+              className={`detail-pin-btn ${pinned ? "is-pinned" : ""}`}
+              aria-pressed={pinned}
+              aria-label={pinned ? "Unpin from Today" : "Pin to Today"}
+              disabled={pinBusyId === selected.id}
+              onClick={() => onTogglePin(selected)}
+            >
+              <Pin size={14} />
+              <span>{pinned ? "Pinned" : "Today"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => onEditMetric(selected)}
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => onLogEntry(selected)}
+            >
+              <Plus size={14} />
+              <span>Log</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="detail-scroll-body">
+          <div className="detail-hero">
+            <div className="detail-hero-meta">
+              <span>{selected.category || typeLabels[selected.type]}</span>
+              <span>·</span>
+              <span>{aggregationLabels[selected.aggregation]}</span>
+              <span>·</span>
+              <span>
+                {dateLabel(range.start, showYear)}
+                {range.start !== range.end && ` – ${dateLabel(range.end, showYear)}`}
+              </span>
+            </div>
+            <div className="detail-hero-row">
+              <div className="detail-hero-title-wrap">
+                <span className="detail-hero-icon" aria-hidden="true">
+                  <TrackerIcon icon={selected.icon} metric={selected} size={18} />
+                </span>
+                <h3 className="detail-hero-title">{selected.title}</h3>
+              </div>
+              <div className="detail-hero-stat">
+                <span className="detail-hero-val">
+                  <AnimatedNumber value={selectedStats.value} />
+                </span>
+                <span className="detail-hero-unit">{metricUnit(selected)}</span>
+              </div>
+            </div>
+            <div className="detail-hero-sub">
+              <span>{formatDetailTargetSub(selected, selectedStats, isFutureRange)}</span>
+              <span>{formatDetailGoalMeta(selected, selectedStats, isFutureRange)}</span>
+            </div>
+          </div>
+
+          <div className="section-card">
+            <p className="eyebrow">THE BIGGER PICTURE</p>
+            <div className="kpi-grid">
+              <div className={`kpi-tile ${selectedStats.streak > 0 ? "is-streak-active" : ""}`}>
+                <div className="kpi-value">
+                  <Flame size={15} className="kpi-streak-icon" />
+                  <AnimatedNumber value={selectedStats.streak} decimals={0} />
+                </div>
+                <div className="kpi-label">{frequencyLabels[selected.frequency]} streak</div>
+              </div>
+              <div className="kpi-tile">
+                <div className="kpi-value">
+                  <AnimatedNumber value={selectedStats.consistency} decimals={0} />%
+                </div>
+                <div className="kpi-label">periods logged</div>
+              </div>
+              <div className="kpi-tile">
+                <div className="kpi-value">
+                  {selected.goal !== null ? (
+                    <>
+                      <AnimatedNumber value={selectedStats.goalCompletion} decimals={0} />%
+                    </>
+                  ) : (
+                    "—"
+                  )}
+                </div>
+                <div className="kpi-label">periods meeting goal</div>
+              </div>
+              <div className="kpi-tile">
+                <div className="kpi-value">
+                  <AnimatedNumber value={avgStat.value} />
+                </div>
+                <div className="kpi-label">{avgStat.suffix}</div>
+              </div>
+            </div>
+          </div>
+
+          <div className="section-card">
+            <div className="chart-controls">
+              <label className="sr-only" htmlFor="tracker-chart">
+                Visualization
+              </label>
+              <SheetSelect
+                id="tracker-chart"
+                className="select-pill"
+                title="Visualization"
+                aria-label="Visualization"
+                value={chart}
+                onChange={onSetChart}
+                options={CHART_VIEW_OPTIONS}
+              />
+              {["line", "bar"].includes(chart) && (
+                <div
+                  className="chart-granularity-pills"
+                  role="group"
+                  aria-label="Chart grouping"
+                >
+                  {GROUPING_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={grouping === opt.value}
+                      className={`chart-granularity-btn ${grouping === opt.value ? "is-active" : ""}`}
+                      onClick={() => {
+                        if (grouping !== opt.value) {
+                          haptic("light");
+                          onSetGrouping(opt.value);
+                        }
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="chart-sub-row">
+              <span className="chart-meta">
+                {metricUnit(selected)} · {timezone}
+              </span>
+              <button
+                type="button"
+                className="info-toggle"
+                aria-expanded={showGoalsInfo}
+                onClick={onToggleGoalsInfo}
+              >
+                <Info size={13} />
+                <span>How goals work</span>
+              </button>
+            </div>
+            {showGoalsInfo && (
+              <div className="methodology-note">
+                {freqLabel} goal
+                {selected.goal !== null
+                  ? `: at least ${number(selected.goal)} ${metricUnit(selected)}`
+                  : " not set"}
+                . Active multi-day ranges prorate additive daily goals to elapsed days so far
+                (labeled &ldquo;to date&rdquo;) while also showing the full-period target.
+                Completed periods always compare against the full period.{" "}
+                {selected.aggregation === "percentage" &&
+                  "Percentage counts positive entries out of all logged entries."}
+              </div>
+            )}
+            {!selectedEntries.length ? (
+              <p className="tracker-no-data">
+                No entries in this period. Log a measurement or choose another date.
+              </p>
+            ) : chart === "heatmap" ? (
+              <TrackerHeatmap
+                heatmapMonths={heatmapMonths}
+                maxValue={maxValue}
+                chartUnit={chartUnit}
+                showYear={showYear}
+              />
+            ) : chart === "timeline" ? (
+              <TrackerTimeline
+                metric={selected}
+                entries={selectedEntries}
+                timezone={timezone}
+                onEditEntry={onEditEntry}
+              />
+            ) : (
+              <TrackerChart
+                chart={chart}
+                areaGradId={areaGradId}
+                metricTitle={selected.title}
+                metricUnitValue={selected.unit}
+                chartUnit={chartUnit}
+                series={series}
+                scatterData={scatterData}
+                distribution={distribution}
+                grouping={grouping}
+                showYear={showYear}
+                chartGoal={chartGoal}
+                chartYDomain={chartYDomain}
+                chartYTicks={chartYTicks}
+                isYesNo={isYesNo}
+                isYesNoPercent={isYesNoPercent}
+                isYesNoBinary={isYesNoBinary}
+                goalLabelText={goalLabelText}
+              />
+            )}
+          </div>
+
+          {chart !== "timeline" && (
+            <TrackerDetailEntries
+              selected={selected}
+              entries={selectedEntries}
+              timezone={timezone}
+              onEditEntry={onEditEntry}
+            />
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 });
 
@@ -1204,163 +1851,26 @@ export function TrackerPanel({
   );
   return (
     <section className="tracker-panel" aria-label="Trackers">
-      <div className="tracker-fixed-top shrink-0">
-        <div className="tracker-heading">
-          <h2>Trackers</h2>
-          <button
-            type="button"
-            className="tk-new-btn"
-            onClick={() => setEditor({ metric: null })}
-          >
-            <Plus size={15} strokeWidth={2.3} />
-            New tracker
-          </button>
-        </div>
-        <div className="tracker-controls">
-          <div className="tk-segmented" role="tablist" aria-label="Time period">
-            <div
-              className="tk-segmented-thumb"
-              aria-hidden="true"
-              style={{
-                width: `calc((100% - 6px) / ${PERIODS.length})`,
-                transform: `translateX(${PERIODS.indexOf(period) * 100}%)`,
-              }}
-            />
-            {PERIODS.map((p) => (
-              <button
-                key={p}
-                type="button"
-                role="tab"
-                className="tk-seg-btn"
-                aria-selected={period === p}
-                onClick={() => selectPeriod(p)}
-              >
-                {p[0].toUpperCase() + p.slice(1)}
-              </button>
-            ))}
-          </div>
-          {period === "custom" ? (
-            <div className="tk-custom-range">
-              <label className="tk-custom-field">
-                <span>Start date</span>
-                <input
-                  aria-label="Start date"
-                  type="date"
-                  value={customStart}
-                  max={customEnd}
-                  onChange={(e) => updateCustomStart(e.target.value)}
-                />
-              </label>
-              <label className="tk-custom-field">
-                <span>End date</span>
-                <input
-                  aria-label="End date"
-                  type="date"
-                  value={customEnd}
-                  min={customStart}
-                  onChange={(e) => updateCustomEnd(e.target.value)}
-                />
-              </label>
-            </div>
-          ) : (
-            <div className="date-bar">
-              <button
-                type="button"
-                className="date-nav-btn"
-                aria-label="Previous period"
-                onClick={() => move(-1)}
-              >
-                <ChevronLeft size={17} />
-              </button>
-              <label className="date-picker-wrap">
-                <span className="date-trigger-btn">
-                  <span
-                    key={`${period}-${range.start}-${range.end}`}
-                    className="tabular tk-date-swap"
-                  >
-                    {dateLabel(range.start, showYear)}
-                    {range.start !== range.end &&
-                      ` – ${dateLabel(range.end, showYear)}`}
-                  </span>
-                  <CalendarDays size={15} />
-                </span>
-                <input
-                  aria-label="Date in selected period"
-                  className="native-date-overlay"
-                  type="date"
-                  value={anchor}
-                  onChange={(e) => e.target.value && setAnchor(e.target.value)}
-                />
-              </label>
-              {anchor !== today && (
-                <button
-                  type="button"
-                  className="today-chip"
-                  onClick={() => setAnchor(today)}
-                >
-                  Today
-                </button>
-              )}
-              <button
-                type="button"
-                className="date-nav-btn"
-                aria-label="Next period"
-                onClick={() => move(1)}
-              >
-                <ChevronRight size={17} />
-              </button>
-            </div>
-          )}
-        </div>
-        {metrics.length > 0 && (
-          <div className="tk-summary-bar" aria-live="polite">
-            <div className="tk-summary-left">
-              <svg
-                className={`tk-summary-ring ${metrics.length > 0 && reachedCount === metrics.length ? "is-complete" : ""}`}
-                viewBox="0 0 20 20"
-                fill="none"
-                aria-hidden="true"
-              >
-                <circle
-                  className="ring-track"
-                  cx="10"
-                  cy="10"
-                  r="7.5"
-                  strokeWidth="2.5"
-                />
-                <circle
-                  className="ring-fill"
-                  cx="10"
-                  cy="10"
-                  r="7.5"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeDasharray={RING_CIRCUMFERENCE}
-                  strokeDashoffset={ringOffset}
-                />
-              </svg>
-              <span className="tabular tabular-nums">
-                {isFutureRange ? (
-                  "Upcoming range · no elapsed days yet"
-                ) : (
-                  <>
-                    <strong>
-                      <AnimatedNumber value={reachedCount} decimals={0} />
-                    </strong>{" "}
-                    of <strong>{metrics.length}</strong> targets reached
-                  </>
-                )}
-              </span>
-            </div>
-            <span className="tabular tabular-nums">
-              <strong>
-                <AnimatedNumber value={totalEntries} decimals={0} />
-              </strong>{" "}
-              entries
-            </span>
-          </div>
-        )}
-      </div>
+      <TrackerControlsBar
+        period={period}
+        range={range}
+        showYear={showYear}
+        anchor={anchor}
+        today={today}
+        customStart={customStart}
+        customEnd={customEnd}
+        metricsCount={metrics.length}
+        reachedCount={reachedCount}
+        ringOffset={ringOffset}
+        totalEntries={totalEntries}
+        isFutureRange={isFutureRange}
+        onNewTracker={() => setEditor({ metric: null })}
+        onSelectPeriod={selectPeriod}
+        onUpdateCustomStart={updateCustomStart}
+        onUpdateCustomEnd={updateCustomEnd}
+        onMove={move}
+        onSetAnchor={setAnchor}
+      />
       {!metrics.length ? (
         <div className="tracker-scroll-body">
           <div className="tracker-welcome">
@@ -1393,432 +1903,85 @@ export function TrackerPanel({
       ) : (
         <>
           <div className="tracker-scroll-body">
-            {metrics.length > 0 && (
-              <div className="tk-insights-strip" aria-label="Tracker insights">
-                <div className="tk-insights-list">
-                  {insights.length > 0 ? (
-                    insights.map((item) => (
-                      <div key={item.id} className="tk-insight-item">
-                        <span
-                          className={`tk-insight-dot is-${item.tone}`}
-                          aria-hidden="true"
-                        />
-                        <span className="tk-insight-text tabular">
-                          {item.text}
-                        </span>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="tk-insight-item">
-                      <span
-                        className="tk-insight-dot is-neutral"
-                        aria-hidden="true"
-                      />
-                      <span className="tk-insight-text">
-                        Log a few days to unlock live trends
-                      </span>
+            <div className="tk-insights-strip" aria-label="Tracker insights">
+              <div className="tk-insights-list">
+                {insights.length > 0 ? (
+                  insights.map((item) => (
+                    <div key={item.id} className="tk-insight-item">
+                      <span className={`tk-insight-dot is-${item.tone}`} aria-hidden="true" />
+                      <span className="tk-insight-text tabular">{item.text}</span>
                     </div>
-                  )}
-                </div>
+                  ))
+                ) : (
+                  <div className="tk-insight-item">
+                    <span className="tk-insight-dot is-neutral" aria-hidden="true" />
+                    <span className="tk-insight-text">
+                      Log a few days to unlock live trends
+                    </span>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
             <div className="tk-card" role="list">
-            {metrics.map((m, rowIdx) => (
-              <TrackerMetricRow
-                key={m.id}
-                metric={m}
-                stats={statsByMetric.get(m.id)!}
-                rowIdx={rowIdx}
-                isSelected={detailOpen && selected?.id === m.id}
-                isFutureRange={isFutureRange}
-                onSelect={handleSelectMetric}
-                onLog={handleOpenEntryEditor}
-              />
-            ))}
+              {metrics.map((m, rowIdx) => (
+                <TrackerMetricRow
+                  key={m.id}
+                  metric={m}
+                  stats={statsByMetric.get(m.id)!}
+                  rowIdx={rowIdx}
+                  isSelected={detailOpen && selected?.id === m.id}
+                  isFutureRange={isFutureRange}
+                  onSelect={handleSelectMetric}
+                  onLog={handleOpenEntryEditor}
+                />
+              ))}
             </div>
           </div>
-          {detailOpen && selected && selectedStats && typeof document !== "undefined" && createPortal(
-            <div
-              className={`detail-sheet is-open ${detailClosing ? "is-closing" : ""}`}
-              role="dialog"
-              aria-modal="true"
-              aria-label={`${selected.title} details`}
-              onClick={(e) => {
-                if (e.target === e.currentTarget) closeDetail();
-              }}
-            >
-              <div className={`detail-sheet-frame ${detailClosing ? "is-closing" : ""}`}>
-                <div className="detail-topbar">
-                  <button
-                    type="button"
-                    className="back-btn"
-                    onClick={closeDetail}
-                  >
-                    <ChevronLeft size={18} />
-                    <span>Trackers</span>
-                  </button>
-                  <div className="detail-topbar-actions">
-                    <button
-                      type="button"
-                      className={`detail-pin-btn ${isMetricPinned(selected) ? "is-pinned" : ""}`}
-                      aria-pressed={isMetricPinned(selected)}
-                      aria-label={
-                        isMetricPinned(selected)
-                          ? "Unpin from Today"
-                          : "Pin to Today"
-                      }
-                      disabled={pinBusyId === selected.id}
-                      onClick={() => void togglePin(selected)}
-                    >
-                      <Pin size={14} />
-                      <span>
-                        {isMetricPinned(selected) ? "Pinned" : "Today"}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() => setEditor({ metric: selected })}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      onClick={() =>
-                        setEntryEditor({ metric: selected, entry: null })
-                      }
-                    >
-                      <Plus size={14} />
-                      <span>Log</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="detail-scroll-body">
-                  <div className="detail-hero">
-                    <div className="detail-hero-meta">
-                      <span>{selected.category || typeLabels[selected.type]}</span>
-                      <span>·</span>
-                      <span>{aggregationLabels[selected.aggregation]}</span>
-                      <span>·</span>
-                      <span>
-                        {dateLabel(range.start, showYear)}
-                        {range.start !== range.end &&
-                          ` – ${dateLabel(range.end, showYear)}`}
-                      </span>
-                    </div>
-                    <div className="detail-hero-row">
-                      <div className="detail-hero-title-wrap">
-                        <span className="detail-hero-icon" aria-hidden="true">
-                          <TrackerIcon icon={selected.icon} metric={selected} size={18} />
-                        </span>
-                        <h3 className="detail-hero-title">{selected.title}</h3>
-                      </div>
-                      <div className="detail-hero-stat">
-                        <span className="detail-hero-val">
-                          <AnimatedNumber value={selectedStats.value} />
-                        </span>
-                        <span className="detail-hero-unit">
-                          {metricUnit(selected)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="detail-hero-sub">
-                      <span>
-                        {isFutureRange
-                          ? "Upcoming range — no elapsed days yet"
-                          : selectedStats.target !== null
-                            ? selected.aggregation === "streak" &&
-                              selectedStats.periods > 1
-                              ? selectedStats.isPartialPeriod
-                                ? `To date (${selectedStats.periods} of ${selectedStats.totalPeriods} ${frequencyLabels[selected.frequency]}s): ${number(selectedStats.goalCompletion)}%`
-                                : `Completed (${selectedStats.periods} ${frequencyLabels[selected.frequency]}s): ${number(selectedStats.goalCompletion)}%`
-                              : selectedStats.isPartialPeriod &&
-                                  selectedStats.fullTarget !== null &&
-                                  selectedStats.fullTarget !== selectedStats.target
-                                ? `To date (day ${selectedStats.elapsedDays} of ${selectedStats.totalDays}): ${number(selectedStats.goalValue ?? 0)} / ${number(selectedStats.target)} ${metricUnit(selected)}`
-                                : selectedStats.isPartialPeriod
-                                  ? `In progress (day ${selectedStats.elapsedDays} of ${selectedStats.totalDays}): ${number(selectedStats.goalValue ?? 0)} / ${number(selectedStats.target)} ${metricUnit(selected)}`
-                                  : `${selectedStats.totalDays > 1 ? "Period target" : "Day target"}: ${number(selectedStats.goalValue ?? 0)} / ${number(selectedStats.target)} ${metricUnit(selected)}`
-                            : "No period target"}
-                      </span>
-                      <span>
-                        {selectedStats.fullTarget !== null &&
-                        selectedStats.totalDays > 1 &&
-                        (isFutureRange ||
-                          (selectedStats.isPartialPeriod &&
-                            selectedStats.fullTarget !== selectedStats.target))
-                          ? `Full period: ${number(selectedStats.fullTarget)} ${metricUnit(selected)} · ${selected.frequency[0].toUpperCase() + selected.frequency.slice(1)} goal: ${number(selected.goal ?? 0)} ${metricUnit(selected)}`
-                          : selected.goal !== null
-                            ? `${selected.frequency[0].toUpperCase() + selected.frequency.slice(1)} goal: ${number(selected.goal)} ${metricUnit(selected)}`
-                            : "No goal set"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="section-card">
-                    <p className="eyebrow">THE BIGGER PICTURE</p>
-                    <div className="kpi-grid">
-                      <div
-                        className={`kpi-tile ${selectedStats.streak > 0 ? "is-streak-active" : ""}`}
-                      >
-                        <div className="kpi-value">
-                          <Flame size={15} className="kpi-streak-icon" />
-                          <AnimatedNumber value={selectedStats.streak} decimals={0} />
-                        </div>
-                        <div className="kpi-label">
-                          {frequencyLabels[selected.frequency]} streak
-                        </div>
-                      </div>
-                      <div className="kpi-tile">
-                        <div className="kpi-value">
-                          <AnimatedNumber value={selectedStats.consistency} decimals={0} />%
-                        </div>
-                        <div className="kpi-label">periods logged</div>
-                      </div>
-                      <div className="kpi-tile">
-                        <div className="kpi-value">
-                          {selected.goal !== null ? (
-                            <>
-                              <AnimatedNumber
-                                value={selectedStats.goalCompletion}
-                                decimals={0}
-                              />
-                              %
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </div>
-                        <div className="kpi-label">periods meeting goal</div>
-                      </div>
-                      <div className="kpi-tile">
-                        <div className="kpi-value">
-                          <AnimatedNumber
-                            value={
-                              selectedStats.dailyAverage !== null &&
-                              selectedStats.elapsedDays > 1 &&
-                              selectedStats.elapsedDays < 7
-                                ? selectedStats.dailyAverage
-                                : selectedStats.weeklyAverage !== null &&
-                                    selectedStats.elapsedDays >= 7
-                                  ? selectedStats.weeklyAverage
-                                  : selectedStats.value
-                            }
-                          />
-                        </div>
-                        <div className="kpi-label">
-                          {metricUnit(selected)}{" "}
-                          {selectedStats.elapsedDays === 1
-                            ? range.start === today
-                              ? "today"
-                              : "/ day"
-                            : selectedStats.dailyAverage !== null &&
-                                selectedStats.elapsedDays > 1 &&
-                                selectedStats.elapsedDays < 7
-                              ? "/ day avg"
-                              : selectedStats.weeklyAverage !== null &&
-                                  selectedStats.elapsedDays >= 7
-                                ? "/ week avg"
-                                : "/ period"}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="section-card">
-                    <div className="chart-controls">
-                      <label className="sr-only" htmlFor="tracker-chart">
-                        Visualization
-                      </label>
-                      <SheetSelect
-                        id="tracker-chart"
-                        className="select-pill"
-                        title="Visualization"
-                        aria-label="Visualization"
-                        value={chart}
-                        onChange={setChart}
-                        options={[
-                          { value: "line", label: "Line chart" },
-                          { value: "bar", label: "Bar chart" },
-                          { value: "heatmap", label: "Calendar heatmap" },
-                          { value: "timeline", label: "Timeline" },
-                          { value: "scatter", label: "Time of day" },
-                          { value: "distribution", label: "Distribution" },
-                        ]}
-                      />
-                      {["line", "bar"].includes(chart) && (
-                        <div
-                          className="chart-granularity-pills"
-                          role="group"
-                          aria-label="Chart grouping"
-                        >
-                          {GROUPING_OPTIONS.map((opt) => (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              aria-pressed={grouping === opt.value}
-                              className={`chart-granularity-btn ${grouping === opt.value ? "is-active" : ""}`}
-                              onClick={() => {
-                                if (grouping !== opt.value) {
-                                  haptic("light");
-                                  setGrouping(opt.value);
-                                }
-                              }}
-                            >
-                              {opt.label}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                    <div className="chart-sub-row">
-                      <span className="chart-meta">
-                        {metricUnit(selected)} · {timezone}
-                      </span>
-                      <button
-                        type="button"
-                        className="info-toggle"
-                        aria-expanded={showGoalsInfo}
-                        onClick={() => setShowGoalsInfo((v) => !v)}
-                      >
-                        <Info size={13} />
-                        <span>How goals work</span>
-                      </button>
-                    </div>
-                    {showGoalsInfo && (
-                      <div className="methodology-note">
-                        {selected.frequency[0].toUpperCase() +
-                          selected.frequency.slice(1)}{" "}
-                        goal
-                        {selected.goal !== null
-                          ? `: at least ${number(selected.goal)} ${metricUnit(selected)}`
-                          : " not set"}
-                        . Active multi-day ranges prorate additive daily goals
-                        to elapsed days so far (labeled &ldquo;to date&rdquo;)
-                        while also showing the full-period target. Completed
-                        periods always compare against the full period.{" "}
-                        {selected.aggregation === "percentage" &&
-                          "Percentage counts positive entries out of all logged entries."}
-                      </div>
-                    )}
-              {!selectedEntries.length ? (
-                <p className="tracker-no-data">
-                  No entries in this period. Log a measurement or choose another
-                  date.
-                </p>
-              ) : chart === "heatmap" ? (
-                <TrackerHeatmap
-                  heatmapMonths={heatmapMonths}
-                  maxValue={maxValue}
-                  chartUnit={chartUnit}
-                  showYear={showYear}
-                />
-              ) : chart === "timeline" ? (
-                <TrackerTimeline
-                  metric={selected}
-                  entries={selectedEntries}
-                  timezone={timezone}
-                  onEditEntry={handleEditEntry}
-                />
-              ) : (
-                <TrackerChart
-                  chart={chart}
-                  areaGradId={areaGradId}
-                  metricTitle={selected.title}
-                  metricUnitValue={selected.unit}
-                  chartUnit={chartUnit}
-                  series={series}
-                  scatterData={scatterData}
-                  distribution={distribution}
-                  grouping={grouping}
-                  showYear={showYear}
-                  chartGoal={chartGoal}
-                  chartYDomain={chartYDomain}
-                  chartYTicks={chartYTicks}
-                  isYesNo={Boolean(isYesNo)}
-                  isYesNoPercent={isYesNoPercent}
-                  isYesNoBinary={isYesNoBinary}
-                  goalLabelText={goalLabelText}
-                />
-              )}
-                  </div>
-
-                  {chart !== "timeline" && (
-                    <div className="section-card">
-                      <div className="entries-header">
-                        <h4 className="entries-title">Entries</h4>
-                        <span className="entries-count">
-                          {selectedEntries.length} in this period
-                        </span>
-                      </div>
-                      {selectedEntries.length > 0 ? (
-                        <div>
-                          {selectedEntries.slice(0, 50).map((e) => (
-                            <div className="entry-row" key={e.id}>
-                              <div style={{ minWidth: 0 }}>
-                                <div className="entry-time">
-                                  {entryTime(entryTimestamp(e), timezone)}
-                                </div>
-                                {(e.notes || e.end_at) && (
-                                  <div className="entry-note">
-                                    {e.notes ||
-                                      `Started ${entryTime(e.recorded_at, timezone)}`}
-                                  </div>
-                                )}
-                              </div>
-                              <div className="entry-right">
-                                <span className="entry-val">
-                                  {selected.type === "yes_no"
-                                    ? e.value
-                                      ? "Yes"
-                                      : "No"
-                                    : `${number(e.value)} ${selected.unit}`}
-                                </span>
-                                <button
-                                  type="button"
-                                  className="entry-edit-btn"
-                                  aria-label="Edit entry"
-                                  onClick={() =>
-                                    setEntryEditor({
-                                      metric: selected,
-                                      entry: e,
-                                    })
-                                  }
-                                >
-                                  <Pencil size={14} />
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                          {selectedEntries.length > 50 && (
-                            <p className="tracker-chart-note">
-                              Showing the latest 50 entries. Choose Timeline to
-                              see all entries, or narrow the date range.
-                            </p>
-                          )}
-                        </div>
-                      ) : (
-                        <p className="tracker-no-data">
-                          No entries in this period yet.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>,
-            document.body,
+          {detailOpen && selected && selectedStats && typeof document !== "undefined" && (
+            <TrackerDetailSheet
+              selected={selected}
+              selectedStats={selectedStats}
+              selectedEntries={selectedEntries}
+              detailClosing={detailClosing}
+              pinBusyId={pinBusyId}
+              range={range}
+              showYear={showYear}
+              today={today}
+              timezone={timezone}
+              isFutureRange={isFutureRange}
+              chart={chart}
+              grouping={grouping}
+              showGoalsInfo={showGoalsInfo}
+              areaGradId={areaGradId}
+              chartUnit={chartUnit}
+              series={series}
+              scatterData={scatterData}
+              distribution={distribution}
+              heatmapMonths={heatmapMonths}
+              maxValue={maxValue}
+              chartGoal={chartGoal}
+              chartYDomain={chartYDomain}
+              chartYTicks={chartYTicks}
+              isYesNo={Boolean(isYesNo)}
+              isYesNoPercent={isYesNoPercent}
+              isYesNoBinary={isYesNoBinary}
+              goalLabelText={goalLabelText}
+              onClose={closeDetail}
+              onTogglePin={(m) => void togglePin(m)}
+              onEditMetric={(m) => setEditor({ metric: m })}
+              onLogEntry={(m) => setEntryEditor({ metric: m, entry: null })}
+              onEditEntry={handleEditEntry}
+              onSetChart={setChart}
+              onSetGrouping={setGrouping}
+              onToggleGoalsInfo={() => setShowGoalsInfo((v) => !v)}
+            />
           )}
         </>
       )}
       {editor && (
         <MetricEditor
           key={editor.metric?.id || "new"}
-          metric={
-            metrics.find((m) => m.id === editor.metric?.id) || editor.metric
-          }
+          metric={metrics.find((m) => m.id === editor.metric?.id) || editor.metric}
           existingMetrics={metrics}
           hasEntries={editorHasEntries}
           preset={editor.preset}
@@ -1840,6 +2003,72 @@ export function TrackerPanel({
         />
       )}
     </section>
+  );
+}
+
+function MetricEditorDetails({
+  form,
+  detailsOpen,
+  onToggleDetails,
+  onFieldChange,
+}: {
+  form: MetricInput;
+  detailsOpen: boolean;
+  onToggleDetails: () => void;
+  onFieldChange: <K extends keyof MetricInput>(key: K, value: MetricInput[K]) => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className="ts-disclosure"
+        aria-expanded={detailsOpen}
+        onClick={onToggleDetails}
+      >
+        <Plus size={14} strokeWidth={2.2} aria-hidden="true" />
+        <span>
+          {detailsOpen ? "Hide category, tags & notes" : "Add category, tags & notes"}
+        </span>
+      </button>
+
+      {detailsOpen && (
+        <div className="ts-collapsible">
+          <label className="ts-field">
+            <span>Category / subject</span>
+            <input
+              className="ts-input"
+              maxLength={120}
+              value={form.category}
+              onChange={(e) => onFieldChange("category", e.target.value)}
+              placeholder="Health, study, finance…"
+            />
+          </label>
+          <label className="ts-field">
+            <span>
+              Tags <small className="ts-hint">comma separated</small>
+            </span>
+            <input
+              className="ts-input"
+              maxLength={500}
+              value={form.tags}
+              onChange={(e) => onFieldChange("tags", e.target.value)}
+              placeholder="morning, exam prep"
+            />
+          </label>
+          <label className="ts-field">
+            <span>Notes</span>
+            <textarea
+              className="ts-textarea"
+              rows={2}
+              maxLength={5000}
+              value={form.notes}
+              onChange={(e) => onFieldChange("notes", e.target.value)}
+              placeholder="What this measures, or how you want to use it"
+            />
+          </label>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1869,19 +2098,21 @@ function MetricEditor({
   const goalDraft = useRef(goal);
   const goalEdited = useRef(false);
   const committedUnit = useRef(form.unit);
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [deleting, setDeleting] = useState(false),
-    [closing, setClosing] = useState(false),
-    [detailsOpen, setDetailsOpen] = useState(
-      Boolean(metric?.category || metric?.tags || metric?.notes || preset?.category),
-    );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(
+    Boolean(metric?.category || metric?.tags || metric?.notes || preset?.category),
+  );
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     return () => {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, []);
+
   function requestClose() {
     if (closing || busy) return;
     setClosing(true);
@@ -1891,17 +2122,20 @@ function MetricEditor({
       onClose();
     }, MOTION_DURATION.exit);
   }
+
   function field<K extends keyof MetricInput>(key: K, value: MetricInput[K]) {
     const next = { ...formDraft.current, [key]: value };
     formDraft.current = next;
     setForm(next);
   }
+
   function configuration() {
     return {
       ...formDraft.current,
       goal: goalDraft.current.trim() === "" ? null : Number(goalDraft.current),
     };
   }
+
   function applyConfiguration(next: MetricInput) {
     const nextGoal = next.goal === null ? "" : String(next.goal);
     formDraft.current = next;
@@ -1911,52 +2145,44 @@ function MetricEditor({
     setForm(next);
     setGoal(nextGoal);
   }
+
+  function resolveCurrentUnitEdit() {
+    return resolveMetricUnitEdit(
+      { ...configuration(), unit: committedUnit.current },
+      formDraft.current.unit,
+      hasEntries,
+      goalEdited.current,
+    );
+  }
+
   function configure(update: Partial<MetricInput>) {
     try {
-      const current = resolveMetricUnitEdit(
-        { ...configuration(), unit: committedUnit.current },
-        formDraft.current.unit,
-        hasEntries,
-        goalEdited.current,
-      );
-      const next = resolveMetricUpdate(current, update, hasEntries).metric;
+      const next = resolveMetricUpdate(resolveCurrentUnitEdit(), update, hasEntries).metric;
       applyConfiguration(next);
       setError("");
     } catch (e) {
       setError((e as Error).message);
     }
   }
+
   function commitUnit() {
     try {
-      const next = resolveMetricUnitEdit(
-        { ...configuration(), unit: committedUnit.current },
-        formDraft.current.unit,
-        hasEntries,
-        goalEdited.current,
-      );
-      applyConfiguration(next);
+      applyConfiguration(resolveCurrentUnitEdit());
       setError("");
     } catch (e) {
       setError((e as Error).message);
     }
   }
+
   async function save(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const payload = parseMetric(
-        resolveMetricUnitEdit(
-          { ...configuration(), unit: committedUnit.current },
-          formDraft.current.unit,
-          hasEntries,
-          goalEdited.current,
-        ),
-      );
+      const payload = parseMetric(resolveCurrentUnitEdit());
       const normalizedTitle = payload.title.trim().toLowerCase();
       const duplicate = existingMetrics.find(
-        (m) =>
-          m.id !== metric?.id && m.title.trim().toLowerCase() === normalizedTitle,
+        (m) => m.id !== metric?.id && m.title.trim().toLowerCase() === normalizedTitle,
       );
       if (duplicate) {
         const msg = `A tracker named "${duplicate.title.trim()}" already exists.`;
@@ -1964,20 +2190,17 @@ function MetricEditor({
         toast.error(msg);
         return;
       }
-      await api(
-        metric ? `metrics/${metric.id}` : "metrics",
-        metric ? "PATCH" : "POST",
-        payload,
-      );
+      await api(metric ? `metrics/${metric.id}` : "metrics", metric ? "PATCH" : "POST", payload);
       applyConfiguration(payload);
       await onSaved(metric ? "Tracker updated" : "Tracker created");
       requestClose();
-    } catch (e) {
-      setError((e as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setBusy(false);
     }
   }
+
   async function remove() {
     setBusy(true);
     setError("");
@@ -1985,12 +2208,15 @@ function MetricEditor({
       await api(`metrics/${metric!.id}`, "DELETE");
       await onSaved("Tracker deleted");
       requestClose();
-    } catch (e) {
-      setError((e as Error).message);
+    } catch (err) {
+      setError((err as Error).message);
       setBusy(false);
     }
   }
+
   if (typeof document === "undefined") return null;
+  const resolvedUnit = metricUnit(form as Metric);
+
   return (
     <>
       {createPortal(
@@ -2056,233 +2282,164 @@ function MetricEditor({
                 </div>
               </div>
 
-          <div className="ts-field">
-            <span className="ts-field-lbl" id="ts-type-label">
-              Measurement type
-            </span>
-            <div
-              className="ts-type-grid"
-              role="group"
-              aria-labelledby="ts-type-label"
-            >
-              {METRIC_TYPES.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className="ts-type-pill"
-                  aria-pressed={form.type === t}
-                  onClick={() =>
-                    configure(changeMetricType(configuration(), t))
-                  }
-                >
-                  {typeLabels[t]}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="ts-field-row">
-            <label className="ts-field">
-              <span>Unit</span>
-              <input
-                className="ts-input"
-                maxLength={40}
-                value={form.unit}
-                onChange={(e) => field("unit", e.target.value)}
-                onBlur={commitUnit}
-                placeholder={
-                  form.type === "duration" || form.type === "time_interval"
-                    ? "min, hours, sec"
-                    : "ml, kg, pages…"
-                }
-              />
-            </label>
-            <label className="ts-field">
-              <span>
-                Goal{" "}
-                <small className="ts-hint">
-                  {metricUnit(form as Metric)
-                    ? `${metricUnit(form as Metric)}/${frequencyLabels[form.frequency]}`
-                    : "optional"}
-                </small>
-              </span>
-              <input
-                className="ts-input tabular"
-                type="number"
-                step="any"
-                min="0.000001"
-                value={goal}
-                onChange={(e) => {
-                  goalDraft.current = e.target.value;
-                  goalEdited.current = true;
-                  setGoal(e.target.value);
-                }}
-                placeholder="No goal"
-              />
-            </label>
-          </div>
-
-          <div className="ts-field-row">
-            <div className="ts-field">
-              <span>Goal frequency</span>
-              <SheetSelect
-                className="ts-select"
-                title="Goal frequency"
-                aria-label="Goal frequency"
-                value={form.frequency}
-                onChange={(val) =>
-                  field("frequency", val as Metric["frequency"])
-                }
-                options={[
-                  { value: "daily", label: "Daily" },
-                  { value: "weekly", label: "Weekly" },
-                  { value: "monthly", label: "Monthly" },
-                ]}
-              />
-            </div>
-            <div className="ts-field">
-              <span>Combine entries with</span>
-              <SheetSelect
-                className="ts-select"
-                title="Combine entries with"
-                aria-label="Combine entries with"
-                value={form.aggregation}
-                onChange={(val) =>
-                  configure({
-                    aggregation: val as Metric["aggregation"],
-                  })
-                }
-                options={AGGREGATIONS.map((a) => ({
-                  value: a,
-                  label: aggregationLabels[a],
-                }))}
-              />
-            </div>
-          </div>
-
-          <div className="pin-toggle-row" style={{ marginTop: 12 }}>
-            <div>
-              <span className="pin-toggle-title">
-                <Pin size={14} aria-hidden="true" />
-                Pin to Today
-              </span>
-              <p className="pin-toggle-desc">
-                Adds a shortcut on Today to open this logger.
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={Boolean(form.pinned)}
-              aria-label="Pin to Today"
-              className={`pin-switch ${form.pinned ? "is-on" : ""}`}
-              onClick={() => field("pinned", !form.pinned)}
-            >
-              <span className="pin-switch-thumb" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            className="ts-disclosure"
-            aria-expanded={detailsOpen}
-            onClick={() => setDetailsOpen((v) => !v)}
-          >
-            <Plus size={14} strokeWidth={2.2} aria-hidden="true" />
-            <span>
-              {detailsOpen
-                ? "Hide category, tags & notes"
-                : "Add category, tags & notes"}
-            </span>
-          </button>
-
-          {detailsOpen && (
-            <div className="ts-collapsible">
-              <label className="ts-field">
-                <span>Category / subject</span>
-                <input
-                  className="ts-input"
-                  maxLength={120}
-                  value={form.category}
-                  onChange={(e) => field("category", e.target.value)}
-                  placeholder="Health, study, finance…"
-                />
-              </label>
-              <label className="ts-field">
-                <span>
-                  Tags <small className="ts-hint">comma separated</small>
+              <div className="ts-field">
+                <span className="ts-field-lbl" id="ts-type-label">
+                  Measurement type
                 </span>
-                <input
-                  className="ts-input"
-                  maxLength={500}
-                  value={form.tags}
-                  onChange={(e) => field("tags", e.target.value)}
-                  placeholder="morning, exam prep"
-                />
-              </label>
-              <label className="ts-field">
-                <span>Notes</span>
-                <textarea
-                  className="ts-textarea"
-                  rows={2}
-                  maxLength={5000}
-                  value={form.notes}
-                  onChange={(e) => field("notes", e.target.value)}
-                  placeholder="What this measures, or how you want to use it"
-                />
-              </label>
-            </div>
-          )}
+                <div className="ts-type-grid" role="group" aria-labelledby="ts-type-label">
+                  {METRIC_TYPES.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className="ts-type-pill"
+                      aria-pressed={form.type === t}
+                      onClick={() => configure(changeMetricType(configuration(), t))}
+                    >
+                      {typeLabels[t]}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          {form.type === "time_interval" && (
-            <p className="ts-tz-note">
-              Time intervals use min, hours, or seconds and log start &amp; end
-              times.
-            </p>
-          )}
-          {metric && hasEntries && (
-            <p className="ts-tz-note">
-              Existing entries keep their measurement type. Compatible physical
-              units convert goals and history.
-            </p>
-          )}
-          {error && (
-            <p className="ts-error" role="alert">
-              {error}
-            </p>
-          )}
-          {deleting && (
-            <p className="ts-error">
-              This removes the tracker and all of its logged entries.
-            </p>
-          )}
-        </form>
+              <div className="ts-field-row">
+                <label className="ts-field">
+                  <span>Unit</span>
+                  <input
+                    className="ts-input"
+                    maxLength={40}
+                    value={form.unit}
+                    onChange={(e) => field("unit", e.target.value)}
+                    onBlur={commitUnit}
+                    placeholder={
+                      form.type === "duration" || form.type === "time_interval"
+                        ? "min, hours, sec"
+                        : "ml, kg, pages…"
+                    }
+                  />
+                </label>
+                <label className="ts-field">
+                  <span>
+                    Goal{" "}
+                    <small className="ts-hint">
+                      {resolvedUnit ? `${resolvedUnit}/${frequencyLabels[form.frequency]}` : "optional"}
+                    </small>
+                  </span>
+                  <input
+                    className="ts-input tabular"
+                    type="number"
+                    step="any"
+                    min="0.000001"
+                    value={goal}
+                    onChange={(e) => {
+                      goalDraft.current = e.target.value;
+                      goalEdited.current = true;
+                      setGoal(e.target.value);
+                    }}
+                    placeholder="No goal"
+                  />
+                </label>
+              </div>
 
-        <footer className="ts-footer">
-          {metric && (
-            <button
-              type="button"
-              className={`ts-btn-delete ${deleting ? "is-confirm" : ""}`}
-              disabled={busy}
-              onClick={() => (deleting ? remove() : setDeleting(true))}
-            >
-              <Trash2 size={15} />
-              <span>{deleting ? "Confirm" : "Delete"}</span>
-            </button>
-          )}
-          <button
-            type="submit"
-            form="ts-create-form"
-            className="ts-btn-primary"
-            disabled={busy}
-          >
-            {busy ? "Saving…" : metric ? "Save changes" : "Create tracker"}
-          </button>
-        </footer>
-      </div>
-    </div>,
-    document.body,
-  )}
+              <div className="ts-field-row">
+                <div className="ts-field">
+                  <span>Goal frequency</span>
+                  <SheetSelect
+                    className="ts-select"
+                    title="Goal frequency"
+                    aria-label="Goal frequency"
+                    value={form.frequency}
+                    onChange={(val) => field("frequency", val as Metric["frequency"])}
+                    options={[
+                      { value: "daily", label: "Daily" },
+                      { value: "weekly", label: "Weekly" },
+                      { value: "monthly", label: "Monthly" },
+                    ]}
+                  />
+                </div>
+                <div className="ts-field">
+                  <span>Combine entries with</span>
+                  <SheetSelect
+                    className="ts-select"
+                    title="Combine entries with"
+                    aria-label="Combine entries with"
+                    value={form.aggregation}
+                    onChange={(val) => configure({ aggregation: val as Metric["aggregation"] })}
+                    options={AGGREGATIONS.map((a) => ({ value: a, label: aggregationLabels[a] }))}
+                  />
+                </div>
+              </div>
+
+              <div className="pin-toggle-row" style={{ marginTop: 12 }}>
+                <div>
+                  <span className="pin-toggle-title">
+                    <Pin size={14} aria-hidden="true" />
+                    Pin to Today
+                  </span>
+                  <p className="pin-toggle-desc">
+                    Adds a shortcut on Today to open this logger.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(form.pinned)}
+                  aria-label="Pin to Today"
+                  className={`pin-switch ${form.pinned ? "is-on" : ""}`}
+                  onClick={() => field("pinned", !form.pinned)}
+                >
+                  <span className="pin-switch-thumb" />
+                </button>
+              </div>
+
+              <MetricEditorDetails
+                form={form}
+                detailsOpen={detailsOpen}
+                onToggleDetails={() => setDetailsOpen((v) => !v)}
+                onFieldChange={field}
+              />
+
+              {form.type === "time_interval" && (
+                <p className="ts-tz-note">
+                  Time intervals use min, hours, or seconds and log start &amp; end times.
+                </p>
+              )}
+              {metric && hasEntries && (
+                <p className="ts-tz-note">
+                  Existing entries keep their measurement type. Compatible physical units convert goals and history.
+                </p>
+              )}
+              {error && (
+                <p className="ts-error" role="alert">
+                  {error}
+                </p>
+              )}
+              {deleting && (
+                <p className="ts-error">
+                  This removes the tracker and all of its logged entries.
+                </p>
+              )}
+            </form>
+
+            <footer className="ts-footer">
+              {metric && (
+                <button
+                  type="button"
+                  className={`ts-btn-delete ${deleting ? "is-confirm" : ""}`}
+                  disabled={busy}
+                  onClick={() => (deleting ? void remove() : setDeleting(true))}
+                >
+                  <Trash2 size={15} />
+                  <span>{deleting ? "Confirm" : "Delete"}</span>
+                </button>
+              )}
+              <button type="submit" form="ts-create-form" className="ts-btn-primary" disabled={busy}>
+                {busy ? "Saving…" : metric ? "Save changes" : "Create tracker"}
+              </button>
+            </footer>
+          </div>
+        </div>,
+        document.body,
+      )}
       {iconPickerOpen && (
         <TrackerIconPicker
           value={form.icon || ""}

@@ -36,6 +36,22 @@ final class AssistantValidation {
         return result(raw, TimeZone.getDefault().getID());
     }
 
+    private static JSONArray parseRecallIds(JSONObject raw) throws Exception {
+        JSONArray recall = new JSONArray();
+        if (!raw.has("recall") || raw.isNull("recall")) return recall;
+        if (!(raw.opt("recall") instanceof JSONArray)) throw new Exception("recall must be an array");
+        JSONArray values = raw.getJSONArray("recall");
+        if (values.length() > 10) throw new Exception("Too many memory requests");
+        for (int i = 0; i < values.length(); i++) {
+            Object value = values.get(i);
+            if (!(value instanceof String) || ((String) value).trim().isEmpty() || ((String) value).length() > 100) {
+                throw new Exception("Invalid memory id");
+            }
+            recall.put(((String) value).trim());
+        }
+        return recall;
+    }
+
     static JSONObject result(JSONObject raw, String timezone) throws Exception {
         try {
             keys(raw, "reply", "actions", "recall");
@@ -48,28 +64,19 @@ final class AssistantValidation {
                     ? raw.getJSONArray("actions")
                     : new JSONArray();
             normalized.put("actions", actions(rawActions, timezone));
-            JSONArray recall = new JSONArray();
-            if (raw.has("recall") && !raw.isNull("recall")) {
-                if (!(raw.opt("recall") instanceof JSONArray)) throw new Exception("recall must be an array");
-                JSONArray values = raw.getJSONArray("recall");
-                if (values.length() > 10) throw new Exception("Too many memory requests");
-                for (int i = 0; i < values.length(); i++) {
-                    Object value = values.get(i);
-                    if (!(value instanceof String) || ((String) value).trim().isEmpty() || ((String) value).length() > 100)
-                        throw new Exception("Invalid memory id");
-                    recall.put(((String) value).trim());
-                }
-            }
+            JSONArray recall = parseRecallIds(raw);
             JSONArray finalActions = normalized.getJSONArray("actions");
             if (normalized.getString("reply").trim().isEmpty() && recall.length() == 0) {
                 if (finalActions.length() > 0) {
-                    normalized.put("reply", "Prepared " + finalActions.length() + (finalActions.length() == 1 ? " change" : " changes") + " for review.");
+                    normalized.put("reply", "Prepared " + finalActions.length()
+                            + (finalActions.length() == 1 ? " change" : " changes") + " for review.");
                 } else {
                     throw new Exception("A reply is required");
                 }
             }
-            if (recall.length() > 0 && finalActions.length() > 0)
+            if (recall.length() > 0 && finalActions.length() > 0) {
                 throw new Exception("Finish memory recall before proposing changes");
+            }
             normalized.put("recall", recall);
             return normalized;
         } catch (PlanValidationException already) {
@@ -138,23 +145,77 @@ final class AssistantValidation {
         // Normalize common weak-LLM action type aliases
         String type = action.optString("type", "").trim().toLowerCase(java.util.Locale.US);
         switch (type) {
-            case "create_task": case "add_task": case "new_task": type = "task"; break;
-            case "update_task": case "edit_task": case "reschedule_task": case "complete_task": type = "task_update"; break;
-            case "delete_task": case "remove_task": type = "task_delete"; break;
-            case "create_journal": case "add_journal": type = "journal"; break;
-            case "update_journal": case "edit_journal": type = "journal_update"; break;
-            case "delete_journal": case "remove_journal": type = "journal_delete"; break;
-            case "update_profile": type = "profile"; break;
-            case "create_metric": case "add_metric": case "create_tracker": case "add_tracker": type = "metric"; break;
-            case "update_metric": case "update_tracker": type = "metric_update"; break;
-            case "delete_metric": case "delete_tracker": type = "metric_delete"; break;
-            case "log_metric": case "log_tracker": case "add_metric_entry": case "create_metric_entry": type = "metric_entry"; break;
-            case "update_metric_entry": type = "metric_entry_update"; break;
-            case "delete_metric_entry": type = "metric_entry_delete"; break;
-            case "create_memory": case "add_memory": case "save_memory": type = "memory"; break;
-            case "update_memory": case "edit_memory": type = "memory_update"; break;
-            case "delete_memory": case "remove_memory": type = "memory_delete"; break;
-            default: break;
+            case "create_task":
+            case "add_task":
+            case "new_task":
+                type = "task";
+                break;
+            case "update_task":
+            case "edit_task":
+            case "reschedule_task":
+            case "complete_task":
+                type = "task_update";
+                break;
+            case "delete_task":
+            case "remove_task":
+                type = "task_delete";
+                break;
+            case "create_journal":
+            case "add_journal":
+                type = "journal";
+                break;
+            case "update_journal":
+            case "edit_journal":
+                type = "journal_update";
+                break;
+            case "delete_journal":
+            case "remove_journal":
+                type = "journal_delete";
+                break;
+            case "update_profile":
+                type = "profile";
+                break;
+            case "create_metric":
+            case "add_metric":
+            case "create_tracker":
+            case "add_tracker":
+                type = "metric";
+                break;
+            case "update_metric":
+            case "update_tracker":
+                type = "metric_update";
+                break;
+            case "delete_metric":
+            case "delete_tracker":
+                type = "metric_delete";
+                break;
+            case "log_metric":
+            case "log_tracker":
+            case "add_metric_entry":
+            case "create_metric_entry":
+                type = "metric_entry";
+                break;
+            case "update_metric_entry":
+                type = "metric_entry_update";
+                break;
+            case "delete_metric_entry":
+                type = "metric_entry_delete";
+                break;
+            case "create_memory":
+            case "add_memory":
+            case "save_memory":
+                type = "memory";
+                break;
+            case "update_memory":
+            case "edit_memory":
+                type = "memory_update";
+                break;
+            case "delete_memory":
+            case "remove_memory":
+                type = "memory_delete";
+                break;
+            default:
+                break;
         }
         if (!type.isEmpty()) action.put("type", type);
     }
@@ -369,7 +430,12 @@ final class AssistantValidation {
     }
 
     private static void string(JSONObject value, String field, int max, boolean required, boolean nonempty) throws Exception {
-        if (!value.has(field)) { if (required) throw new Exception(field + " is required"); return; }
+        if (!value.has(field)) {
+            if (required) {
+                throw new Exception(field + " is required");
+            }
+            return;
+        }
         Object raw = value.get(field);
         if (!(raw instanceof String)) throw new Exception(field + " must be text");
         String text = (String) raw;
@@ -423,7 +489,12 @@ final class AssistantValidation {
     }
 
     private static void date(JSONObject value, String field, boolean required, boolean nullable, String timezone) throws Exception {
-        if (!value.has(field)) { if (required) throw new Exception(field + " is required"); return; }
+        if (!value.has(field)) {
+            if (required) {
+                throw new Exception(field + " is required");
+            }
+            return;
+        }
         if (nullable && value.isNull(field)) return;
         string(value, field, 64, true, true);
         String normalized = AssistantTime.normalizeFlexibleTimestamp(value.getString(field), timezone);

@@ -365,6 +365,100 @@ export function TrackerIcon({
   return <Activity size={size} />;
 }
 
+function groupByIconCategory<T extends { category: string }>(
+  items: T[],
+  normalizedQuery: string,
+  searchableText: (item: T) => string,
+) {
+  const matches = normalizedQuery
+    ? items.filter((item) => searchableText(item).toLowerCase().includes(normalizedQuery))
+    : items;
+  return ICON_CATEGORIES.map((category) => ({
+    category,
+    items: matches.filter((m) => m.category === category),
+  })).filter((g) => g.items.length > 0);
+}
+
+function PickerIconGroups({
+  groups,
+  value,
+  onPick,
+}: {
+  groups: Array<{ category: string; items: IconDef[] }>;
+  value: string;
+  onPick: (token: string) => void;
+}) {
+  if (!groups.length) return <p className="ip-empty">No matching icons found.</p>;
+  return (
+    <>
+      {groups.map((group) => (
+        <div className="ip-group" key={group.category}>
+          <div className="ip-group-label">{group.category}</div>
+          <div className="ip-grid">
+            {group.items.map((item) => {
+              const Icon = item.component;
+              const active = value === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`ip-item ${active ? "is-selected" : ""}`}
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-pressed={active}
+                  onClick={() => onPick(item.id)}
+                >
+                  <Icon size={20} strokeWidth={1.9} />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function PickerEmojiGroups({
+  groups,
+  value,
+  onPick,
+}: {
+  groups: Array<{ category: string; items: EmojiDef[] }>;
+  value: string;
+  onPick: (token: string) => void;
+}) {
+  if (!groups.length) return <p className="ip-empty">No matching emoji found.</p>;
+  return (
+    <>
+      {groups.map((group) => (
+        <div className="ip-group" key={group.category}>
+          <div className="ip-group-label">{group.category}</div>
+          <div className="ip-grid">
+            {group.items.map((item) => {
+              const token = `emoji:${item.emoji}`;
+              const active = value === token;
+              return (
+                <button
+                  key={item.emoji}
+                  type="button"
+                  className={`ip-item ip-emoji-item ${active ? "is-selected" : ""}`}
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-pressed={active}
+                  onClick={() => onPick(token)}
+                >
+                  <span aria-hidden="true">{item.emoji}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function TrackerIconPicker({
   value,
   onSelect,
@@ -379,38 +473,34 @@ export function TrackerIconPicker({
   );
   const [query, setQuery] = useState("");
   const vp = useVisualViewport();
-
   const normalizedQuery = query.trim().toLowerCase();
 
-  const groupedIcons = useMemo(() => {
-    const matches = ICON_DEFS.filter((item) =>
-      !normalizedQuery
-        ? true
-        : `${item.label} ${item.id} ${item.category} ${item.keywords}`
-            .toLowerCase()
-            .includes(normalizedQuery),
-    );
-    return ICON_CATEGORIES.map((cat) => ({
-      category: cat,
-      items: matches.filter((m) => m.category === cat),
-    })).filter((g) => g.items.length > 0);
-  }, [normalizedQuery]);
+  const groupedIcons = useMemo(
+    () =>
+      groupByIconCategory(
+        ICON_DEFS,
+        normalizedQuery,
+        (item) => `${item.label} ${item.id} ${item.category} ${item.keywords}`,
+      ),
+    [normalizedQuery],
+  );
 
-  const groupedEmojis = useMemo(() => {
-    const matches = EMOJI_DEFS.filter((item) =>
-      !normalizedQuery
-        ? true
-        : `${item.label} ${item.category} ${item.keywords}`
-            .toLowerCase()
-            .includes(normalizedQuery),
-    );
-    return ICON_CATEGORIES.map((cat) => ({
-      category: cat,
-      items: matches.filter((m) => m.category === cat),
-    })).filter((g) => g.items.length > 0);
-  }, [normalizedQuery]);
+  const groupedEmojis = useMemo(
+    () =>
+      groupByIconCategory(
+        EMOJI_DEFS,
+        normalizedQuery,
+        (item) => `${item.label} ${item.category} ${item.keywords}`,
+      ),
+    [normalizedQuery],
+  );
 
   if (typeof document === "undefined") return null;
+
+  const pickAndClose = (token: string) => {
+    onSelect(token);
+    onClose();
+  };
 
   return createPortal(
     <div
@@ -427,34 +517,25 @@ export function TrackerIconPicker({
       <div className="ip-sheet">
         <div className="ip-header">
           <div className="ip-tabs" role="tablist" aria-label="Icon style">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "icons"}
-              className={`ip-tab ${tab === "icons" ? "is-active" : ""}`}
-              onClick={() => setTab("icons")}
-            >
-              Icons
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "emoji"}
-              className={`ip-tab ${tab === "emoji" ? "is-active" : ""}`}
-              onClick={() => setTab("emoji")}
-            >
-              Emoji
-            </button>
+            {(["icons", "emoji"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                role="tab"
+                aria-selected={tab === t}
+                className={`ip-tab ${tab === t ? "is-active" : ""}`}
+                onClick={() => setTab(t)}
+              >
+                {t === "icons" ? "Icons" : "Emoji"}
+              </button>
+            ))}
           </div>
           <div className="ip-header-actions">
             {value && (
               <button
                 type="button"
                 className="ip-reset-btn"
-                onClick={() => {
-                  onSelect("");
-                  onClose();
-                }}
+                onClick={() => pickAndClose("")}
               >
                 Auto
               </button>
@@ -496,67 +577,9 @@ export function TrackerIconPicker({
 
         <div className="ip-body">
           {tab === "icons" ? (
-            groupedIcons.length ? (
-              groupedIcons.map((group) => (
-                <div className="ip-group" key={group.category}>
-                  <div className="ip-group-label">{group.category}</div>
-                  <div className="ip-grid">
-                    {group.items.map((item) => {
-                      const Icon = item.component;
-                      const active = value === item.id;
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className={`ip-item ${active ? "is-selected" : ""}`}
-                          title={item.label}
-                          aria-label={item.label}
-                          aria-pressed={active}
-                          onClick={() => {
-                            onSelect(item.id);
-                            onClose();
-                          }}
-                        >
-                          <Icon size={20} strokeWidth={1.9} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))
-            ) : (
-              <p className="ip-empty">No matching icons found.</p>
-            )
-          ) : groupedEmojis.length ? (
-            groupedEmojis.map((group) => (
-              <div className="ip-group" key={group.category}>
-                <div className="ip-group-label">{group.category}</div>
-                <div className="ip-grid">
-                  {group.items.map((item) => {
-                    const token = `emoji:${item.emoji}`;
-                    const active = value === token;
-                    return (
-                      <button
-                        key={item.emoji}
-                        type="button"
-                        className={`ip-item ip-emoji-item ${active ? "is-selected" : ""}`}
-                        title={item.label}
-                        aria-label={item.label}
-                        aria-pressed={active}
-                        onClick={() => {
-                          onSelect(token);
-                          onClose();
-                        }}
-                      >
-                        <span aria-hidden="true">{item.emoji}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))
+            <PickerIconGroups groups={groupedIcons} value={value} onPick={pickAndClose} />
           ) : (
-            <p className="ip-empty">No matching emoji found.</p>
+            <PickerEmojiGroups groups={groupedEmojis} value={value} onPick={pickAndClose} />
           )}
         </div>
       </div>

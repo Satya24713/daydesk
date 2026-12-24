@@ -126,6 +126,22 @@ export function reconfiguredEntryValue(
 }
 
 /** Keep goals in the same dimension as the selected measurement and combination. */
+function resolveUpdatedGoal(
+  current: MetricInput,
+  next: MetricInput,
+  typeChanged: boolean,
+  unitChanged: boolean,
+  scales: [number, number] | null,
+): number | null {
+  if (typeChanged || next.aggregation !== current.aggregation) {
+    return next.type === "yes_no" && next.aggregation === "percentage" ? 100 : null;
+  }
+  if (!unitChanged || !usesValueUnit(next.aggregation)) return next.goal;
+  if (current.goal === null || scales === null) return null;
+  if (scales[0] === scales[1]) return current.goal;
+  return Number(((current.goal * scales[0]) / scales[1]).toPrecision(12));
+}
+
 export function resolveMetricUpdate(
   current: MetricInput,
   update: Partial<MetricInput>,
@@ -145,18 +161,7 @@ export function resolveMetricUpdate(
       "These units cannot be converted for existing entries. Create a new tracker or remove its entries before changing the unit.",
     );
   if (!Object.hasOwn(update, "goal")) {
-    if (typeChanged || next.aggregation !== current.aggregation)
-      next.goal =
-        next.type === "yes_no" && next.aggregation === "percentage"
-          ? 100
-          : null;
-    else if (unitChanged && usesValueUnit(next.aggregation))
-      next.goal =
-        current.goal === null || scales === null
-          ? null
-          : scales[0] === scales[1]
-            ? current.goal
-            : Number(((current.goal * scales[0]) / scales[1]).toPrecision(12));
+    next.goal = resolveUpdatedGoal(current, next, typeChanged, unitChanged, scales);
   }
   return { metric: next, entryFactor: typeChanged ? null : factor };
 }

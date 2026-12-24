@@ -18,6 +18,43 @@ public class TaskReminderReceiver extends BroadcastReceiver {
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
 
+    private static void handleTaskDue(
+            Context appContext,
+            DatabaseHelper dbHelper,
+            String taskId,
+            String fallbackTitle,
+            String fallbackTag
+    ) {
+        if (!NotificationHelper.isTaskRemindersEnabled(appContext)) return;
+        JSONObject task = dbHelper.getTaskById(taskId);
+        if (task == null || task.optInt("done", 0) == 1 || task.optBoolean("done", false)) return;
+        if (task.isNull("due_at")) return;
+        String dueAt = task.optString("due_at", "").trim();
+        if (dueAt.isEmpty()) return;
+        long dueMillis = WidgetUpdater.parseUtcMillis(dueAt);
+        if (dueMillis <= 0L || dueMillis > System.currentTimeMillis() + 60_000L) return;
+        String title = task.optString("title", fallbackTitle);
+        String tag = task.optString("tag", fallbackTag);
+        String subtitle = (tag != null && !tag.trim().isEmpty())
+                ? "Due now · " + tag.trim()
+                : "Due now in Daydesk";
+        NotificationHelper.showTaskReminder(appContext, taskId, title, subtitle);
+    }
+
+    private static void handleCompleteFromNotif(
+            Context appContext,
+            DatabaseHelper dbHelper,
+            String taskId
+    ) {
+        try {
+            dbHelper.updateTask(taskId, new JSONObject().put("done", true));
+        } catch (Exception ignored) { }
+        AlarmScheduler.cancelTaskReminder(appContext, taskId);
+        NotificationHelper.cancelTaskNotification(appContext, taskId);
+        WidgetUpdater.markMutated(appContext);
+        WidgetUpdater.refreshAll(appContext);
+    }
+
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) return;
@@ -33,28 +70,9 @@ public class TaskReminderReceiver extends BroadcastReceiver {
             DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
             try {
                 if (ACTION_TASK_DUE.equals(action)) {
-                    if (!NotificationHelper.isTaskRemindersEnabled(appContext)) return;
-                    JSONObject task = dbHelper.getTaskById(taskId);
-                    if (task == null || task.optInt("done", 0) == 1 || task.optBoolean("done", false)) return;
-                    if (task.isNull("due_at")) return;
-                    String dueAt = task.optString("due_at", "").trim();
-                    if (dueAt.isEmpty()) return;
-                    long dueMillis = WidgetUpdater.parseUtcMillis(dueAt);
-                    if (dueMillis <= 0L || dueMillis > System.currentTimeMillis() + 60_000L) return;
-                    String title = task.optString("title", fallbackTitle);
-                    String tag = task.optString("tag", fallbackTag);
-                    String subtitle = (tag != null && !tag.trim().isEmpty())
-                            ? "Due now · " + tag.trim()
-                            : "Due now in Daydesk";
-                    NotificationHelper.showTaskReminder(appContext, taskId, title, subtitle);
+                    handleTaskDue(appContext, dbHelper, taskId, fallbackTitle, fallbackTag);
                 } else if (ACTION_COMPLETE_TASK_FROM_NOTIF.equals(action)) {
-                    try {
-                        dbHelper.updateTask(taskId, new JSONObject().put("done", true));
-                    } catch (Exception ignored) { }
-                    AlarmScheduler.cancelTaskReminder(appContext, taskId);
-                    NotificationHelper.cancelTaskNotification(appContext, taskId);
-                    WidgetUpdater.markMutated(appContext);
-                    WidgetUpdater.refreshAll(appContext);
+                    handleCompleteFromNotif(appContext, dbHelper, taskId);
                 }
             } finally {
                 pendingResult.finish();

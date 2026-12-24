@@ -279,14 +279,29 @@ public final class AlarmScheduler {
     private static void addDayToken(Set<Integer> set, String rawToken) {
         if (rawToken == null) return;
         switch (rawToken.trim().toLowerCase(Locale.US)) {
-            case "sun": set.add(Calendar.SUNDAY); break;
-            case "mon": set.add(Calendar.MONDAY); break;
-            case "tue": set.add(Calendar.TUESDAY); break;
-            case "wed": set.add(Calendar.WEDNESDAY); break;
-            case "thu": set.add(Calendar.THURSDAY); break;
-            case "fri": set.add(Calendar.FRIDAY); break;
-            case "sat": set.add(Calendar.SATURDAY); break;
-            default: break;
+            case "sun":
+                set.add(Calendar.SUNDAY);
+                break;
+            case "mon":
+                set.add(Calendar.MONDAY);
+                break;
+            case "tue":
+                set.add(Calendar.TUESDAY);
+                break;
+            case "wed":
+                set.add(Calendar.WEDNESDAY);
+                break;
+            case "thu":
+                set.add(Calendar.THURSDAY);
+                break;
+            case "fri":
+                set.add(Calendar.FRIDAY);
+                break;
+            case "sat":
+                set.add(Calendar.SATURDAY);
+                break;
+            default:
+                break;
         }
     }
 

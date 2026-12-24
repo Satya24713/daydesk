@@ -191,6 +191,353 @@ function ToggleSwitch({
   );
 }
 
+function AutomationNotificationsCard({
+  notif,
+  onRequestPermission,
+  onToggle,
+}: {
+  notif: NotificationSettings;
+  onRequestPermission: () => void;
+  onToggle: (key: "taskRemindersEnabled" | "aiNotificationsEnabled") => void;
+}) {
+  return (
+    <section className="auto-card" aria-label="Notification preferences">
+      {!notif.hasPermission && (
+        <div className="auto-perm-bar" role="status">
+          <div className="auto-perm-copy">
+            <BellOff size={15} aria-hidden="true" />
+            <span>Notifications are off</span>
+          </div>
+          <button
+            type="button"
+            className="auto-pill-btn auto-pill-btn-dark"
+            onClick={onRequestPermission}
+          >
+            Enable
+          </button>
+        </div>
+      )}
+
+      {notif.hasPermission && !notif.canExactAlarms && (
+        <p className="auto-exact-hint">
+          <AlertCircle size={13} aria-hidden="true" />
+          <span>
+            Exact timing needs <em>Alarms &amp; reminders</em> enabled in Android settings.
+          </span>
+        </p>
+      )}
+
+      <div className="auto-notif-row">
+        <div className="auto-notif-text">
+          <span className="auto-row-title">Task due reminders</span>
+          <span className="auto-row-sub">
+            Notify at scheduled task times with 1-tap Mark Done
+          </span>
+        </div>
+        <ToggleSwitch
+          checked={notif.taskRemindersEnabled}
+          label="Task due reminders"
+          onChange={() => onToggle("taskRemindersEnabled")}
+        />
+      </div>
+
+      <div className="auto-divider" />
+
+      <div className="auto-notif-row">
+        <div className="auto-notif-text">
+          <span className="auto-row-title">AI reply notifications</span>
+          <span className="auto-row-sub">
+            Notify when automations or background replies finish
+          </span>
+        </div>
+        <ToggleSwitch
+          checked={notif.aiNotificationsEnabled}
+          label="AI reply notifications"
+          onChange={() => onToggle("aiNotificationsEnabled")}
+        />
+      </div>
+    </section>
+  );
+}
+
+function AutomationItemCard({
+  item,
+  isRunning,
+  memoryMap,
+  onToggleEnabled,
+  onEdit,
+  onRunNow,
+}: {
+  item: AutomationItem;
+  isRunning: boolean;
+  memoryMap: Map<string, Memory>;
+  onToggleEnabled: (item: AutomationItem) => void;
+  onEdit: (item: AutomationItem) => void;
+  onRunNow: (item: AutomationItem) => void;
+}) {
+  const lastRunLabel = formatLastRun(item.last_run_at);
+  const attachedMemories = item.memory_ids
+    .map((id) => memoryMap.get(id))
+    .filter((m): m is Memory => Boolean(m));
+
+  return (
+    <article className={`auto-card auto-item-card ${!item.enabled ? "is-paused" : ""}`}>
+      <div className="auto-item-top">
+        <h4 className="auto-item-name">{item.name}</h4>
+        <ToggleSwitch
+          checked={item.enabled}
+          label={`Toggle ${item.name}`}
+          onChange={() => onToggleEnabled(item)}
+        />
+      </div>
+
+      <div className="auto-pill-row">
+        <span className="auto-meta-pill auto-meta-time tabular">
+          <Clock size={11.5} aria-hidden="true" />
+          {formatTime12h(item.time_hhmm)}
+        </span>
+        <span className="auto-meta-pill">{formatCadence(item.days)}</span>
+        {item.include_tasks && <span className="auto-ctx-pill">Tasks</span>}
+        {item.include_trackers && <span className="auto-ctx-pill">Trackers</span>}
+        {item.include_journal && <span className="auto-ctx-pill">Journal</span>}
+        {attachedMemories.map((mem) => (
+          <span key={mem.id} className="auto-ctx-pill auto-ctx-memory">
+            <FileText size={10.5} aria-hidden="true" />
+            <span className="truncate max-w-[140px]">{mem.filename || mem.title}</span>
+          </span>
+        ))}
+      </div>
+
+      <p className="auto-prompt-preview">{item.prompt}</p>
+
+      <div className="auto-item-footer">
+        <span className="auto-last-run tabular">
+          {lastRunLabel ? `Last run ${lastRunLabel}` : ""}
+        </span>
+        <div className="auto-item-actions">
+          <button
+            type="button"
+            className="auto-pill-btn auto-pill-btn-subtle"
+            onClick={() => onEdit(item)}
+          >
+            <Pencil size={12} aria-hidden="true" />
+            <span>Edit</span>
+          </button>
+          <button
+            type="button"
+            className="auto-pill-btn auto-pill-btn-run"
+            disabled={isRunning}
+            onClick={() => onRunNow(item)}
+          >
+            <Play size={11.5} aria-hidden="true" />
+            <span>{isRunning ? "Running…" : "Run now"}</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function AutomationEditorSheet({
+  open,
+  draft,
+  setDraft,
+  memories,
+  saving,
+  confirmDelete,
+  formError,
+  onClose,
+  onToggleDay,
+  onToggleMemory,
+  onSave,
+  onDelete,
+}: {
+  open: boolean;
+  draft: AutomationDraft;
+  setDraft: React.Dispatch<React.SetStateAction<AutomationDraft>>;
+  memories: Memory[];
+  saving: boolean;
+  confirmDelete: boolean;
+  formError: string;
+  onClose: () => void;
+  onToggleDay: (dayKey: string) => void;
+  onToggleMemory: (memoryId: string) => void;
+  onSave: () => void;
+  onDelete: () => void;
+}) {
+  return (
+    <BottomSheet
+      open={open}
+      title={draft.id ? "Edit automation" : "New automation"}
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+    >
+      <div className="auto-sheet-body">
+        <div className="auto-field">
+          <label className="auto-label" htmlFor="autoNameInput">
+            Name
+          </label>
+          <input
+            id="autoNameInput"
+            type="text"
+            className="auto-input"
+            maxLength={120}
+            value={draft.name}
+            onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+            placeholder="Morning Briefing, Evening Wind-down…"
+          />
+        </div>
+
+        <div className="auto-field">
+          <span className="auto-label">Time</span>
+          <div className="auto-wheel-wrap">
+            <div aria-hidden="true" className="auto-wheel-band" />
+            <div className="auto-wheel-cols">
+              <WheelColumn
+                items={HOUR_ITEMS}
+                selectedValue={draft.hour12}
+                ariaLabel="Hour"
+                onSelect={(hour12) => setDraft((prev) => ({ ...prev, hour12 }))}
+              />
+              <span className="auto-wheel-colon" aria-hidden="true">:</span>
+              <WheelColumn
+                items={MINUTE_ITEMS}
+                selectedValue={draft.minute}
+                ariaLabel="Minute"
+                onSelect={(minute) => setDraft((prev) => ({ ...prev, minute }))}
+              />
+              <WheelColumn
+                items={PERIOD_ITEMS}
+                selectedValue={draft.period}
+                ariaLabel="AM or PM"
+                onSelect={(period) => setDraft((prev) => ({ ...prev, period }))}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="auto-field">
+          <span className="auto-label">Repeat days</span>
+          <div className="auto-days-row" role="group" aria-label="Repeat days">
+            {DAY_DEFS.map((day) => {
+              const active = draft.days.includes(day.key);
+              return (
+                <button
+                  key={day.key}
+                  type="button"
+                  aria-label={day.label}
+                  aria-pressed={active}
+                  onClick={() => onToggleDay(day.key)}
+                  className={`auto-day-chip ${active ? "is-active" : ""}`}
+                >
+                  {day.short}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="auto-field">
+          <span className="auto-label">Context &amp; Files</span>
+          <div className="auto-chip-group">
+            {(
+              [
+                ["include_tasks", "Today's Tasks"],
+                ["include_trackers", "Trackers"],
+                ["include_journal", "Recent Journal"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={draft[key]}
+                onClick={() => {
+                  haptic("selection");
+                  setDraft((prev) => ({ ...prev, [key]: !prev[key] }));
+                }}
+                className={`auto-select-pill ${draft[key] ? "is-active" : ""}`}
+              >
+                {draft[key] && <Check size={12.5} strokeWidth={2.6} aria-hidden="true" />}
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          {memories.length > 0 && (
+            <div className="auto-memories-block">
+              <span className="auto-sublabel">Memory files</span>
+              <div className="auto-chip-group">
+                {memories.map((mem) => {
+                  const active = draft.memory_ids.includes(mem.id);
+                  return (
+                    <button
+                      key={mem.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onToggleMemory(mem.id)}
+                      className={`auto-select-pill auto-memory-pill ${active ? "is-active" : ""}`}
+                    >
+                      {active ? (
+                        <Check size={12} strokeWidth={2.6} aria-hidden="true" />
+                      ) : (
+                        <FileText size={11.5} aria-hidden="true" />
+                      )}
+                      <span className="truncate max-w-[190px]">
+                        {mem.filename || mem.title}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="auto-field">
+          <label className="auto-label" htmlFor="autoPromptInput">
+            Prompt
+          </label>
+          <textarea
+            id="autoPromptInput"
+            rows={4}
+            maxLength={4000}
+            className="auto-textarea"
+            value={draft.prompt}
+            onChange={(e) => setDraft((prev) => ({ ...prev, prompt: e.target.value }))}
+            placeholder="Summarize my top priorities for today and flag any schedule conflicts."
+          />
+        </div>
+
+        {formError && (
+          <p role="alert" className="st-feedback error">
+            {formError}
+          </p>
+        )}
+      </div>
+
+      <div className="auto-sheet-footer">
+        {draft.id ? (
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onDelete}
+            className={`auto-delete-btn ${confirmDelete ? "is-confirm" : ""}`}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            <span>{confirmDelete ? "Confirm delete" : "Delete"}</span>
+          </button>
+        ) : (
+          <span />
+        )}
+        <button type="button" disabled={saving} onClick={onSave} className="auto-save-btn">
+          {saving ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </BottomSheet>
+  );
+}
+
 export function AutomationsSettings({
   memories,
   initialAutomations = null,
@@ -205,7 +552,6 @@ export function AutomationsSettings({
   onNotifSettingsLoaded?: (settings: NotificationSettings) => void;
 }) {
   const isNative = hasNativeBridge();
-
   const [automations, setAutomations] = useState<AutomationItem[]>(
     () => initialAutomations ?? getCachedAutomations() ?? [],
   );
@@ -223,10 +569,7 @@ export function AutomationsSettings({
   const [formError, setFormError] = useState("");
   const runTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-  const memoryMap = useMemo(
-    () => new Map(memories.map((m) => [m.id, m])),
-    [memories],
-  );
+  const memoryMap = useMemo(() => new Map(memories.map((m) => [m.id, m])), [memories]);
 
   const loadNotificationSettings = useCallback(async () => {
     if (!hasNativeBridge()) return;
@@ -264,23 +607,20 @@ export function AutomationsSettings({
   useEffect(() => {
     if (!isNative) return;
     const initTimer = window.setTimeout(() => {
-      loadNotificationSettings();
-      loadAutomations();
+      void loadNotificationSettings();
+      void loadAutomations();
     }, 0);
-
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {
-        loadNotificationSettings();
-        loadAutomations();
+        void loadNotificationSettings();
+        void loadAutomations();
       }
     };
     const onRefresh = () => {
-      loadAutomations();
-      loadNotificationSettings();
+      void loadAutomations();
+      void loadNotificationSettings();
     };
-    const onPermissionResult = () => {
-      loadNotificationSettings();
-    };
+    const onPermissionResult = () => void loadNotificationSettings();
     window.addEventListener("focus", onFocusOrVisible);
     document.addEventListener("visibilitychange", onFocusOrVisible);
     window.addEventListener("daydesk:refresh", onRefresh);
@@ -351,7 +691,7 @@ export function AutomationsSettings({
       prev.map((a) => (a.id === item.id ? { ...a, enabled: nextEnabled } : a)),
     );
     try {
-      const payload = {
+      const parsed = await saveAutomationApi({
         id: item.id,
         name: item.name,
         enabled: nextEnabled,
@@ -364,8 +704,7 @@ export function AutomationsSettings({
         include_journal: item.include_journal,
         memory_ids: item.memory_ids,
         memory_ids_json: JSON.stringify(item.memory_ids),
-      };
-      const parsed = await saveAutomationApi(payload);
+      });
       if (parsed && typeof parsed === "object") {
         const savedItem = normalizeAutomation(parsed);
         setAutomations((prev) => {
@@ -412,15 +751,7 @@ export function AutomationsSettings({
     runTimersRef.current.set(item.id, timer);
   }
 
-  function openNew() {
-    haptic("light");
-    setFormError("");
-    setConfirmDelete(false);
-    setDraft(makeDraft());
-    setEditorOpen(true);
-  }
-
-  function openEdit(item: AutomationItem) {
+  function openEditor(item?: AutomationItem) {
     haptic("light");
     setFormError("");
     setConfirmDelete(false);
@@ -456,24 +787,15 @@ export function AutomationsSettings({
   async function handleSaveDraft() {
     const trimmedName = draft.name.trim();
     const trimmedPrompt = draft.prompt.trim();
-    if (!trimmedName) {
-      setFormError("Give this automation a short name.");
-      return;
-    }
-    if (!trimmedPrompt) {
-      setFormError("Add instructions for what Daydesk should do.");
-      return;
-    }
-    if (draft.days.length === 0) {
-      setFormError("Pick at least one repeat day.");
-      return;
-    }
+    if (!trimmedName) return setFormError("Give this automation a short name.");
+    if (!trimmedPrompt) return setFormError("Add instructions for what Daydesk should do.");
+    if (draft.days.length === 0) return setFormError("Pick at least one repeat day.");
 
     setSaving(true);
     setFormError("");
     try {
       if (!hasNativeBridge()) throw new Error("Automations require the Android app.");
-      const payload = {
+      await saveAutomationApi({
         ...(draft.id ? { id: draft.id } : {}),
         name: trimmedName,
         enabled: draft.enabled,
@@ -486,9 +808,7 @@ export function AutomationsSettings({
         include_journal: draft.include_journal,
         memory_ids: draft.memory_ids,
         memory_ids_json: JSON.stringify(draft.memory_ids),
-      };
-      await saveAutomationApi(payload);
-
+      });
       haptic("success");
       void loadAutomations();
       setEditorOpen(false);
@@ -545,73 +865,16 @@ export function AutomationsSettings({
 
   return (
     <div className="auto-stack">
-      {/* Notifications Card */}
-      <section className="auto-card" aria-label="Notification preferences">
-        {!notif.hasPermission && (
-          <div className="auto-perm-bar" role="status">
-            <div className="auto-perm-copy">
-              <BellOff size={15} aria-hidden="true" />
-              <span>Notifications are off</span>
-            </div>
-            <button
-              type="button"
-              className="auto-pill-btn auto-pill-btn-dark"
-              onClick={handleRequestPermission}
-            >
-              Enable
-            </button>
-          </div>
-        )}
+      <AutomationNotificationsCard
+        notif={notif}
+        onRequestPermission={handleRequestPermission}
+        onToggle={(key) => void updateNotificationToggle(key)}
+      />
 
-        {notif.hasPermission && !notif.canExactAlarms && (
-          <p className="auto-exact-hint">
-            <AlertCircle size={13} aria-hidden="true" />
-            <span>
-              Exact timing needs <em>Alarms &amp; reminders</em> enabled in Android settings.
-            </span>
-          </p>
-        )}
-
-        <div className="auto-notif-row">
-          <div className="auto-notif-text">
-            <span className="auto-row-title">Task due reminders</span>
-            <span className="auto-row-sub">
-              Notify at scheduled task times with 1-tap Mark Done
-            </span>
-          </div>
-          <ToggleSwitch
-            checked={notif.taskRemindersEnabled}
-            label="Task due reminders"
-            onChange={() => updateNotificationToggle("taskRemindersEnabled")}
-          />
-        </div>
-
-        <div className="auto-divider" />
-
-        <div className="auto-notif-row">
-          <div className="auto-notif-text">
-            <span className="auto-row-title">AI reply notifications</span>
-            <span className="auto-row-sub">
-              Notify when automations or background replies finish
-            </span>
-          </div>
-          <ToggleSwitch
-            checked={notif.aiNotificationsEnabled}
-            label="AI reply notifications"
-            onChange={() => updateNotificationToggle("aiNotificationsEnabled")}
-          />
-        </div>
-      </section>
-
-      {/* Scheduled Automations Section */}
       <section className="auto-section" aria-label="Scheduled automations">
         <div className="auto-section-head">
           <h3 className="auto-section-title">Automations</h3>
-          <button
-            type="button"
-            className="auto-new-btn"
-            onClick={openNew}
-          >
+          <button type="button" className="auto-new-btn" onClick={() => openEditor()}>
             <Plus size={14} strokeWidth={2.4} aria-hidden="true" />
             <span>New</span>
           </button>
@@ -631,287 +894,35 @@ export function AutomationsSettings({
           </div>
         ) : (
           <div className="auto-list">
-            {automations.map((item) => {
-              const isRunning = runningIds.has(item.id);
-              const lastRunLabel = formatLastRun(item.last_run_at);
-              const attachedMemories = item.memory_ids
-                .map((id) => memoryMap.get(id))
-                .filter((m): m is Memory => Boolean(m));
-
-              return (
-                <article
-                  key={item.id}
-                  className={`auto-card auto-item-card ${!item.enabled ? "is-paused" : ""}`}
-                >
-                  <div className="auto-item-top">
-                    <h4 className="auto-item-name">{item.name}</h4>
-                    <ToggleSwitch
-                      checked={item.enabled}
-                      label={`Toggle ${item.name}`}
-                      onChange={() => toggleAutomationEnabled(item)}
-                    />
-                  </div>
-
-                  <div className="auto-pill-row">
-                    <span className="auto-meta-pill auto-meta-time tabular">
-                      <Clock size={11.5} aria-hidden="true" />
-                      {formatTime12h(item.time_hhmm)}
-                    </span>
-                    <span className="auto-meta-pill">
-                      {formatCadence(item.days)}
-                    </span>
-                    {item.include_tasks && (
-                      <span className="auto-ctx-pill">Tasks</span>
-                    )}
-                    {item.include_trackers && (
-                      <span className="auto-ctx-pill">Trackers</span>
-                    )}
-                    {item.include_journal && (
-                      <span className="auto-ctx-pill">Journal</span>
-                    )}
-                    {attachedMemories.map((mem) => (
-                      <span key={mem.id} className="auto-ctx-pill auto-ctx-memory">
-                        <FileText size={10.5} aria-hidden="true" />
-                        <span className="truncate max-w-[140px]">
-                          {mem.filename || mem.title}
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-
-                  <p className="auto-prompt-preview">{item.prompt}</p>
-
-                  <div className="auto-item-footer">
-                    <span className="auto-last-run tabular">
-                      {lastRunLabel ? `Last run ${lastRunLabel}` : ""}
-                    </span>
-                    <div className="auto-item-actions">
-                      <button
-                        type="button"
-                        className="auto-pill-btn auto-pill-btn-subtle"
-                        onClick={() => openEdit(item)}
-                      >
-                        <Pencil size={12} aria-hidden="true" />
-                        <span>Edit</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="auto-pill-btn auto-pill-btn-run"
-                        disabled={isRunning}
-                        onClick={() => handleRunNow(item)}
-                      >
-                        <Play size={11.5} aria-hidden="true" />
-                        <span>{isRunning ? "Running…" : "Run now"}</span>
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+            {automations.map((item) => (
+              <AutomationItemCard
+                key={item.id}
+                item={item}
+                isRunning={runningIds.has(item.id)}
+                memoryMap={memoryMap}
+                onToggleEnabled={(it) => void toggleAutomationEnabled(it)}
+                onEdit={openEditor}
+                onRunNow={(it) => void handleRunNow(it)}
+              />
+            ))}
           </div>
         )}
       </section>
 
-      {/* Create / Edit Automation Sheet */}
-      <BottomSheet
+      <AutomationEditorSheet
         open={editorOpen}
-        title={draft.id ? "Edit automation" : "New automation"}
-        onClose={() => {
-          if (!saving) setEditorOpen(false);
-        }}
-      >
-        <div className="auto-sheet-body">
-          <div className="auto-field">
-            <label className="auto-label" htmlFor="autoNameInput">
-              Name
-            </label>
-            <input
-              id="autoNameInput"
-              type="text"
-              className="auto-input"
-              maxLength={120}
-              value={draft.name}
-              onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-              placeholder="Morning Briefing, Evening Wind-down…"
-            />
-          </div>
-
-          <div className="auto-field">
-            <span className="auto-label">Time</span>
-            <div className="auto-wheel-wrap">
-              <div aria-hidden="true" className="auto-wheel-band" />
-              <div className="auto-wheel-cols">
-                <WheelColumn
-                  items={HOUR_ITEMS}
-                  selectedValue={draft.hour12}
-                  ariaLabel="Hour"
-                  onSelect={(hour12) => setDraft((prev) => ({ ...prev, hour12 }))}
-                />
-                <span className="auto-wheel-colon" aria-hidden="true">:</span>
-                <WheelColumn
-                  items={MINUTE_ITEMS}
-                  selectedValue={draft.minute}
-                  ariaLabel="Minute"
-                  onSelect={(minute) => setDraft((prev) => ({ ...prev, minute }))}
-                />
-                <WheelColumn
-                  items={PERIOD_ITEMS}
-                  selectedValue={draft.period}
-                  ariaLabel="AM or PM"
-                  onSelect={(period) => setDraft((prev) => ({ ...prev, period }))}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="auto-field">
-            <span className="auto-label">Repeat days</span>
-            <div className="auto-days-row" role="group" aria-label="Repeat days">
-              {DAY_DEFS.map((day) => {
-                const active = draft.days.includes(day.key);
-                return (
-                  <button
-                    key={day.key}
-                    type="button"
-                    aria-label={day.label}
-                    aria-pressed={active}
-                    onClick={() => toggleDraftDay(day.key)}
-                    className={`auto-day-chip ${active ? "is-active" : ""}`}
-                  >
-                    {day.short}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="auto-field">
-            <span className="auto-label">Context &amp; Files</span>
-            <div className="auto-chip-group">
-              <button
-                type="button"
-                aria-pressed={draft.include_tasks}
-                onClick={() => {
-                  haptic("selection");
-                  setDraft((prev) => ({ ...prev, include_tasks: !prev.include_tasks }));
-                }}
-                className={`auto-select-pill ${draft.include_tasks ? "is-active" : ""}`}
-              >
-                {draft.include_tasks && <Check size={12.5} strokeWidth={2.6} aria-hidden="true" />}
-                <span>Today&apos;s Tasks</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={draft.include_trackers}
-                onClick={() => {
-                  haptic("selection");
-                  setDraft((prev) => ({
-                    ...prev,
-                    include_trackers: !prev.include_trackers,
-                  }));
-                }}
-                className={`auto-select-pill ${draft.include_trackers ? "is-active" : ""}`}
-              >
-                {draft.include_trackers && (
-                  <Check size={12.5} strokeWidth={2.6} aria-hidden="true" />
-                )}
-                <span>Trackers</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={draft.include_journal}
-                onClick={() => {
-                  haptic("selection");
-                  setDraft((prev) => ({
-                    ...prev,
-                    include_journal: !prev.include_journal,
-                  }));
-                }}
-                className={`auto-select-pill ${draft.include_journal ? "is-active" : ""}`}
-              >
-                {draft.include_journal && (
-                  <Check size={12.5} strokeWidth={2.6} aria-hidden="true" />
-                )}
-                <span>Recent Journal</span>
-              </button>
-            </div>
-
-            {memories.length > 0 && (
-              <div className="auto-memories-block">
-                <span className="auto-sublabel">Memory files</span>
-                <div className="auto-chip-group">
-                  {memories.map((mem) => {
-                    const active = draft.memory_ids.includes(mem.id);
-                    return (
-                      <button
-                        key={mem.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => toggleDraftMemory(mem.id)}
-                        className={`auto-select-pill auto-memory-pill ${active ? "is-active" : ""}`}
-                      >
-                        {active ? (
-                          <Check size={12} strokeWidth={2.6} aria-hidden="true" />
-                        ) : (
-                          <FileText size={11.5} aria-hidden="true" />
-                        )}
-                        <span className="truncate max-w-[190px]">
-                          {mem.filename || mem.title}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="auto-field">
-            <label className="auto-label" htmlFor="autoPromptInput">
-              Prompt
-            </label>
-            <textarea
-              id="autoPromptInput"
-              rows={4}
-              maxLength={4000}
-              className="auto-textarea"
-              value={draft.prompt}
-              onChange={(e) => setDraft((prev) => ({ ...prev, prompt: e.target.value }))}
-              placeholder="Summarize my top priorities for today and flag any schedule conflicts."
-            />
-          </div>
-
-          {formError && (
-            <p role="alert" className="st-feedback error">
-              {formError}
-            </p>
-          )}
-        </div>
-
-        <div className="auto-sheet-footer">
-          {draft.id ? (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleDeleteDraft}
-              className={`auto-delete-btn ${confirmDelete ? "is-confirm" : ""}`}
-            >
-              <Trash2 size={14} aria-hidden="true" />
-              <span>{confirmDelete ? "Confirm delete" : "Delete"}</span>
-            </button>
-          ) : (
-            <span />
-          )}
-          <button
-            type="button"
-            disabled={saving}
-            onClick={handleSaveDraft}
-            className="auto-save-btn"
-          >
-            {saving ? "Saving…" : "Save"}
-          </button>
-        </div>
-      </BottomSheet>
+        draft={draft}
+        setDraft={setDraft}
+        memories={memories}
+        saving={saving}
+        confirmDelete={confirmDelete}
+        formError={formError}
+        onClose={() => setEditorOpen(false)}
+        onToggleDay={toggleDraftDay}
+        onToggleMemory={toggleDraftMemory}
+        onSave={() => void handleSaveDraft()}
+        onDelete={() => void handleDeleteDraft()}
+      />
     </div>
   );
 }

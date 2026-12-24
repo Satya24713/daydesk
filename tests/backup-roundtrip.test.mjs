@@ -99,13 +99,7 @@ test("readBackupZip rejects invalid zip and missing workspace.json", async () =>
 
 test("live preview server export -> delete all -> import restores exact data", async () => {
   const BASE = "http://127.0.0.1:4173";
-  let alive = false;
-  try {
-    const ping = await fetch(`${BASE}/api/workspace`);
-    alive = ping.ok;
-  } catch {
-    alive = false;
-  }
+  const alive = await fetch(`${BASE}/api/workspace`).then((r) => r.ok, () => false);
   if (!alive) return; // skip when preview server isn't running
 
   const req = async (p, method = "GET", body) => {

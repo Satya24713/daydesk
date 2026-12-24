@@ -185,22 +185,56 @@ async function decompressDeflateBounded(
 }
 
 /** Reads entries from a PKZIP archive (STORE or DEFLATE). */
-export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let eocdOffset = -1;
-  const searchStart = Math.max(0, bytes.length - 65557);
-  for (let i = bytes.length - 22; i >= searchStart; i--) {
+function findZipEocd(view: DataView, byteLength: number): number {
+  const searchStart = Math.max(0, byteLength - 65557);
+  for (let i = byteLength - 22; i >= searchStart; i--) {
     if (view.getUint32(i, true) === 0x06054b50) {
       const commentLen = view.getUint16(i + 20, true);
-      if (i + 22 + commentLen === bytes.length) {
-        eocdOffset = i;
-        break;
-      }
+      if (i + 22 + commentLen === byteLength) return i;
     }
   }
-  if (eocdOffset === -1) {
-    throw new Error("This file is not a valid .zip backup.");
+  return -1;
+}
+
+async function readZipEntryBytes(
+  bytes: Uint8Array,
+  view: DataView,
+  localOffset: number,
+  method: number,
+  compressedSize: number,
+  uncompressedSize: number,
+  remainingBudget: number,
+): Promise<Uint8Array> {
+  if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) {
+    throw new Error("Backup archive entry is corrupted.");
   }
+  const localNameLen = view.getUint16(localOffset + 26, true);
+  const localExtraLen = view.getUint16(localOffset + 28, true);
+  const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+  if (dataStart < 0 || dataStart + compressedSize > bytes.length) {
+    throw new Error("Backup archive entry data is truncated.");
+  }
+  if (uncompressedSize > MAX_ZIP_ENTRY_BYTES) {
+    throw new Error("Backup archive entry exceeds the maximum safe size.");
+  }
+  if (remainingBudget < 0) {
+    throw new Error("Backup archive exceeds the maximum safe uncompressed size.");
+  }
+  const rawSlice = bytes.subarray(dataStart, dataStart + compressedSize);
+  if (method === 0) {
+    if (rawSlice.byteLength > remainingBudget) {
+      throw new Error("Backup archive exceeds the maximum safe uncompressed size.");
+    }
+    return rawSlice;
+  }
+  if (method === 8) return decompressDeflateBounded(rawSlice, remainingBudget);
+  throw new Error("Unsupported compression format inside backup.");
+}
+
+export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const eocdOffset = findZipEocd(view, bytes.length);
+  if (eocdOffset === -1) throw new Error("This file is not a valid .zip backup.");
 
   const entryCount = view.getUint16(eocdOffset + 10, true);
   if (entryCount > MAX_ZIP_ENTRIES) {
@@ -236,39 +270,16 @@ export async function parseZip(bytes: Uint8Array): Promise<Map<string, Uint8Arra
     if (!rawName || rawName.endsWith("/") || rawName.endsWith("\\")) continue;
     const name = safeEntryName(rawName);
     if (!name) continue;
-    if (localOffset + 30 > bytes.length || view.getUint32(localOffset, true) !== 0x04034b50) {
-      throw new Error("Backup archive entry is corrupted.");
-    }
-    const localNameLen = view.getUint16(localOffset + 26, true);
-    const localExtraLen = view.getUint16(localOffset + 28, true);
-    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
-    if (dataStart < 0 || dataStart + compressedSize > bytes.length) {
-      throw new Error("Backup archive entry data is truncated.");
-    }
-    if (uncompressedSize > MAX_ZIP_ENTRY_BYTES) {
-      throw new Error("Backup archive entry exceeds the maximum safe size.");
-    }
-    const rawSlice = bytes.subarray(dataStart, dataStart + compressedSize);
-    const remainingBudget = Math.min(
-      MAX_ZIP_ENTRY_BYTES,
-      MAX_ZIP_TOTAL_BYTES - totalUncompressed,
+    const remainingBudget = Math.min(MAX_ZIP_ENTRY_BYTES, MAX_ZIP_TOTAL_BYTES - totalUncompressed);
+    const entryBytes = await readZipEntryBytes(
+      bytes,
+      view,
+      localOffset,
+      method,
+      compressedSize,
+      uncompressedSize,
+      remainingBudget,
     );
-    if (remainingBudget < 0) {
-      throw new Error("Backup archive exceeds the maximum safe uncompressed size.");
-    }
-
-    let entryBytes: Uint8Array;
-    if (method === 0) {
-      if (rawSlice.byteLength > remainingBudget) {
-        throw new Error("Backup archive exceeds the maximum safe uncompressed size.");
-      }
-      entryBytes = rawSlice;
-    } else if (method === 8) {
-      entryBytes = await decompressDeflateBounded(rawSlice, remainingBudget);
-    } else {
-      throw new Error("Unsupported compression format inside backup.");
-    }
-
     if (crc32(entryBytes) !== expectedCrc) {
       throw new Error(`Backup archive entry "${name}" failed integrity check.`);
     }

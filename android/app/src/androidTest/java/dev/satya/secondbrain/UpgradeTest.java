@@ -215,7 +215,8 @@ public class UpgradeTest extends InstrumentationTestCase {
         assertEquals("daily", saved.getString("frequency"));
         assertEquals("sum", saved.getString("aggregation"));
         assertEquals(0, workspace().getJSONArray("metricEntries").length());
-        helper.close(); helper = null;
+        helper.close();
+        helper = null;
         JSONObject reopened = row(workspace().getJSONArray("metrics"), metric);
         assertEquals("questions", reopened.getString("unit"));
         assertEquals(1.0, reopened.getDouble("goal"), 0);
@@ -241,7 +242,8 @@ public class UpgradeTest extends InstrumentationTestCase {
         assertEquals(5.0, history.getDouble("value"), 0);
         assertEquals("2026-09-01T04:30:00.000Z", history.getString("recorded_at"));
         assertEquals("Earlier month", history.getString("notes"));
-        helper.close(); helper = null;
+        helper.close();
+        helper = null;
         assertEquals("Exercises", row(workspace().getJSONArray("metrics"), metric).getString("unit"));
         assertEquals(1.0, row(workspace().getJSONArray("metrics"), metric).getDouble("goal"), 0);
         assertEquals(5.0, row(workspace().getJSONArray("metricEntries"), entry).getDouble("value"), 0);
@@ -296,7 +298,8 @@ public class UpgradeTest extends InstrumentationTestCase {
         String precise = database().createMetricEntry(json("{\"value\":1234567890123,\"recorded_at\":\"2026-09-26T12:00:00Z\"}").put("metric_id", metric)).getString("id");
         database().updateMetric(metric, json("{\"unit\":\"ML\"}"));
         assertEquals("Changing only a unit's spelling preserves logged precision", 1234567890123.0, row(workspace().getJSONArray("metricEntries"), precise).getDouble("value"), 0);
-        helper.close(); helper = null;
+        helper.close();
+        helper = null;
         assertEquals(3000.0, row(workspace().getJSONArray("metrics"), metric).getDouble("goal"), 0.000001);
         assertEquals(500.0, row(workspace().getJSONArray("metricEntries"), entry).getDouble("value"), 0.000001);
         database().updateMetric(metric, json("{\"goal\":1234567890123}"));
@@ -335,7 +338,10 @@ public class UpgradeTest extends InstrumentationTestCase {
         String metric = database().createMetric(json("{\"title\":\"Water\",\"type\":\"quantity\",\"unit\":\"ml\",\"goal\":2000}")).getString("id");
         String entry = database().createMetricEntry(json("{\"value\":500,\"recorded_at\":\"2026-09-26T10:00:00Z\"}").put("metric_id", metric)).getString("id");
         for (String patch : new String[]{"{\"unit\":\"questions\",\"goal\":50}", "{\"type\":\"count\",\"goal\":50}"}) {
-            try { database().updateMetric(metric, json(patch)); fail("Logged values cannot be reinterpreted as another measurement"); }
+            try {
+                database().updateMetric(metric, json(patch));
+                fail("Logged values cannot be reinterpreted as another measurement");
+            }
             catch (Exception expected) { assertNotNull(expected.getMessage()); }
             JSONObject saved = row(workspace().getJSONArray("metrics"), metric);
             assertEquals("quantity", saved.getString("type"));
@@ -345,7 +351,10 @@ public class UpgradeTest extends InstrumentationTestCase {
         }
         String count = database().createMetric(json("{\"title\":\"Whole centimetres\",\"type\":\"count\",\"unit\":\"cm\",\"goal\":100}")).getString("id");
         String counted = database().createMetricEntry(json("{\"value\":25,\"recorded_at\":\"2026-09-26T10:00:00Z\"}").put("metric_id", count)).getString("id");
-        try { database().updateMetric(count, json("{\"unit\":\"m\"}")); fail("A count conversion cannot produce a fractional count"); }
+        try {
+            database().updateMetric(count, json("{\"unit\":\"m\"}"));
+            fail("A count conversion cannot produce a fractional count");
+        }
         catch (Exception expected) { assertNotNull(expected.getMessage()); }
         assertEquals("cm", row(workspace().getJSONArray("metrics"), count).getString("unit"));
         assertEquals(100.0, row(workspace().getJSONArray("metrics"), count).getDouble("goal"), 0.000001);
@@ -368,7 +377,10 @@ public class UpgradeTest extends InstrumentationTestCase {
             .put(new JSONObject().put("type", "metric_update").put("id", metric).put("unit", "ml"))
             .put(json("{\"type\":\"metric_entry\",\"metric_id\":\"missing-fixture-metric\",\"value\":1,\"recorded_at\":\"2026-09-26T12:00:00Z\"}"));
         String failed = database().saveMessage("assistant", "Invalid later action", invalid.toString());
-        try { database().applyProposal(failed); fail("A later failed action must undo unit conversion too"); }
+        try {
+            database().applyProposal(failed);
+            fail("A later failed action must undo unit conversion too");
+        }
         catch (Exception expected) { assertNotNull(expected.getMessage()); }
         assertEquals("l", row(workspace().getJSONArray("metrics"), metric).getString("unit"));
         assertEquals(2.0, row(workspace().getJSONArray("metrics"), metric).getDouble("goal"), 0.000001);
@@ -497,7 +509,10 @@ public class UpgradeTest extends InstrumentationTestCase {
             "{\"reply\":\"\",\"actions\":[]}",
             "{\"reply\":\"Wrong recall\",\"actions\":[],\"recall\":[{}]}"
         }) {
-            try { AssistantValidation.result(json(value)); fail("Must reject an invalid result envelope"); }
+            try {
+                AssistantValidation.result(json(value));
+                fail("Must reject an invalid result envelope");
+            }
             catch (Exception expected) { assertEquals(AssistantValidation.INVALID_PLAN, expected.getMessage()); }
         }
     }
@@ -544,13 +559,17 @@ public class UpgradeTest extends InstrumentationTestCase {
             assertEquals(1, data.getJSONArray("memories").length());
             assertTrue(data.has("metricEntries"));
             assertTrue(data.has("aiConfigured"));
-            try { database().applyProposal(id); fail("A corrupt saved plan cannot be applied"); }
+            try {
+                database().applyProposal(id);
+                fail("A corrupt saved plan cannot be applied");
+            }
             catch (Exception expected) { assertEquals(AssistantValidation.UNAVAILABLE_PLAN, expected.getMessage()); }
         }
         String valid = database().saveConversation("Try again", "A valid plan", new JSONArray().put(json("{\"type\":\"task\",\"title\":\"Valid after old corruption\"}"))).getString("id");
         assertEquals(1, database().applyProposal(valid).getInt("count"));
         assertEquals(2, workspace().getJSONArray("tasks").length());
-        helper.close(); helper = null;
+        helper.close();
+        helper = null;
         assertEquals("Restart must recover without clearing data", 6, workspace().getJSONArray("messages").length());
         assertEquals(2, workspace().getJSONArray("tasks").length());
         assertEquals(1, workspace().getJSONArray("memories").length());
@@ -562,14 +581,20 @@ public class UpgradeTest extends InstrumentationTestCase {
             .put(json("{\"type\":\"task\",\"title\":\"Malformed\",\"due_at\":\"tomorrow\"}"));
         String id = database().saveMessage("assistant", "Old invalid proposal", actions.toString());
         assertTrue(row(workspace().getJSONArray("messages"), id).isNull("proposal"));
-        try { database().applyProposal(id); fail("All proposed actions must validate before applying"); }
+        try {
+            database().applyProposal(id);
+            fail("All proposed actions must validate before applying");
+        }
         catch (Exception expected) { assertEquals(AssistantValidation.UNAVAILABLE_PLAN, expected.getMessage()); }
         assertEquals(0, workspace().getJSONArray("tasks").length());
     }
 
     public void testInvalidTimezoneCannotBeSavedAndHistoricalValueRecovers() throws Exception {
         String original = workspace().getJSONObject("profile").getString("timezone");
-        try { database().updateProfile(json("{\"timezone\":\"Asia/NotReal\"}")); fail("Invalid timezones must fail"); }
+        try {
+            database().updateProfile(json("{\"timezone\":\"Asia/NotReal\"}"));
+            fail("Invalid timezones must fail");
+        }
         catch (Exception expected) { assertEquals("Choose a valid timezone.", expected.getMessage()); }
         assertEquals(original, workspace().getJSONObject("profile").getString("timezone"));
         database().getWritableDatabase().execSQL("UPDATE users SET timezone = 'Asia/NotReal' WHERE id = ?", new Object[]{DatabaseHelper.DEFAULT_USER_ID});

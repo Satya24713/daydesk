@@ -21,59 +21,64 @@ export function createReplyStreamParser(): ReplyStreamParser {
   let finished = false;
   let invalid = false;
 
+  const findStringEnd = (start: number): number => {
+    let i = start + 1;
+    while (i < raw.length) {
+      if (raw[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (raw[i] === '"') return i;
+      i++;
+    }
+    return -1;
+  };
+
+  const skipWhitespace = (pos: number): number => {
+    let p = pos;
+    while (p < raw.length && /\s/.test(raw[p])) p++;
+    return p;
+  };
+
   const findReplyValueStart = () => {
     while (scanPos < raw.length) {
       const ch = raw[scanPos];
       if (ch === "{") {
         depth++;
         scanPos++;
-      } else if (ch === "}") {
+        continue;
+      }
+      if (ch === "}") {
         depth--;
         scanPos++;
-      } else if (ch === '"') {
-        const keyStart = scanPos;
-        let i = scanPos + 1;
-        let closed = false;
-        while (i < raw.length) {
-          if (raw[i] === "\\") {
-            i += 2;
-            continue;
-          }
-          if (raw[i] === '"') {
-            closed = true;
-            break;
-          }
-          i++;
-        }
-        if (!closed) {
-          // Wait for more chunks to complete this string literal.
-          return;
-        }
-        const isReplyKey = depth === 1 && raw.slice(keyStart, i + 1) === '"reply"';
-        if (!isReplyKey) {
-          scanPos = i + 1;
-          continue;
-        }
-        let p = i + 1;
-        while (p < raw.length && /\s/.test(raw[p])) p++;
-        if (p >= raw.length) return; // Wait for ':'
-        if (raw[p] !== ":") {
-          scanPos = p;
-          continue;
-        }
-        p++;
-        while (p < raw.length && /\s/.test(raw[p])) p++;
-        if (p >= raw.length) return; // Wait for '"'
-        if (raw[p] !== '"') {
-          scanPos = p;
-          continue;
-        }
-        valueStart = p + 1;
-        decodePos = valueStart;
-        return;
-      } else {
-        scanPos++;
+        continue;
       }
+      if (ch !== '"') {
+        scanPos++;
+        continue;
+      }
+      const endQuote = findStringEnd(scanPos);
+      if (endQuote === -1) return; // Wait for more chunks to complete this string literal.
+      const isReplyKey = depth === 1 && raw.slice(scanPos, endQuote + 1) === '"reply"';
+      if (!isReplyKey) {
+        scanPos = endQuote + 1;
+        continue;
+      }
+      const colonPos = skipWhitespace(endQuote + 1);
+      if (colonPos >= raw.length) return;
+      if (raw[colonPos] !== ":") {
+        scanPos = colonPos;
+        continue;
+      }
+      const valQuotePos = skipWhitespace(colonPos + 1);
+      if (valQuotePos >= raw.length) return;
+      if (raw[valQuotePos] !== '"') {
+        scanPos = valQuotePos;
+        continue;
+      }
+      valueStart = valQuotePos + 1;
+      decodePos = valueStart;
+      return;
     }
   };
 

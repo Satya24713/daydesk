@@ -184,6 +184,15 @@ final class AssistantTime {
         return item;
     }
 
+    private static boolean isTaskDone(JSONObject task) {
+        return task.optBoolean("done", false)
+                || (task.opt("done") instanceof Number && task.optInt("done") != 0);
+    }
+
+    private static String taskDueDateLocal(JSONObject task) {
+        return task.isNull("due_date_local") ? "" : task.optString("due_date_local", "");
+    }
+
     private static void addTaskBuckets(JSONObject context, String todayLocal) throws Exception {
         JSONArray source = context.optJSONArray("open_tasks");
         if (source == null) source = context.optJSONArray("tasks");
@@ -196,9 +205,8 @@ final class AssistantTime {
         for (int i = 0; i < source.length(); i++) {
             JSONObject task = source.optJSONObject(i);
             if (task == null) continue;
-            boolean done = task.optBoolean("done", false) || (task.opt("done") instanceof Number && task.optInt("done") != 0);
-            String dueDate = task.isNull("due_date_local") ? "" : task.optString("due_date_local", "");
-            if (done) {
+            String dueDate = taskDueDateLocal(task);
+            if (isTaskDone(task)) {
                 if (todayLocal.equals(dueDate)) todayDone.put(compactTask(task));
                 continue;
             }
@@ -207,15 +215,13 @@ final class AssistantTime {
             else if (dueDate.equals(todayLocal)) todayOpen.put(compactTask(task));
             else upcoming.put(compactTask(task));
         }
-        // Pull completed-today items from `tasks` when `open_tasks` was supplied separately.
         if (context.has("open_tasks") && context.optJSONArray("tasks") != null) {
             JSONArray all = context.getJSONArray("tasks");
             for (int i = 0; i < all.length(); i++) {
                 JSONObject task = all.optJSONObject(i);
-                if (task == null) continue;
-                boolean done = task.optBoolean("done", false) || (task.opt("done") instanceof Number && task.optInt("done") != 0);
-                String dueDate = task.isNull("due_date_local") ? "" : task.optString("due_date_local", "");
-                if (done && todayLocal.equals(dueDate)) todayDone.put(compactTask(task));
+                if (task != null && isTaskDone(task) && todayLocal.equals(taskDueDateLocal(task))) {
+                    todayDone.put(compactTask(task));
+                }
             }
         }
         context.put("task_counts", new JSONObject()
@@ -230,6 +236,118 @@ final class AssistantTime {
             .put("today_done", todayDone)
             .put("upcoming", upcoming)
             .put("unscheduled", unscheduled));
+    }
+
+    private static class TrackerAccum {
+        final Map<String, double[]> sums = new HashMap<>();
+        final Map<String, Double> latestVal = new HashMap<>();
+        final Map<String, String> latestKey = new HashMap<>();
+        final Map<String, String> latestLocal = new HashMap<>();
+        final Map<String, Map<String, Double>> periodTotals = new HashMap<>();
+    }
+
+    private static String pickEntryString(JSONObject e, String primaryKey, String fallbackKey) {
+        return e.has(primaryKey) && !e.isNull(primaryKey)
+            ? e.optString(primaryKey, "")
+            : e.optString(fallbackKey, "");
+    }
+
+    private static void accumulateEntry(
+            JSONObject e,
+            TrackerAccum state,
+            Map<String, String> metricFreq,
+            String todayLocal,
+            String weekStart
+    ) throws Exception {
+        if (e == null || !(e.opt("value") instanceof Number)) return;
+        String mid = e.optString("metric_id", "");
+        if (mid.isEmpty()) return;
+        double val = e.getDouble("value");
+        String effectiveDate = pickEntryString(e, "end_date_local", "recorded_date_local");
+        String effectiveTs = pickEntryString(e, "end_at_local", "recorded_at_local");
+        String sortTs = pickEntryString(e, "end_at", "recorded_at");
+
+        String prevKey = state.latestKey.get(mid);
+        if (prevKey == null || sortTs.compareTo(prevKey) > 0) {
+            state.latestKey.put(mid, sortTs);
+            state.latestVal.put(mid, val);
+            state.latestLocal.put(mid, effectiveTs);
+        }
+        double[] acc = state.sums.computeIfAbsent(
+            mid,
+            k -> new double[]{0, 0, Double.NEGATIVE_INFINITY, 0, 0, Double.NEGATIVE_INFINITY, 0, 0}
+        );
+        if (todayLocal.equals(effectiveDate)) {
+            acc[0] += val;
+            acc[1] += 1;
+            if (val > acc[2]) acc[2] = val;
+            if (val > 0) acc[6] += 1;
+        }
+        if (!effectiveDate.isEmpty() && effectiveDate.compareTo(weekStart) >= 0 && effectiveDate.compareTo(todayLocal) <= 0) {
+            acc[3] += val;
+            acc[4] += 1;
+            if (val > acc[5]) acc[5] = val;
+            if (val > 0) acc[7] += 1;
+        }
+        if (!effectiveDate.isEmpty()) {
+            String freq = metricFreq.getOrDefault(mid, "daily");
+            String bucket = TrackerStats.periodKey(effectiveDate, freq);
+            if (!bucket.isEmpty()) {
+                Map<String, Double> byPeriod = state.periodTotals.computeIfAbsent(mid, k -> new HashMap<>());
+                Double prev = byPeriod.get(bucket);
+                byPeriod.put(bucket, (prev == null ? 0.0 : prev) + val);
+            }
+        }
+    }
+
+    private static JSONObject buildTrackerSummaryItem(
+            JSONObject m,
+            TrackerAccum state,
+            JSONObject totalCounts,
+            String todayLocal,
+            String weekStart,
+            int elapsedWeekDays
+    ) throws Exception {
+        String id = m.optString("id", "");
+        String agg = m.optString("aggregation", "sum");
+        String freq = m.optString("frequency", "daily");
+        double[] acc = state.sums.get(id);
+        Double goal = m.isNull("goal") ? null : m.optDouble("goal");
+        Double streakVal = "streak".equals(agg)
+            ? (double) TrackerStats.computePeriodStreak(state.periodTotals.get(id), goal, freq, todayLocal)
+            : null;
+        Double todayVal = computeAgg(agg, acc, true, state.latestVal.get(id), streakVal);
+        Double weekVal = computeAgg(agg, acc, false, state.latestVal.get(id), streakVal);
+        int weekEntries = acc == null ? 0 : (int) acc[4];
+        JSONObject s = new JSONObject()
+            .put("id", id)
+            .put("title", m.optString("title", ""))
+            .put("type", m.optString("type", "quantity"))
+            .put("unit", m.optString("unit", ""))
+            .put("icon", m.optString("icon", ""))
+            .put("pinned", m.optBoolean("pinned", false) || m.optInt("pinned", 0) == 1)
+            .put("frequency", freq)
+            .put("aggregation", agg)
+            .put("goal", goal == null ? JSONObject.NULL : goal)
+            .put("today_value", todayVal == null ? JSONObject.NULL : round2(todayVal))
+            .put("week_value", weekVal == null ? JSONObject.NULL : round2(weekVal))
+            .put("week_start", weekStart)
+            .put("week_elapsed_days", elapsedWeekDays)
+            .put("today_entries", acc == null ? 0 : (int) acc[1])
+            .put("week_entries", weekEntries)
+            .put("entry_count_total", totalCounts != null ? totalCounts.optInt(id, weekEntries) : weekEntries)
+            .put("last_entry_local", state.latestLocal.containsKey(id) ? state.latestLocal.get(id) : JSONObject.NULL);
+        if (goal != null) {
+            if ("daily".equals(freq) && todayVal != null) {
+                s.put("today_goal_met", todayVal >= goal);
+            } else if ("weekly".equals(freq) && weekVal != null) {
+                s.put("week_goal_met", weekVal >= goal);
+            }
+        }
+        if (goal != null && "daily".equals(freq) && ("sum".equals(agg) || "count".equals(agg))) {
+            s.put("week_elapsed_target", round2(goal * elapsedWeekDays));
+        }
+        return s;
     }
 
     private static void addTrackerSummaries(JSONObject context, String todayLocal) throws Exception {
@@ -254,100 +372,19 @@ final class AssistantTime {
             }
         }
 
-        Map<String, double[]> sums = new HashMap<>(); // [todaySum, todayCount, todayMax, weekSum, weekCount, weekMax, todayPos, weekPos]
-        Map<String, Double> latestVal = new HashMap<>();
-        Map<String, String> latestKey = new HashMap<>();
-        Map<String, String> latestLocal = new HashMap<>();
-        Map<String, Map<String, Double>> periodTotals = new HashMap<>();
-
+        TrackerAccum state = new TrackerAccum();
         if (entries != null) {
             for (int i = 0; i < entries.length(); i++) {
-                JSONObject e = entries.optJSONObject(i);
-                if (e == null || !(e.opt("value") instanceof Number)) continue;
-                String mid = e.optString("metric_id", "");
-                if (mid.isEmpty()) continue;
-                double val = e.getDouble("value");
-                String effectiveDate = e.has("end_date_local") && !e.isNull("end_date_local")
-                    ? e.optString("end_date_local", "")
-                    : e.optString("recorded_date_local", "");
-                String effectiveTs = e.has("end_at_local") && !e.isNull("end_at_local")
-                    ? e.optString("end_at_local", "")
-                    : e.optString("recorded_at_local", "");
-                String sortTs = e.has("end_at") && !e.isNull("end_at")
-                    ? e.optString("end_at", "")
-                    : e.optString("recorded_at", "");
-                String prevKey = latestKey.get(mid);
-                if (prevKey == null || sortTs.compareTo(prevKey) > 0) {
-                    latestKey.put(mid, sortTs);
-                    latestVal.put(mid, val);
-                    latestLocal.put(mid, effectiveTs);
-                }
-                double[] acc = sums.computeIfAbsent(mid, k -> new double[]{0, 0, Double.NEGATIVE_INFINITY, 0, 0, Double.NEGATIVE_INFINITY, 0, 0});
-                if (todayLocal.equals(effectiveDate)) {
-                    acc[0] += val; acc[1] += 1;
-                    if (val > acc[2]) acc[2] = val;
-                    if (val > 0) acc[6] += 1;
-                }
-                if (!effectiveDate.isEmpty() && effectiveDate.compareTo(weekStart) >= 0 && effectiveDate.compareTo(todayLocal) <= 0) {
-                    acc[3] += val; acc[4] += 1;
-                    if (val > acc[5]) acc[5] = val;
-                    if (val > 0) acc[7] += 1;
-                }
-                if (!effectiveDate.isEmpty()) {
-                    String freq = metricFreq.getOrDefault(mid, "daily");
-                    String bucket = TrackerStats.periodKey(effectiveDate, freq);
-                    if (!bucket.isEmpty()) {
-                        Map<String, Double> byPeriod = periodTotals.computeIfAbsent(mid, k -> new HashMap<>());
-                        Double prev = byPeriod.get(bucket);
-                        byPeriod.put(bucket, (prev == null ? 0.0 : prev) + val);
-                    }
-                }
+                accumulateEntry(entries.optJSONObject(i), state, metricFreq, todayLocal, weekStart);
             }
         }
 
         JSONArray summaries = new JSONArray();
         for (int i = 0; i < metrics.length(); i++) {
             JSONObject m = metrics.optJSONObject(i);
-            if (m == null) continue;
-            String id = m.optString("id", "");
-            String agg = m.optString("aggregation", "sum");
-            String freq = m.optString("frequency", "daily");
-            double[] acc = sums.get(id);
-            Double goal = m.isNull("goal") ? null : m.optDouble("goal");
-            Double streakVal = "streak".equals(agg)
-                ? (double) TrackerStats.computePeriodStreak(periodTotals.get(id), goal, freq, todayLocal)
-                : null;
-            Double todayVal = computeAgg(agg, acc, true, latestVal.get(id), streakVal);
-            Double weekVal = computeAgg(agg, acc, false, latestVal.get(id), streakVal);
-            JSONObject s = new JSONObject()
-                .put("id", id)
-                .put("title", m.optString("title", ""))
-                .put("type", m.optString("type", "quantity"))
-                .put("unit", m.optString("unit", ""))
-                .put("icon", m.optString("icon", ""))
-                .put("pinned", m.optBoolean("pinned", false) || m.optInt("pinned", 0) == 1)
-                .put("frequency", freq)
-                .put("aggregation", agg)
-                .put("goal", goal == null ? JSONObject.NULL : goal)
-                .put("today_value", todayVal == null ? JSONObject.NULL : round2(todayVal))
-                .put("week_value", weekVal == null ? JSONObject.NULL : round2(weekVal))
-                .put("week_start", weekStart)
-                .put("week_elapsed_days", elapsedWeekDays)
-                .put("today_entries", acc == null ? 0 : (int) acc[1])
-                .put("week_entries", acc == null ? 0 : (int) acc[4])
-                .put("entry_count_total", totalCounts != null ? totalCounts.optInt(id, acc == null ? 0 : (int) acc[4]) : (acc == null ? 0 : (int) acc[4]))
-                .put("last_entry_local", latestLocal.containsKey(id) ? latestLocal.get(id) : JSONObject.NULL);
-            if (goal != null) {
-                if ("daily".equals(freq) && todayVal != null) {
-                    s.put("today_goal_met", todayVal >= goal);
-                } else if ("weekly".equals(freq) && weekVal != null) {
-                    s.put("week_goal_met", weekVal >= goal);
-                }
+            if (m != null) {
+                summaries.put(buildTrackerSummaryItem(m, state, totalCounts, todayLocal, weekStart, elapsedWeekDays));
             }
-            if (goal != null && "daily".equals(freq) && ("sum".equals(agg) || "count".equals(agg))) {
-                s.put("week_elapsed_target", round2(goal * elapsedWeekDays));
-            }
-            summaries.put(s);
         }
         context.put("tracker_summaries", summaries);
     }

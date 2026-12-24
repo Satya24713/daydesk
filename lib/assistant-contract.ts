@@ -120,14 +120,142 @@ export function safeAssistantResult(value: unknown) {
   };
 }
 
+function str(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function nullableStr(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function parseSafeTasks(raw: unknown): Task[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((t): t is Record<string, unknown> => object(t) && typeof t.id === "string" && typeof t.title === "string")
+    .map((t) => ({
+      id: t.id as string,
+      title: t.title as string,
+      notes: str(t.notes),
+      tag: str(t.tag),
+      kind: t.kind === "event" ? "event" : "task",
+      priority: t.priority === "high" || t.priority === "low" ? t.priority : "normal",
+      due_at: nullableStr(t.due_at),
+      done: t.done === true || t.done === 1 ? 1 : 0,
+      completed_at: nullableStr(t.completed_at),
+      created_at: str(t.created_at),
+      updated_at: str(t.updated_at),
+    }));
+}
+
+function parseSafeJournal(raw: unknown): Journal[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((j): j is Record<string, unknown> => object(j) && typeof j.id === "string" && typeof j.body === "string")
+    .map((j) => ({
+      id: j.id as string,
+      body: j.body as string,
+      summary: nullableStr(j.summary),
+      created_at: str(j.created_at),
+    }));
+}
+
+function parseSafeMetrics(raw: unknown): Metric[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((m): m is Record<string, unknown> => object(m) && typeof m.id === "string" && typeof m.title === "string")
+    .map((m) => ({
+      id: m.id as string,
+      title: m.title as string,
+      type: METRIC_TYPES.includes(m.type as Metric["type"]) ? (m.type as Metric["type"]) : "quantity",
+      unit: str(m.unit),
+      goal: typeof m.goal === "number" && Number.isFinite(m.goal) ? m.goal : null,
+      frequency: m.frequency === "weekly" || m.frequency === "monthly" ? m.frequency : "daily",
+      aggregation: AGGREGATIONS.includes(m.aggregation as Metric["aggregation"])
+        ? (m.aggregation as Metric["aggregation"])
+        : "sum",
+      category: str(m.category),
+      tags: str(m.tags),
+      notes: str(m.notes),
+      icon: str(m.icon),
+      ...(m.pinned !== undefined ? { pinned: m.pinned === true || m.pinned === 1 } : {}),
+      created_at: str(m.created_at),
+      updated_at: str(m.updated_at),
+    }));
+}
+
+function parseSafeMetricEntries(raw: unknown): MetricEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (e): e is Record<string, unknown> =>
+        object(e) &&
+        typeof e.id === "string" &&
+        typeof e.metric_id === "string" &&
+        typeof e.value === "number" &&
+        Number.isFinite(e.value) &&
+        typeof e.recorded_at === "string",
+    )
+    .map((e) => ({
+      id: e.id as string,
+      metric_id: e.metric_id as string,
+      value: e.value as number,
+      recorded_at: e.recorded_at as string,
+      end_at: nullableStr(e.end_at),
+      notes: str(e.notes),
+      tags: str(e.tags),
+    }));
+}
+
+function parseSafeMemories(raw: unknown): Memory[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (m): m is Record<string, unknown> =>
+        object(m) &&
+        typeof m.id === "string" &&
+        typeof m.filename === "string" &&
+        typeof m.title === "string",
+    )
+    .map((m) => ({
+      id: m.id as string,
+      filename: m.filename as string,
+      title: m.title as string,
+      summary: str(m.summary),
+      ...(typeof m.content === "string" ? { content: m.content } : {}),
+      created_at: str(m.created_at),
+      updated_at: str(m.updated_at),
+    }));
+}
+
+function parseSafeWindowMeta(raw: unknown): AppData["windowMeta"] | undefined {
+  if (!object(raw)) return undefined;
+  const archived = raw.archivedTaskCount;
+  const totalJournal = raw.totalJournalCount;
+  const windowDays = raw.metricEntriesWindowDays;
+  if (
+    typeof archived !== "number" || !Number.isFinite(archived) ||
+    typeof totalJournal !== "number" || !Number.isFinite(totalJournal) ||
+    typeof windowDays !== "number" || !Number.isFinite(windowDays)
+  ) {
+    return undefined;
+  }
+  const totalMetricEntries = raw.totalMetricEntryCount;
+  return {
+    archivedTaskCount: Math.max(0, Math.floor(archived)),
+    totalJournalCount: Math.max(0, Math.floor(totalJournal)),
+    metricEntriesWindowDays: Math.max(0, Math.floor(windowDays)),
+    ...(typeof totalMetricEntries === "number" && Number.isFinite(totalMetricEntries)
+      ? { totalMetricEntryCount: Math.max(0, Math.floor(totalMetricEntries)) }
+      : {}),
+  };
+}
+
 export function safeWorkspaceData(value: unknown): AppData {
   if (!object(value)) {
     throw new Error("Could not load your workspace. Please try again.");
   }
   if (typeof value.error === "string") {
-    throw new Error(
-      value.error || "Could not load your workspace. Please try again.",
-    );
+    throw new Error(value.error || "Could not load your workspace. Please try again.");
   }
   if (
     !object(value.profile) ||
@@ -138,194 +266,35 @@ export function safeWorkspaceData(value: unknown): AppData {
   }
   const profile: Profile = {
     name: value.profile.name,
-    role: typeof value.profile.role === "string" ? value.profile.role : "",
-    context:
-      typeof value.profile.context === "string" ? value.profile.context : "",
-    goals: typeof value.profile.goals === "string" ? value.profile.goals : "",
+    role: str(value.profile.role),
+    context: str(value.profile.context),
+    goals: str(value.profile.goals),
     timezone: value.profile.timezone,
-    onboarded:
-      value.profile.onboarded === true || value.profile.onboarded === 1 ? 1 : 0,
+    onboarded: value.profile.onboarded === true || value.profile.onboarded === 1 ? 1 : 0,
   };
-  const tasks: Task[] = Array.isArray(value.tasks)
-    ? value.tasks
-        .filter(
-          (t): t is Record<string, unknown> =>
-            object(t) &&
-            typeof t.id === "string" &&
-            typeof t.title === "string",
-        )
-        .map((t) => ({
-          id: t.id as string,
-          title: t.title as string,
-          notes: typeof t.notes === "string" ? t.notes : "",
-          tag: typeof t.tag === "string" ? t.tag : "",
-          kind: t.kind === "event" ? "event" : "task",
-          priority:
-            t.priority === "high" || t.priority === "low"
-              ? t.priority
-              : "normal",
-          due_at: typeof t.due_at === "string" ? t.due_at : null,
-          done: t.done === true || t.done === 1 ? 1 : 0,
-          completed_at:
-            typeof t.completed_at === "string" ? t.completed_at : null,
-          created_at: typeof t.created_at === "string" ? t.created_at : "",
-          updated_at: typeof t.updated_at === "string" ? t.updated_at : "",
-        }))
-    : [];
-  const journal: Journal[] = Array.isArray(value.journal)
-    ? value.journal
-        .filter(
-          (j): j is Record<string, unknown> =>
-            object(j) && typeof j.id === "string" && typeof j.body === "string",
-        )
-        .map((j) => ({
-          id: j.id as string,
-          body: j.body as string,
-          summary: typeof j.summary === "string" ? j.summary : null,
-          created_at: typeof j.created_at === "string" ? j.created_at : "",
-        }))
-    : [];
-  const metrics: Metric[] = Array.isArray(value.metrics)
-    ? value.metrics
-        .filter(
-          (m): m is Record<string, unknown> =>
-            object(m) &&
-            typeof m.id === "string" &&
-            typeof m.title === "string",
-        )
-        .map((m) => ({
-          id: m.id as string,
-          title: m.title as string,
-          type: METRIC_TYPES.includes(m.type as Metric["type"])
-            ? (m.type as Metric["type"])
-            : "quantity",
-          unit: typeof m.unit === "string" ? m.unit : "",
-          goal:
-            typeof m.goal === "number" && Number.isFinite(m.goal)
-              ? m.goal
-              : null,
-          frequency:
-            m.frequency === "weekly" || m.frequency === "monthly"
-              ? m.frequency
-              : "daily",
-          aggregation: AGGREGATIONS.includes(
-            m.aggregation as Metric["aggregation"],
-          )
-            ? (m.aggregation as Metric["aggregation"])
-            : "sum",
-          category: typeof m.category === "string" ? m.category : "",
-          tags: typeof m.tags === "string" ? m.tags : "",
-          notes: typeof m.notes === "string" ? m.notes : "",
-          icon: typeof m.icon === "string" ? m.icon : "",
-          ...(m.pinned !== undefined
-            ? { pinned: m.pinned === true || m.pinned === 1 }
-            : {}),
-          created_at: typeof m.created_at === "string" ? m.created_at : "",
-          updated_at: typeof m.updated_at === "string" ? m.updated_at : "",
-        }))
-    : [];
-  const metricEntries: MetricEntry[] = Array.isArray(value.metricEntries)
-    ? value.metricEntries
-        .filter(
-          (e): e is Record<string, unknown> =>
-            object(e) &&
-            typeof e.id === "string" &&
-            typeof e.metric_id === "string" &&
-            typeof e.value === "number" &&
-            Number.isFinite(e.value) &&
-            typeof e.recorded_at === "string",
-        )
-        .map((e) => ({
-          id: e.id as string,
-          metric_id: e.metric_id as string,
-          value: e.value as number,
-          recorded_at: e.recorded_at as string,
-          end_at: typeof e.end_at === "string" ? e.end_at : null,
-          notes: typeof e.notes === "string" ? e.notes : "",
-          tags: typeof e.tags === "string" ? e.tags : "",
-        }))
-    : [];
-  const memories: Memory[] = Array.isArray(value.memories)
-    ? value.memories
-        .filter(
-          (m): m is Record<string, unknown> =>
-            object(m) &&
-            typeof m.id === "string" &&
-            typeof m.filename === "string" &&
-            typeof m.title === "string",
-        )
-        .map((m) => ({
-          id: m.id as string,
-          filename: m.filename as string,
-          title: m.title as string,
-          summary: typeof m.summary === "string" ? m.summary : "",
-          ...(typeof m.content === "string" ? { content: m.content } : {}),
-          created_at: typeof m.created_at === "string" ? m.created_at : "",
-          updated_at: typeof m.updated_at === "string" ? m.updated_at : "",
-        }))
-    : [];
+  const taskTrackerLinks = object(value.taskTrackerLinks)
+    ? Object.entries(value.taskTrackerLinks).reduce<Record<string, string>>((acc, [k, v]) => {
+        if (typeof v === "string" && v) acc[k] = v;
+        return acc;
+      }, Object.create(null))
+    : undefined;
+  const windowMeta = parseSafeWindowMeta(value.windowMeta);
   return {
     profile,
-    tasks,
-    journal,
+    tasks: parseSafeTasks(value.tasks),
+    journal: parseSafeJournal(value.journal),
     messages: safeMessages(value.messages),
-    metrics,
-    metricEntries,
-    memories,
-    ...(object(value.taskTrackerLinks)
-      ? {
-          taskTrackerLinks: Object.entries(value.taskTrackerLinks).reduce<Record<string, string>>(
-            (acc, [k, v]) => {
-              if (typeof v === "string" && v) acc[k] = v;
-              return acc;
-            },
-            Object.create(null),
-          ),
-        }
-      : {}),
+    metrics: parseSafeMetrics(value.metrics),
+    metricEntries: parseSafeMetricEntries(value.metricEntries),
+    memories: parseSafeMemories(value.memories),
+    ...(taskTrackerLinks ? { taskTrackerLinks } : {}),
     aiConfigured: Boolean(value.aiConfigured),
     geminiConfigured:
-      value.geminiConfigured !== undefined
-        ? Boolean(value.geminiConfigured)
-        : undefined,
+      value.geminiConfigured !== undefined ? Boolean(value.geminiConfigured) : undefined,
     openAiConfigured:
-      value.openAiConfigured !== undefined
-        ? Boolean(value.openAiConfigured)
-        : undefined,
+      value.openAiConfigured !== undefined ? Boolean(value.openAiConfigured) : undefined,
     aiBaseUrl: typeof value.aiBaseUrl === "string" ? value.aiBaseUrl : undefined,
     keyStorageReady: Boolean(value.keyStorageReady),
-    ...(object(value.windowMeta) &&
-    typeof value.windowMeta.archivedTaskCount === "number" &&
-    Number.isFinite(value.windowMeta.archivedTaskCount) &&
-    typeof value.windowMeta.totalJournalCount === "number" &&
-    Number.isFinite(value.windowMeta.totalJournalCount) &&
-    typeof value.windowMeta.metricEntriesWindowDays === "number" &&
-    Number.isFinite(value.windowMeta.metricEntriesWindowDays)
-      ? {
-          windowMeta: {
-            archivedTaskCount: Math.max(
-              0,
-              Math.floor(value.windowMeta.archivedTaskCount),
-            ),
-            totalJournalCount: Math.max(
-              0,
-              Math.floor(value.windowMeta.totalJournalCount),
-            ),
-            metricEntriesWindowDays: Math.max(
-              0,
-              Math.floor(value.windowMeta.metricEntriesWindowDays),
-            ),
-            ...(typeof value.windowMeta.totalMetricEntryCount === "number" &&
-            Number.isFinite(value.windowMeta.totalMetricEntryCount)
-              ? {
-                  totalMetricEntryCount: Math.max(
-                    0,
-                    Math.floor(value.windowMeta.totalMetricEntryCount),
-                  ),
-                }
-              : {}),
-          },
-        }
-      : {}),
+    ...(windowMeta ? { windowMeta } : {}),
   };
 }

@@ -331,54 +331,48 @@ export function useSheetDrag({
       sheetHeight = attachedEl.getBoundingClientRect().height || window.innerHeight * 0.6;
     }
 
+    function tryLockAxis(dx: number, dy: number, el: HTMLElement): boolean {
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      if (absX <= LOCK_THRESHOLD_PX && absY <= LOCK_THRESHOLD_PX) return false;
+      if (absY <= absX) {
+        locked = "horizontal";
+        tracking = false;
+        return false;
+      }
+      const canLockVertical =
+        startOffsetY !== 0 ||
+        dy > LOCK_THRESHOLD_PX ||
+        (startedOnHandle && dy < -LOCK_THRESHOLD_PX);
+      if (!canLockVertical) {
+        tracking = false;
+        return false;
+      }
+      if (!startedOnHandle && (scrollRef?.current?.scrollTop ?? 0) > 0) {
+        tracking = false;
+        return false;
+      }
+      locked = "vertical";
+      const activeEl = document.activeElement;
+      if (
+        activeEl instanceof HTMLElement &&
+        activeEl.matches("input, textarea, select, [contenteditable]")
+      ) {
+        activeEl.blur();
+      }
+      freezeAnimations(el);
+      setIsDragging(true);
+      return true;
+    }
+
     function onTouchMove(e: TouchEvent) {
-      if (!tracking || !attachedEl || dismissingRef.current) return;
-      if (e.touches.length !== 1) return;
+      if (!tracking || !attachedEl || dismissingRef.current || e.touches.length !== 1) return;
       const t = e.touches[0];
       if (!t) return;
 
       const dx = t.clientX - startX;
       const dy = t.clientY - startY;
-
-      if (locked === "none") {
-        const absX = Math.abs(dx);
-        const absY = Math.abs(dy);
-        if (absX <= LOCK_THRESHOLD_PX && absY <= LOCK_THRESHOLD_PX) return;
-
-        if (absY > absX) {
-          if (
-            startOffsetY !== 0 ||
-            dy > LOCK_THRESHOLD_PX ||
-            (startedOnHandle && dy < -LOCK_THRESHOLD_PX)
-          ) {
-            if (!startedOnHandle) {
-              const scroller = scrollRef?.current;
-              if (scroller && scroller.scrollTop > 0) {
-                tracking = false;
-                return;
-              }
-            }
-            locked = "vertical";
-            const activeEl = document.activeElement;
-            if (
-              activeEl instanceof HTMLElement &&
-              activeEl.matches("input, textarea, select, [contenteditable]")
-            ) {
-              activeEl.blur();
-            }
-            freezeAnimations(attachedEl);
-            setIsDragging(true);
-          } else {
-            tracking = false;
-            return;
-          }
-        } else {
-          locked = "horizontal";
-          tracking = false;
-          return;
-        }
-      }
-
+      if (locked === "none" && !tryLockAxis(dx, dy, attachedEl)) return;
       if (locked !== "vertical") return;
 
       if (e.cancelable) e.preventDefault();

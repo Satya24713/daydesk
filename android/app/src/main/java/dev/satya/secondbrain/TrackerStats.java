@@ -70,10 +70,26 @@ final class TrackerStats {
         return localDay;
     }
 
-    /**
-     * Computes the active consecutive-period streak ending at {@code todayLocal}
-     * (or the immediately preceding period if the current period is not yet met).
-     */
+    private static String findEarliestKey(Map<String, Double> periodTotals) {
+        String earliest = null;
+        for (String key : periodTotals.keySet()) {
+            if (key != null && !key.isEmpty() && (earliest == null || key.compareTo(earliest) < 0)) {
+                earliest = key;
+            }
+        }
+        return earliest;
+    }
+
+    private static void stepCalendarBack(Calendar cal, String freq) {
+        if ("monthly".equals(freq)) {
+            cal.add(Calendar.MONTH, -1);
+        } else if ("weekly".equals(freq)) {
+            cal.add(Calendar.DAY_OF_YEAR, -7);
+        } else {
+            cal.add(Calendar.DAY_OF_YEAR, -1);
+        }
+    }
+
     static int computePeriodStreak(
             Map<String, Double> periodTotals,
             Double goal,
@@ -86,15 +102,8 @@ final class TrackerStats {
         }
         String freq = frequency == null ? "daily" : frequency;
         String currentKey = periodKey(todayLocal, freq);
-        if (currentKey.isEmpty()) return 0;
-
-        String earliestKey = null;
-        for (String key : periodTotals.keySet()) {
-            if (key != null && !key.isEmpty() && (earliestKey == null || key.compareTo(earliestKey) < 0)) {
-                earliestKey = key;
-            }
-        }
-        if (earliestKey == null) return 0;
+        String earliestKey = findEarliestKey(periodTotals);
+        if (currentKey.isEmpty() || earliestKey == null) return 0;
 
         TimeZone utc = TimeZone.getTimeZone("UTC");
         SimpleDateFormat fmt = new SimpleDateFormat(
@@ -112,7 +121,6 @@ final class TrackerStats {
 
         Calendar cal = Calendar.getInstance(utc);
         cal.setTime(startDate);
-
         int streak = 0;
         boolean isCurrent = true;
         for (int i = 0; i < MAX_STREAK_PERIODS; i++) {
@@ -126,13 +134,7 @@ final class TrackerStats {
                 break;
             }
             isCurrent = false;
-            if ("monthly".equals(freq)) {
-                cal.add(Calendar.MONTH, -1);
-            } else if ("weekly".equals(freq)) {
-                cal.add(Calendar.DAY_OF_YEAR, -7);
-            } else {
-                cal.add(Calendar.DAY_OF_YEAR, -1);
-            }
+            stepCalendarBack(cal, freq);
         }
         return streak;
     }

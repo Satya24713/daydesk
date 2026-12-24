@@ -143,6 +143,141 @@ function prewarmDuringSplash() {
   prefetchAutomationsAndNotifications();
 }
 
+function resolveAttachedMemoriesForSend(
+  sourceMemoryIds: string[],
+  memories: AppData["memories"] | undefined,
+) {
+  const validMemoryIds = sourceMemoryIds
+    .filter((id) => memories?.some((m) => m.id === id))
+    .slice(0, MAX_ATTACHED_MEMORIES);
+  const sentMemories = validMemoryIds
+    .map((id) => {
+      const mem = memories?.find((m) => m.id === id);
+      return mem ? { id: mem.id, title: mem.title } : null;
+    })
+    .filter((m): m is { id: string; title: string } => m !== null);
+  return { validMemoryIds, sentMemories };
+}
+
+function buildAssistantUiContext(params: {
+  view: View;
+  tag: string;
+  calendarDate: string;
+  horizon: Horizon;
+  upcomingVisibleTasks: Task[];
+  activeTodayTasks: Task[];
+  tasks: Task[];
+  isFirstMessage: boolean;
+}) {
+  const { view, tag, calendarDate, horizon, upcomingVisibleTasks, activeTodayTasks, tasks, isFirstMessage } = params;
+  const visibleTasks =
+    view === "upcoming"
+      ? upcomingVisibleTasks
+      : view === "today"
+        ? activeTodayTasks
+        : tasks.filter((t) => !t.done);
+  return {
+    active_view: view,
+    ...(tag ? { active_tag: tag } : {}),
+    ...(calendarDate ? { calendar_date: calendarDate } : {}),
+    ...(view === "upcoming" ? { horizon } : {}),
+    visible_task_ids: visibleTasks.slice(0, 100).map((t) => t.id),
+    is_first_message: isFirstMessage,
+  };
+}
+
+function mergeAssistantTurnIntoData(
+  current: AppData | null,
+  optimisticUser: Message,
+  optimisticReply: Message,
+  result: { id: string; userId?: string; reply: string; proposal_error?: string },
+  finalThinking: string | undefined,
+  actions: NonNullable<Message["proposal"]>,
+): AppData | null {
+  if (!current) return current;
+  const userMsg = { ...optimisticUser, id: result.userId || optimisticUser.id };
+  const assistantMsg = {
+    ...optimisticReply,
+    id: result.id,
+    content: result.reply,
+    ...(finalThinking ? { thinking: finalThinking } : {}),
+    proposal: actions,
+    proposal_error: result.proposal_error,
+  };
+  const existingIds = new Set(current.messages.map((m) => m.id));
+  const nextMessages = [...current.messages];
+  if (!existingIds.has(userMsg.id)) {
+    existingIds.add(userMsg.id);
+    nextMessages.push(userMsg);
+  }
+  if (!existingIds.has(assistantMsg.id)) {
+    nextMessages.push(assistantMsg);
+  }
+  return { ...current, messages: nextMessages };
+}
+
+async function syncAppliedLinkedTrackers(
+  linkedTrackers: { taskId: string; metricId: string }[] | undefined,
+) {
+  if (!linkedTrackers?.length) return;
+  for (const link of linkedTrackers) {
+    if (link.taskId) setLinkedTrackerId(link.taskId, link.metricId || "");
+  }
+  if (!hasNativeBridge()) return;
+  let latestLinks: Record<string, string> | null = null;
+  for (const link of linkedTrackers) {
+    if (!link.taskId) continue;
+    try {
+      latestLinks = await setTaskTrackerLinkApi(link.taskId, link.metricId || null);
+    } catch {
+      // Keep optimistic cache update if persistence fails transiently.
+    }
+  }
+  if (latestLinks) hydrateTaskTrackerLinks(latestLinks);
+}
+
+function mergeCreatedJournalEntry(prev: AppData | null, entry: Journal): AppData | null {
+  if (!prev) return prev;
+  const normalized: Journal = {
+    id: entry.id,
+    body: typeof entry.body === "string" ? entry.body : "",
+    summary: typeof entry.summary === "string" ? entry.summary : null,
+    created_at:
+      typeof entry.created_at === "string" && entry.created_at
+        ? entry.created_at
+        : new Date().toISOString(),
+  };
+  const exists = prev.journal.some((j) => j.id === normalized.id);
+  const nextJournal = exists
+    ? prev.journal.map((j) => (j.id === normalized.id ? normalized : j))
+    : [normalized, ...prev.journal];
+  return {
+    ...prev,
+    journal: nextJournal,
+    ...(prev.windowMeta && !exists
+      ? {
+          windowMeta: {
+            ...prev.windowMeta,
+            totalJournalCount: prev.windowMeta.totalJournalCount + 1,
+          },
+        }
+      : {}),
+  };
+}
+
+function workspaceShellClass(view: View) {
+  if (view === "tracker") return "app-shell app-shell--wide app-shell--tracker";
+  if (view === "today") return "app-shell app-shell--today";
+  return "app-shell";
+}
+
+function getRecoveryExitHref() {
+  if (typeof window === "undefined") return "/";
+  const url = new URL(window.location.href);
+  url.searchParams.delete("recovery");
+  return url.pathname + url.search + url.hash;
+}
+
 export default function Workspace() {
   const [data, setData] = useState<AppData | null>(null);
   const dataRef = useRef<AppData | null>(data);
@@ -1335,34 +1470,22 @@ export default function Workspace() {
     rawText: string,
     options?: { memoryIds?: string[]; isResend?: boolean; isFirstMessage?: boolean },
   ) {
-    const isResend = !!options?.isResend;
+    const isResend = Boolean(options?.isResend);
     const trimmed = rawText.trim();
     const prevAttachedImages = isResend ? [] : attachedImages;
     const prevAttachedMemories = isResend ? [] : attachedMemories;
-    const imagesToSend = prevAttachedImages.map(({ mimeType, data: imgData }) => ({
-      mimeType,
-      data: imgData,
-    }));
-    const sentImagePreviews = prevAttachedImages.map(({ name, previewUrl }) => ({
-      name,
-      previewUrl,
-    }));
-    if (
-      (!trimmed && !imagesToSend.length) ||
-      aiRequest.current ||
-      aiBusyRef.current ||
-      clearingAi ||
-      !data?.aiConfigured
-    )
+    const imagesToSend = prevAttachedImages.map(({ mimeType, data: imgData }) => ({ mimeType, data: imgData }));
+    const sentImagePreviews = prevAttachedImages.map(({ name, previewUrl }) => ({ name, previewUrl }));
+    if ((!trimmed && !imagesToSend.length) || aiRequest.current || aiBusyRef.current || clearingAi || !data?.aiConfigured) {
       return;
-    const displayText =
-      trimmed ||
-      `Attached ${imagesToSend.length} photo${imagesToSend.length === 1 ? "" : "s"}`;
+    }
 
+    const displayText = trimmed || `Attached ${imagesToSend.length} photo${imagesToSend.length === 1 ? "" : "s"}`;
     aiCancelledRef.current = false;
     lastSentPromptRef.current = trimmed;
     lastSentImagesRef.current = prevAttachedImages;
     lastSentMemoriesRef.current = options?.memoryIds ? [] : prevAttachedMemories;
+
     const controller = new AbortController();
     aiAbortRef.current = controller;
     aiRequest.current = true;
@@ -1376,20 +1499,10 @@ export default function Workspace() {
       setAttachedMemories([]);
     }
     followChat.current = true;
-    const isCurrent = () =>
-      aiAbortRef.current === controller && !controller.signal.aborted;
-    const sourceMemoryIds = isResend
-      ? (options?.memoryIds ?? [])
-      : (options?.memoryIds ?? prevAttachedMemories);
-    const validMemoryIds = sourceMemoryIds
-      .filter((id) => data.memories?.some((m) => m.id === id))
-      .slice(0, MAX_ATTACHED_MEMORIES);
-    const sentMemories = validMemoryIds
-      .map((id) => {
-        const mem = data.memories?.find((m) => m.id === id);
-        return mem ? { id: mem.id, title: mem.title } : null;
-      })
-      .filter((m): m is { id: string; title: string } => m !== null);
+
+    const isCurrent = () => aiAbortRef.current === controller && !controller.signal.aborted;
+    const sourceMemoryIds = options?.memoryIds ?? (isResend ? [] : prevAttachedMemories);
+    const { validMemoryIds, sentMemories } = resolveAttachedMemoriesForSend(sourceMemoryIds, data.memories);
     const sentAt = new Date().toISOString();
     const optimisticUser: Message = {
       id: crypto.randomUUID(),
@@ -1409,12 +1522,7 @@ export default function Workspace() {
       applied: 0,
       created_at: sentAt,
     };
-    setLiveMessageIds((prev) => {
-      const next = new Set(prev);
-      next.add(optimisticUser.id);
-      next.add(optimisticReply.id);
-      return next;
-    });
+    setLiveMessageIds((prev) => new Set(prev).add(optimisticUser.id).add(optimisticReply.id));
     setPendingChat([optimisticUser, optimisticReply]);
     streamChannel.start();
     let streamedThinking = "";
@@ -1423,8 +1531,7 @@ export default function Workspace() {
       const result = await streamAssistant(
         displayText,
         (content) => {
-          if (!isCurrent()) return;
-          streamChannel.setReply(content);
+          if (isCurrent()) streamChannel.setReply(content);
         },
         {
           sent_at: sentAt,
@@ -1433,21 +1540,16 @@ export default function Workspace() {
           model: selectedModel,
           thinking: thinkingEnabled,
           ...(imagesToSend.length ? { images: imagesToSend } : {}),
-          ui_context: {
-            active_view: view,
-            ...(tag ? { active_tag: tag } : {}),
-            ...(calendarDate ? { calendar_date: calendarDate } : {}),
-            ...(view === "upcoming" ? { horizon } : {}),
-            visible_task_ids: (view === "upcoming"
-              ? upcomingVisibleTasks
-              : view === "today"
-                ? activeTodayTasks
-                : tasks.filter((t) => !t.done)
-            )
-              .slice(0, 100)
-              .map((t) => t.id),
-            is_first_message: options?.isFirstMessage ?? (data?.messages?.length || 0) === 0,
-          },
+          ui_context: buildAssistantUiContext({
+            view,
+            tag,
+            calendarDate,
+            horizon,
+            upcomingVisibleTasks,
+            activeTodayTasks,
+            tasks,
+            isFirstMessage: options?.isFirstMessage ?? (data?.messages?.length || 0) === 0,
+          }),
         },
         () => {
           if (!isCurrent()) return;
@@ -1465,48 +1567,16 @@ export default function Workspace() {
       streamChannel.finish();
       const finalThinking = result.thinking || (streamedThinking.trim() ? streamedThinking : undefined);
       if (finalThinking) {
-        setThinkingByMessageId((prev) => ({
-          ...prev,
-          [result.id]: finalThinking,
-        }));
+        setThinkingByMessageId((prev) => ({ ...prev, [result.id]: finalThinking }));
       }
       const actions = result.actions || result.proposal || [];
       if (actions.length) {
-        setLiveProposalIds((prev) => {
-          const next = new Set(prev);
-          next.add(result.id);
-          return next;
-        });
+        setLiveProposalIds((prev) => new Set(prev).add(result.id));
       }
       beginWorkspaceLoad();
-      setData((current) => {
-        if (!current) return current;
-        const userMsg = {
-          ...optimisticUser,
-          id: result.userId || optimisticUser.id,
-        };
-        const assistantMsg = {
-          ...optimisticReply,
-          id: result.id,
-          content: result.reply,
-          ...(finalThinking ? { thinking: finalThinking } : {}),
-          proposal: actions,
-          proposal_error: result.proposal_error,
-        };
-        const existingIds = new Set(current.messages.map((m) => m.id));
-        const nextMessages = [...current.messages];
-        if (!existingIds.has(userMsg.id)) {
-          existingIds.add(userMsg.id);
-          nextMessages.push(userMsg);
-        }
-        if (!existingIds.has(assistantMsg.id)) {
-          nextMessages.push(assistantMsg);
-        }
-        return {
-          ...current,
-          messages: nextMessages,
-        };
-      });
+      setData((current) =>
+        mergeAssistantTurnIntoData(current, optimisticUser, optimisticReply, result, finalThinking, actions),
+      );
       setPendingChat([]);
     } catch (e) {
       if (!isCurrent()) return;
@@ -1658,12 +1728,9 @@ export default function Workspace() {
       if (busyIdsRef.current.has(id) || !startBusy(id)) return;
       try {
         const currentData = dataRef.current;
-        const message = currentData?.messages.find((m) => m.id === id);
-        const proposal = message?.proposal || [];
+        const proposal = currentData?.messages.find((m) => m.id === id)?.proposal || [];
         const indices = selectedIndices
-          ? selectedIndices.filter(
-              (idx) => Number.isInteger(idx) && idx >= 0 && idx < proposal.length,
-            )
+          ? selectedIndices.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < proposal.length)
           : proposal.map((_, idx) => idx);
         const appliedSubset = indices.map((idx) => proposal[idx]);
         const snapshots = appliedSubset.length
@@ -1676,31 +1743,7 @@ export default function Workspace() {
           messageId: id,
           ...(selectedIndices ? { selectedIndices } : {}),
         });
-        if (applyRes?.linkedTrackers?.length) {
-          for (const link of applyRes.linkedTrackers) {
-            if (link.taskId) {
-              setLinkedTrackerId(link.taskId, link.metricId || "");
-            }
-          }
-          if (hasNativeBridge()) {
-            let latestLinks: Record<string, string> | null = null;
-            for (const link of applyRes.linkedTrackers) {
-              if (link.taskId) {
-                try {
-                  latestLinks = await setTaskTrackerLinkApi(
-                    link.taskId,
-                    link.metricId || null,
-                  );
-                } catch {
-                  // Keep optimistic cache update if persistence fails transiently.
-                }
-              }
-            }
-            if (latestLinks) {
-              hydrateTaskTrackerLinks(latestLinks);
-            }
-          }
-        }
+        await syncAppliedLinkedTrackers(applyRes?.linkedTrackers);
         if (snapshots.length) {
           setAppliedSnapshots((prev) => {
             const next = { ...prev, [id]: snapshots };
@@ -1827,29 +1870,11 @@ export default function Workspace() {
           />
         </PanelErrorBoundary>
       ) : (
-        <main
-          id="main-content"
-          className={
-            view === "tracker"
-              ? "app-shell app-shell--wide app-shell--tracker"
-              : view === "today"
-                ? "app-shell app-shell--today"
-                : "app-shell"
-          }
-        >
+        <main id="main-content" className={workspaceShellClass(view)}>
           {recovery && (
             <p className="form-error" role="status">
               Chat history is temporarily hidden. Your saved data is intact.{" "}
-              <a
-                href={(() => {
-                  if (typeof window === "undefined") return "/";
-                  const url = new URL(window.location.href);
-                  url.searchParams.delete("recovery");
-                  return url.pathname + url.search + url.hash;
-                })()}
-              >
-                Show chat history
-              </a>
+              <a href={getRecoveryExitHref()}>Show chat history</a>
             </p>
           )}
           <Reveal key={view} className="view-enter">
@@ -1921,40 +1946,9 @@ export default function Workspace() {
                 onSaved={saved}
                 onJournalUpdated={handleJournalUpdated}
                 onJournalDeleted={handleJournalDeleted}
-                onJournalCreated={(entry) => {
-                  setData((prev) => {
-                    if (!prev) return prev;
-                    const normalized: Journal = {
-                      id: entry.id,
-                      body: typeof entry.body === "string" ? entry.body : "",
-                      summary:
-                        typeof entry.summary === "string" ? entry.summary : null,
-                      created_at:
-                        typeof entry.created_at === "string" && entry.created_at
-                          ? entry.created_at
-                          : new Date().toISOString(),
-                    };
-                    const exists = prev.journal.some((j) => j.id === normalized.id);
-                    const nextJournal = exists
-                      ? prev.journal.map((j) =>
-                          j.id === normalized.id ? normalized : j,
-                        )
-                      : [normalized, ...prev.journal];
-                    return {
-                      ...prev,
-                      journal: nextJournal,
-                      ...(prev.windowMeta && !exists
-                        ? {
-                            windowMeta: {
-                              ...prev.windowMeta,
-                              totalJournalCount:
-                                prev.windowMeta.totalJournalCount + 1,
-                            },
-                          }
-                        : {}),
-                    };
-                  });
-                }}
+                onJournalCreated={(entry) =>
+                  setData((prev) => mergeCreatedJournalEntry(prev, entry))
+                }
               />
               </PanelErrorBoundary>
             ) : (

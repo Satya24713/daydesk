@@ -316,6 +316,93 @@ const ReceiptGroupCard = memo(function ReceiptGroupCard({
   );
 });
 
+function formatReceiptMetricValue(
+  value: number | undefined,
+  isYesNo: boolean,
+  unit: string,
+  fallback?: string,
+): string {
+  if (value === undefined) return fallback || "";
+  if (isYesNo) return value ? "Yes" : "No";
+  return `${NUMBER_FMT.format(value)}${unit ? ` ${unit}` : ""}`;
+}
+
+function MetricEntryReceiptRow({
+  item,
+  action,
+  data,
+  tz,
+}: {
+  item: AppliedActionSnapshot;
+  action: Action;
+  data: AppData | null;
+  tz: string;
+}) {
+  const liveMetric = data?.metrics.find((m) => m.id === action.metric_id);
+  const unit = liveMetric?.unit || action.unit || "";
+  const rawTs = action.end_at || action.recorded_at;
+  const loggedDateObj = rawTs ? new Date(rawTs) : null;
+  const loggedDate =
+    loggedDateObj && Number.isFinite(loggedDateObj.getTime())
+      ? formatShortDate(loggedDateObj, tz)
+      : item.timestampText || "";
+  const valueLabel = formatReceiptMetricValue(
+    action.value,
+    liveMetric?.type === "yes_no",
+    unit,
+    item.valueText,
+  );
+  const meta =
+    [loggedDate, valueLabel].filter(Boolean).join(" · ") ||
+    item.detailText ||
+    "";
+  return (
+    <div className="receipt" aria-label="Applied tracker log">
+      <div className="receipt-main">
+        <span className="receipt-dot">
+          <Check size={11.5} strokeWidth={2.7} aria-hidden="true" />
+        </span>
+        <div className="receipt-text">
+          <span>
+            <strong>{item.title}</strong>
+          </span>
+          {meta && <span className="receipt-meta tabular">{meta}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GenericReceiptRow({ item }: { item: AppliedActionSnapshot }) {
+  const meta = [item.valueText, item.timestampText, item.detailText]
+    .filter(Boolean)
+    .join(" · ");
+  const isStruck = item.isDelete || item.verb === "Completed";
+  return (
+    <div
+      className="receipt"
+      aria-label={item.isDelete ? "Deleted item" : "Applied change"}
+    >
+      <span className={`receipt-dot ${item.isDelete ? "is-deleted" : ""}`}>
+        {item.isDelete ? (
+          <Trash2 size={11} strokeWidth={2} aria-hidden="true" />
+        ) : (
+          <Check size={11.5} strokeWidth={2.7} aria-hidden="true" />
+        )}
+      </span>
+      <div className="receipt-text">
+        <span>
+          {item.verb}{" "}
+          <strong className={isStruck ? "is-strike" : undefined}>
+            {item.title}
+          </strong>
+        </span>
+        {meta && <span className="receipt-meta tabular">{meta}</span>}
+      </div>
+    </div>
+  );
+}
+
 const AppliedReceiptList = memo(function AppliedReceiptList({
   actions,
   snapshots,
@@ -349,71 +436,18 @@ const AppliedReceiptList = memo(function AppliedReceiptList({
             />
           );
         }
-        const { item, action: a } = entry;
-        if (a.type === "metric_entry") {
-          const liveMetric = data?.metrics.find((m) => m.id === a.metric_id);
-          const unit = liveMetric?.unit || a.unit || "";
-          const rawTs = a.end_at || a.recorded_at;
-          const loggedDateObj = rawTs ? new Date(rawTs) : null;
-          const loggedDate =
-            loggedDateObj && Number.isFinite(loggedDateObj.getTime())
-              ? formatShortDate(loggedDateObj, tz)
-              : item.timestampText || "";
-          const valueLabel =
-            a.value !== undefined
-              ? liveMetric?.type === "yes_no"
-                ? a.value
-                  ? "Yes"
-                  : "No"
-                : `${NUMBER_FMT.format(a.value)}${unit ? ` ${unit}` : ""}`
-              : item.valueText || "";
-          const meta =
-            [loggedDate, valueLabel].filter(Boolean).join(" · ") ||
-            item.detailText ||
-            "";
+        if (entry.action.type === "metric_entry") {
           return (
-            <div className="receipt" key={entry.key} aria-label="Applied tracker log">
-              <div className="receipt-main">
-                <span className="receipt-dot">
-                  <Check size={11.5} strokeWidth={2.7} aria-hidden="true" />
-                </span>
-                <div className="receipt-text">
-                  <span>
-                    <strong>{item.title}</strong>
-                  </span>
-                  {meta && <span className="receipt-meta tabular">{meta}</span>}
-                </div>
-              </div>
-            </div>
+            <MetricEntryReceiptRow
+              key={entry.key}
+              item={entry.item}
+              action={entry.action}
+              data={data}
+              tz={tz}
+            />
           );
         }
-        const meta = [item.valueText, item.timestampText, item.detailText]
-          .filter(Boolean)
-          .join(" · ");
-        return (
-          <div
-            className="receipt"
-            key={entry.key}
-            aria-label={item.isDelete ? "Deleted item" : "Applied change"}
-          >
-            <span className={`receipt-dot ${item.isDelete ? "is-deleted" : ""}`}>
-              {item.isDelete ? (
-                <Trash2 size={11} strokeWidth={2} aria-hidden="true" />
-              ) : (
-                <Check size={11.5} strokeWidth={2.7} aria-hidden="true" />
-              )}
-            </span>
-            <div className="receipt-text">
-              <span>
-                {item.verb}{" "}
-                <strong className={item.isDelete || item.verb === "Completed" ? "is-strike" : undefined}>
-                  {item.title}
-                </strong>
-              </span>
-              {meta && <span className="receipt-meta tabular">{meta}</span>}
-            </div>
-          </div>
-        );
+        return <GenericReceiptRow key={entry.key} item={entry.item} />;
       })}
     </div>
   );
@@ -445,6 +479,68 @@ type ProposalRowBaseProps = {
 
 type FallbackMetricSummary = Pick<AppData["metrics"][number], "type" | "title" | "unit" | "aggregation" | "category">;
 
+function resolveTaskProposalDue(
+  action: Action,
+  existingTask: AppData["tasks"][number] | undefined,
+  tz: string,
+  todayIso: string,
+): { oldDue: string; newDue: string } {
+  const oldDue =
+    action.type === "task_update" && existingTask?.due_at && action.due_at !== undefined
+      ? formatShortDue(existingTask.due_at, tz, todayIso)
+      : "";
+  let newDue = "Unscheduled";
+  if (action.due_at) {
+    newDue = formatShortDue(action.due_at, tz, todayIso);
+  } else if (!(action.type === "task_update" && action.due_at === null) && existingTask?.due_at) {
+    newDue = formatShortDue(existingTask.due_at, tz, todayIso);
+  }
+  return { oldDue, newDue };
+}
+
+function TaskProposalMeta({
+  action,
+  oldDue,
+  newDue,
+  isDel,
+  taskTag,
+  linkedMetric,
+}: {
+  action: Action;
+  oldDue: string;
+  newDue: string;
+  isDel: boolean;
+  taskTag: string;
+  linkedMetric: AppData["metrics"][number] | undefined;
+}) {
+  const primaryMeta = oldDue ? (
+    <>
+      <span className="diff-old">{oldDue}</span>
+      <span className="diff-arrow" aria-hidden="true">→</span>
+      {newDue}
+    </>
+  ) : action.type === "task_update" && action.done !== undefined ? (
+    action.done ? "Mark complete" : "Reopen task"
+  ) : (
+    `${newDue}${isDel && taskTag ? ` · ${taskTag}` : ""}`
+  );
+
+  return (
+    <span className="row-meta tabular">
+      {primaryMeta}
+      {linkedMetric ? (
+        <>
+          {" · "}
+          <Link2 size={11} strokeWidth={2.2} style={{ display: "inline", verticalAlign: "-1px" }} aria-hidden="true" />{" "}
+          {linkedMetric.title}
+        </>
+      ) : action.type === "task_update" && action.metric_id === "" ? (
+        <>{" · Unlink tracker"}</>
+      ) : null}
+    </span>
+  );
+}
+
 function TaskProposalRow({
   action: a,
   title,
@@ -468,63 +564,39 @@ function TaskProposalRow({
       : undefined;
   const taskTag = a.tag ?? existingTask?.tag ?? "";
   const colors = taskTag ? tagColorMap.get(taskTag) : undefined;
-  const hasStripe = !!taskTag;
   const isDel = a.type.endsWith("_delete");
-  const oldDue =
-    a.type === "task_update" && existingTask?.due_at && a.due_at !== undefined
-      ? formatShortDue(existingTask.due_at, tz, todayIso)
-      : "";
-  const newDue = a.due_at
-    ? formatShortDue(a.due_at, tz, todayIso)
-    : a.type === "task_update" && a.due_at === null
-      ? "Unscheduled"
-      : existingTask?.due_at
-        ? formatShortDue(existingTask.due_at, tz, todayIso)
-        : "Unscheduled";
+  const { oldDue, newDue } = resolveTaskProposalDue(a, existingTask, tz, todayIso);
   const prio = a.priority ?? existingTask?.priority ?? "normal";
   const linkedMetric = a.metric_id
     ? data?.metrics?.find((m) => m.id === a.metric_id)
     : undefined;
+  const rowTone = isDel ? "is-danger" : taskTag ? "has-stripe" : "";
+  const tagStyle =
+    !isDel && colors
+      ? ({
+          "--tag-color": colors["--tag-color"],
+          "--tag-bg": colors["--tag-bg"],
+        } as CSSProperties)
+      : undefined;
 
   return (
     <div
-      className={`native-row ${isDel ? "is-danger" : hasStripe ? "has-stripe" : ""} ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
-      style={
-        !isDel && colors
-          ? ({
-              "--tag-color": colors["--tag-color"],
-              "--tag-bg": colors["--tag-bg"],
-            } as CSSProperties)
-          : undefined
-      }
+      className={`native-row ${rowTone} ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
+      style={tagStyle}
       onClick={showCheck && !isApplying ? onToggle : undefined}
     >
       {showCheck &&
         renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
       <div className="row-body">
         <span className="row-title">{title}</span>
-        <span className="row-meta tabular">
-          {oldDue ? (
-            <>
-              <span className="diff-old">{oldDue}</span>
-              <span className="diff-arrow" aria-hidden="true">→</span>
-              {newDue}
-            </>
-          ) : a.type === "task_update" && a.done !== undefined ? (
-            a.done ? "Mark complete" : "Reopen task"
-          ) : (
-            `${newDue}${isDel && taskTag ? ` · ${taskTag}` : ""}`
-          )}
-          {linkedMetric ? (
-            <>
-              {" · "}
-              <Link2 size={11} strokeWidth={2.2} style={{ display: "inline", verticalAlign: "-1px" }} aria-hidden="true" />{" "}
-              {linkedMetric.title}
-            </>
-          ) : a.type === "task_update" && a.metric_id === "" ? (
-            <>{" · Unlink tracker"}</>
-          ) : null}
-        </span>
+        <TaskProposalMeta
+          action={a}
+          oldDue={oldDue}
+          newDue={newDue}
+          isDel={isDel}
+          taskTag={taskTag}
+          linkedMetric={linkedMetric}
+        />
       </div>
       <div className="row-right">
         {!isDel && taskTag && <span className="cat-label">{taskTag}</span>}
@@ -607,6 +679,74 @@ function MetricUpdateDiffs({
   );
 }
 
+function MetricPinnedBadge({
+  actionPinned,
+  showPinned,
+}: {
+  actionPinned: boolean | undefined;
+  showPinned: number | boolean | undefined;
+}) {
+  if (actionPinned !== undefined) {
+    return (
+      <span className={`mini-tag ${actionPinned ? "" : "is-muted"}`}>
+        {actionPinned ? "Pinned" : "Unpin"}
+      </span>
+    );
+  }
+  return showPinned ? <span className="mini-tag">Pinned</span> : null;
+}
+
+function LinkedParentMetricRow({
+  action: a,
+  title,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+  isBrokenTarget,
+  unit,
+  fallbackMetric,
+  showPinned,
+}: ProposalRowBaseProps & {
+  isBrokenTarget: boolean;
+  unit: string;
+  fallbackMetric: FallbackMetricSummary;
+  showPinned: number | boolean | undefined;
+}) {
+  const goalPart = a.goal ? ` · ${a.goal}${unit ? ` ${unit}` : ""}` : "";
+  const freqPart = a.frequency ? ` ${a.frequency}` : "";
+  const aggPart = a.aggregation ? ` · ${a.aggregation}` : "";
+  return (
+    <div
+      className={`native-row ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
+      onClick={showCheck && !isApplying ? onToggle : undefined}
+    >
+      <div className="link-gutter has-out">
+        {showCheck &&
+          renderCheckBtn(
+            checked,
+            `Create ${title} tracker`,
+            onToggle,
+            isApplying,
+            isBrokenTarget,
+          )}
+      </div>
+      <div className="row-body">
+        <span className="row-title">{title}</span>
+        <span className="row-meta tabular">
+          {`New tracker${goalPart}${freqPart}${aggPart}`}
+        </span>
+      </div>
+      <div className="row-right">
+        {a.icon && (
+          <TrackerIcon icon={a.icon} metric={fallbackMetric} size={14} />
+        )}
+        {showPinned && <span className="mini-tag">Pinned</span>}
+      </div>
+    </div>
+  );
+}
+
 function MetricProposalRow({
   action: a,
   title,
@@ -626,7 +766,7 @@ function MetricProposalRow({
   const unit = a.unit ?? existingMetric?.unit ?? "";
   const hasDiffs =
     a.type === "metric_update" &&
-    (a.goal !== undefined || a.icon !== undefined || a.unit !== undefined || a.frequency !== undefined);
+    [a.goal, a.icon, a.unit, a.frequency].some((v) => v !== undefined);
   const fallbackMetric: FallbackMetricSummary = {
     type: a.metric_type || existingMetric?.type || "quantity",
     title: a.title || existingMetric?.title || "",
@@ -638,38 +778,27 @@ function MetricProposalRow({
 
   if (isLinkedParent) {
     return (
-      <div
-        className={`native-row ${showCheck ? "is-clickable" : ""} ${!checked ? "is-skipped" : ""}`}
-        onClick={showCheck && !isApplying ? onToggle : undefined}
-      >
-        <div className="link-gutter has-out">
-          {showCheck &&
-            renderCheckBtn(
-              checked,
-              `Create ${title} tracker`,
-              onToggle,
-              isApplying,
-              isBrokenTarget,
-            )}
-        </div>
-        <div className="row-body">
-          <span className="row-title">{title}</span>
-          <span className="row-meta tabular">
-            New tracker
-            {a.goal ? ` · ${a.goal}${unit ? ` ${unit}` : ""}` : ""}
-            {a.frequency ? ` ${a.frequency}` : ""}
-            {a.aggregation ? ` · ${a.aggregation}` : ""}
-          </span>
-        </div>
-        <div className="row-right">
-          {a.icon && (
-            <TrackerIcon icon={a.icon} metric={fallbackMetric} size={14} />
-          )}
-          {showPinned && <span className="mini-tag">Pinned</span>}
-        </div>
-      </div>
+      <LinkedParentMetricRow
+        action={a}
+        title={title}
+        checked={checked}
+        showCheck={showCheck}
+        isApplying={isApplying}
+        onToggle={onToggle}
+        isBrokenTarget={isBrokenTarget}
+        unit={unit}
+        fallbackMetric={fallbackMetric}
+        showPinned={showPinned}
+      />
     );
   }
+
+  const summaryParts = [
+    a.type === "metric" ? "New tracker" : "Update tracker",
+    a.metric_type ? a.metric_type.replaceAll("_", " ") : "",
+    a.goal ? `${a.goal}${unit ? ` ${unit}` : ""}` : "",
+  ].filter(Boolean);
+  const summaryText = `${summaryParts.join(" · ")}${a.frequency ? ` ${a.frequency}` : ""}`;
 
   return (
     <div
@@ -683,13 +812,7 @@ function MetricProposalRow({
             renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
           <span className="row-title">{title}</span>
         </div>
-        {a.pinned !== undefined ? (
-          <span className={`mini-tag ${a.pinned ? "" : "is-muted"}`}>
-            {a.pinned ? "Pinned" : "Unpin"}
-          </span>
-        ) : showPinned ? (
-          <span className="mini-tag">Pinned</span>
-        ) : null}
+        <MetricPinnedBadge actionPinned={a.pinned} showPinned={showPinned} />
       </div>
       {hasDiffs ? (
         <MetricUpdateDiffs
@@ -699,15 +822,46 @@ function MetricProposalRow({
           fallbackMetric={fallbackMetric}
         />
       ) : (
-        <span className="row-meta tabular">
-          {a.type === "metric" ? "New tracker" : "Update tracker"}
-          {a.metric_type ? ` · ${a.metric_type.replaceAll("_", " ")}` : ""}
-          {a.goal ? ` · ${a.goal}${unit ? ` ${unit}` : ""}` : ""}
-          {a.frequency ? ` · ${a.frequency}` : ""}
-        </span>
+        <span className="row-meta tabular">{summaryText}</span>
       )}
     </div>
   );
+}
+
+function formatEntryProposalTitle(
+  actionType: Action["type"],
+  isDel: boolean,
+  title: string,
+  valueLabel: string,
+): string {
+  if (actionType === "metric_entry" && valueLabel) {
+    return `Log ${valueLabel} · ${title}`;
+  }
+  if (isDel && valueLabel) {
+    return `${title} · ${valueLabel}`;
+  }
+  return title;
+}
+
+function formatEntryProposalMeta(
+  isDel: boolean,
+  startIso: string | null | undefined,
+  endIso: string | null | undefined,
+  entryNotes: string | null | undefined,
+  tz: string,
+  todayIso: string,
+): string {
+  const parts: string[] = [];
+  if (isDel) parts.push("Delete entry");
+  const timePart = [
+    startIso ? formatShortDue(startIso, tz, todayIso) : "",
+    endIso ? `→ ${formatClock(endIso, tz)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (timePart) parts.push(timePart);
+  if (entryNotes) parts.push(entryNotes);
+  return parts.join(" · ");
 }
 
 function MetricEntryProposalRow({
@@ -737,18 +891,22 @@ function MetricEntryProposalRow({
   );
   const unit = a.unit || refMetric?.unit || metric?.unit || "";
   const rawVal = a.value ?? existingEntry?.value;
+  const isYesNo = (metric?.type ?? refMetric?.metric_type) === "yes_no";
   const valueLabel =
-    rawVal !== undefined
-      ? (metric?.type ?? refMetric?.metric_type) === "yes_no"
+    rawVal === undefined
+      ? ""
+      : isYesNo
         ? rawVal
           ? "Yes"
           : "No"
-        : `${rawVal}${unit ? ` ${unit}` : ""}`
-      : "";
+        : `${rawVal}${unit ? ` ${unit}` : ""}`;
   const startIso = a.recorded_at ?? existingEntry?.recorded_at;
   const endIso = a.end_at ?? existingEntry?.end_at;
   const entryNotes = a.notes ?? existingEntry?.notes;
   const isLinkedChild = typeof a.metric_ref === "number";
+  const checkLabel = isDel
+    ? `Delete ${title}${valueLabel ? ` ${valueLabel}` : ""}`
+    : `Log ${valueLabel} ${title}`;
 
   return (
     <div
@@ -756,31 +914,14 @@ function MetricEntryProposalRow({
       onClick={showCheck && !isApplying ? onToggle : undefined}
     >
       <div className={isLinkedChild ? "link-gutter has-in" : undefined}>
-        {showCheck &&
-          renderCheckBtn(
-            checked,
-            isDel
-              ? `Delete ${title}${valueLabel ? ` ${valueLabel}` : ""}`
-              : `Log ${valueLabel} ${title}`,
-            onToggle,
-            isApplying,
-          )}
+        {showCheck && renderCheckBtn(checked, checkLabel, onToggle, isApplying)}
       </div>
       <div className="row-body">
         <span className="row-title">
-          {a.type === "metric_entry" && valueLabel
-            ? `Log ${valueLabel} · `
-            : isDel && valueLabel
-              ? `${title} · ${valueLabel}`
-              : ""}
-          {!(isDel && valueLabel) && title}
+          {formatEntryProposalTitle(a.type, isDel, title, valueLabel)}
         </span>
         <span className="row-meta tabular">
-          {isDel ? "Delete entry" : ""}
-          {isDel && (endIso || startIso) ? " · " : ""}
-          {startIso ? formatShortDue(startIso, tz, todayIso) : ""}
-          {endIso ? ` → ${formatClock(endIso, tz)}` : ""}
-          {entryNotes ? ` · ${entryNotes}` : ""}
+          {formatEntryProposalMeta(isDel, startIso, endIso, entryNotes, tz, todayIso)}
         </span>
       </div>
       <div className="row-right">
@@ -1162,175 +1303,276 @@ type ChatMessageItemProps = {
   onToggleDismissProposal: (id: string) => void;
 };
 
-const ChatMessageItem = memo(function ChatMessageItem({
+function UserMessageEditor({
+  draft,
+  aiBusy,
+  onChange,
+  onCancel,
+  onSubmit,
+}: {
+  draft: string;
+  aiBusy: boolean;
+  onChange: (next: string) => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+}) {
+  return (
+    <div className="msg-edit-box">
+      <textarea
+        className="msg-edit-input"
+        value={draft}
+        rows={Math.min(6, Math.max(2, draft.split("\n").length))}
+        autoFocus
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            onCancel();
+          } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            onSubmit();
+          }
+        }}
+      />
+      <div className="msg-edit-actions">
+        <button type="button" className="msg-edit-cancel" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="msg-edit-save"
+          disabled={aiBusy || !draft.trim()}
+          onClick={onSubmit}
+        >
+          Send
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function UserMessageItem({
   message: m,
-  previousUserContent,
-  previousUserId,
+  timeLabel,
+  aiBusy,
+  aiConfigured,
+  animateEnter,
+  isCopied,
+  onCopy,
+  onEditMessage,
+}: {
+  message: Message;
+  timeLabel: string;
+  aiBusy: boolean;
+  aiConfigured: boolean;
+  animateEnter: boolean;
+  isCopied: boolean;
+  onCopy: (id: string, content: string) => void;
+  onEditMessage: (id: string, nextContent: string) => void;
+}) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState(m.content);
+
+  const cancelEdit = () => {
+    setIsEditing(false);
+    setEditDraft(m.content);
+  };
+
+  const submitEdit = () => {
+    const next = editDraft.trim();
+    if (!next || aiBusy) return;
+    setIsEditing(false);
+    onEditMessage(m.id, next);
+  };
+
+  return (
+    <div className={`msg-user-group ${animateEnter ? "ai-msg-enter" : ""}`}>
+      {!!m.images?.length && (
+        <div className="msg-user-images">
+          {m.images.map((img, idx) => (
+            <img
+              key={`${m.id}-img-${idx}`}
+              src={img.previewUrl}
+              alt={img.name}
+              className="msg-user-thumb"
+            />
+          ))}
+        </div>
+      )}
+      {!!m.memories?.length && (
+        <div className="msg-user-memories">
+          {m.memories.map((mem) => (
+            <span key={`${m.id}-mem-${mem.id}`} className="msg-user-memory">
+              <FileText size={16} strokeWidth={2} aria-hidden="true" />
+              <span className="msg-user-memory-label">{mem.title}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {isEditing ? (
+        <UserMessageEditor
+          draft={editDraft}
+          aiBusy={aiBusy}
+          onChange={setEditDraft}
+          onCancel={cancelEdit}
+          onSubmit={submitEdit}
+        />
+      ) : (
+        <div className="msg-user">{m.content}</div>
+      )}
+      {!isEditing && (
+        <div className="msg-footer msg-footer-user">
+          {!!m.content && (
+            <div
+              className={`msg-actions ${isCopied ? "is-visible" : ""}`}
+              role="group"
+              aria-label="Message actions"
+            >
+              {aiConfigured && (
+                <button
+                  type="button"
+                  className="icon-action"
+                  disabled={aiBusy}
+                  aria-label="Edit message"
+                  title="Edit message"
+                  onClick={() => {
+                    setEditDraft(m.content);
+                    setIsEditing(true);
+                  }}
+                >
+                  <Pencil size={13.5} strokeWidth={1.9} aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                className={`icon-action ${isCopied ? "is-done" : ""}`}
+                aria-label={isCopied ? "Copied" : "Copy message"}
+                title={isCopied ? "Copied" : "Copy message"}
+                onClick={() => onCopy(m.id, m.content)}
+              >
+                {isCopied ? (
+                  <Check size={13.5} strokeWidth={2.4} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} strokeWidth={1.9} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          )}
+          <time className="msg-time tabular" dateTime={m.created_at}>
+            {timeLabel}
+          </time>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AssistantProposalSection({
+  message: m,
   data,
   tagColorMap,
   tz,
   todayIso,
-  isStreaming,
-  isApplying,
-  aiBusy,
-  aiConfigured,
-  animateEnter,
   animateProposal,
-  isCopied,
-  isRegenerating,
+  isApplying,
   isDismissed,
   deselectedIndices,
   actionSnapshots,
-  onCopy,
-  onRegenerate,
-  onEditMessage,
   onApplyProposal,
   onToggleActionIndex,
   onToggleDismissProposal,
-}: ChatMessageItemProps) {
-  const formattedContent = m.content ? (
-    <AssistantMarkdown content={m.content} streaming={isStreaming} />
-  ) : null;
-  const timeLabel = formatClock(m.created_at, tz) || formatDue(m.created_at, tz);
-  const [isEditing, setIsEditing] = useState(false);
-  const [editDraft, setEditDraft] = useState(m.content);
-
-  if (m.role === "user") {
+}: Pick<
+  ChatMessageItemProps,
+  | "message"
+  | "data"
+  | "tagColorMap"
+  | "tz"
+  | "todayIso"
+  | "animateProposal"
+  | "isApplying"
+  | "isDismissed"
+  | "deselectedIndices"
+  | "actionSnapshots"
+  | "onApplyProposal"
+  | "onToggleActionIndex"
+  | "onToggleDismissProposal"
+>) {
+  if (!m.proposal?.length) return null;
+  if (m.applied) {
     return (
-      <div className={`msg-user-group ${animateEnter ? "ai-msg-enter" : ""}`}>
-        {!!m.images?.length && (
-          <div className="msg-user-images">
-            {m.images.map((img, idx) => (
-              <img
-                key={`${m.id}-img-${idx}`}
-                src={img.previewUrl}
-                alt={img.name}
-                className="msg-user-thumb"
-              />
-            ))}
-          </div>
-        )}
-        {!!m.memories?.length && (
-          <div className="msg-user-memories">
-            {m.memories.map((mem) => (
-              <span key={`${m.id}-mem-${mem.id}`} className="msg-user-memory">
-                <FileText size={16} strokeWidth={2} aria-hidden="true" />
-                <span className="msg-user-memory-label">{mem.title}</span>
-              </span>
-            ))}
-          </div>
-        )}
-        {isEditing ? (
-          <div className="msg-edit-box">
-            <textarea
-              className="msg-edit-input"
-              value={editDraft}
-              rows={Math.min(6, Math.max(2, editDraft.split("\n").length))}
-              autoFocus
-              onChange={(e) => setEditDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setIsEditing(false);
-                  setEditDraft(m.content);
-                } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                  e.preventDefault();
-                  const next = editDraft.trim();
-                  if (!next || aiBusy) return;
-                  setIsEditing(false);
-                  onEditMessage(m.id, next);
-                }
-              }}
-            />
-            <div className="msg-edit-actions">
-              <button
-                type="button"
-                className="msg-edit-cancel"
-                onClick={() => {
-                  setIsEditing(false);
-                  setEditDraft(m.content);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="msg-edit-save"
-                disabled={aiBusy || !editDraft.trim()}
-                onClick={() => {
-                  const next = editDraft.trim();
-                  if (!next || aiBusy) return;
-                  setIsEditing(false);
-                  onEditMessage(m.id, next);
-                }}
-              >
-                Send
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="msg-user">{m.content}</div>
-        )}
-        {!isEditing && (
-          <div className="msg-footer msg-footer-user">
-            {!!m.content && (
-              <div
-                className={`msg-actions ${isCopied ? "is-visible" : ""}`}
-                role="group"
-                aria-label="Message actions"
-              >
-                {aiConfigured && (
-                  <button
-                    type="button"
-                    className="icon-action"
-                    disabled={aiBusy}
-                    aria-label="Edit message"
-                    title="Edit message"
-                    onClick={() => {
-                      setEditDraft(m.content);
-                      setIsEditing(true);
-                    }}
-                  >
-                    <Pencil size={13.5} strokeWidth={1.9} aria-hidden="true" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`icon-action ${isCopied ? "is-done" : ""}`}
-                  aria-label={isCopied ? "Copied" : "Copy message"}
-                  title={isCopied ? "Copied" : "Copy message"}
-                  onClick={() => onCopy(m.id, m.content)}
-                >
-                  {isCopied ? (
-                    <Check size={13.5} strokeWidth={2.4} aria-hidden="true" />
-                  ) : (
-                    <Copy size={14} strokeWidth={1.9} aria-hidden="true" />
-                  )}
-                </button>
-              </div>
-            )}
-            <time className="msg-time tabular" dateTime={m.created_at}>
-              {timeLabel}
-            </time>
-          </div>
-        )}
+      <AppliedReceiptList
+        actions={m.proposal}
+        snapshots={actionSnapshots}
+        data={data}
+        tz={tz}
+        todayIso={todayIso}
+      />
+    );
+  }
+  if (isDismissed) {
+    return (
+      <div className="dismissed-stub">
+        <div className="dismissed-stub-text">
+          <XCircle size={13.5} aria-hidden="true" />
+          <span>Hidden · {stubSummary(m.proposal, data)}</span>
+        </div>
+        <button
+          type="button"
+          className="stub-restore"
+          onClick={() => onToggleDismissProposal(m.id)}
+        >
+          Restore
+        </button>
       </div>
     );
   }
+  return (
+    <PendingProposalCard
+      messageId={m.id}
+      actions={m.proposal}
+      data={data}
+      tagColorMap={tagColorMap}
+      tz={tz}
+      todayIso={todayIso}
+      animateProposal={animateProposal}
+      isApplying={isApplying}
+      deselectedIndices={deselectedIndices}
+      onApply={onApplyProposal}
+      onToggleIndex={onToggleActionIndex}
+      onDismiss={onToggleDismissProposal}
+    />
+  );
+}
 
+function AssistantMessageItem(props: ChatMessageItemProps & { timeLabel: string }) {
+  const {
+    message: m,
+    timeLabel,
+    previousUserContent,
+    previousUserId,
+    isStreaming,
+    aiBusy,
+    aiConfigured,
+    animateEnter,
+    isCopied,
+    isRegenerating,
+    onCopy,
+    onRegenerate,
+  } = props;
+  const formattedContent = m.content ? (
+    <AssistantMarkdown content={m.content} streaming={isStreaming} />
+  ) : null;
   const canShowActions = !isStreaming && !!m.content;
   const showRegenerate =
     canShowActions && !!previousUserContent && aiConfigured;
+  const showClaimGuard =
+    !m.proposal_error && hasUnbackedMutationClaim(m.content, m.proposal);
 
   return (
     <article className={`turn ${animateEnter ? "ai-msg-enter" : ""}`}>
       <div className="msg-assistant">
-        {formattedContent ? (
-          <div className="prose">{formattedContent}</div>
-        ) : (
-          <div className="prose">
-            <p>Reply interrupted. Send again to retry.</p>
-          </div>
-        )}
+        <div className="prose">
+          {formattedContent ?? <p>Reply interrupted. Send again to retry.</p>}
+        </div>
 
         {m.proposal_error && (
           <div className="error-row" role="alert">
@@ -1341,7 +1583,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
           </div>
         )}
 
-        {!m.proposal_error && hasUnbackedMutationClaim(m.content, m.proposal) && (
+        {showClaimGuard && (
           <div className="claim-guard-notice" role="status">
             <div className="claim-guard-notice-msg">
               <AlertTriangle size={13} aria-hidden="true" />
@@ -1360,46 +1602,7 @@ const ChatMessageItem = memo(function ChatMessageItem({
           </div>
         )}
 
-        {m.proposal?.length ? (
-          m.applied ? (
-            <AppliedReceiptList
-              actions={m.proposal}
-              snapshots={actionSnapshots}
-              data={data}
-              tz={tz}
-              todayIso={todayIso}
-            />
-          ) : isDismissed ? (
-            <div className="dismissed-stub">
-              <div className="dismissed-stub-text">
-                <XCircle size={13.5} aria-hidden="true" />
-                <span>Hidden · {stubSummary(m.proposal, data)}</span>
-              </div>
-              <button
-                type="button"
-                className="stub-restore"
-                onClick={() => onToggleDismissProposal(m.id)}
-              >
-                Restore
-              </button>
-            </div>
-          ) : (
-            <PendingProposalCard
-              messageId={m.id}
-              actions={m.proposal}
-              data={data}
-              tagColorMap={tagColorMap}
-              tz={tz}
-              todayIso={todayIso}
-              animateProposal={animateProposal}
-              isApplying={isApplying}
-              deselectedIndices={deselectedIndices}
-              onApply={onApplyProposal}
-              onToggleIndex={onToggleActionIndex}
-              onDismiss={onToggleDismissProposal}
-            />
-          )
-        ) : null}
+        <AssistantProposalSection {...props} />
 
         <div className="msg-footer">
           <time className="msg-time tabular" dateTime={m.created_at}>
@@ -1447,6 +1650,28 @@ const ChatMessageItem = memo(function ChatMessageItem({
       </div>
     </article>
   );
+}
+
+const ChatMessageItem = memo(function ChatMessageItem(props: ChatMessageItemProps) {
+  const timeLabel =
+    formatClock(props.message.created_at, props.tz) ||
+    formatDue(props.message.created_at, props.tz);
+
+  if (props.message.role === "user") {
+    return (
+      <UserMessageItem
+        message={props.message}
+        timeLabel={timeLabel}
+        aiBusy={props.aiBusy}
+        aiConfigured={props.aiConfigured}
+        animateEnter={props.animateEnter}
+        isCopied={props.isCopied}
+        onCopy={props.onCopy}
+        onEditMessage={props.onEditMessage}
+      />
+    );
+  }
+  return <AssistantMessageItem {...props} timeLabel={timeLabel} />;
 });
 
 const ChatThreadRow = memo(function ChatThreadRow(
@@ -1806,6 +2031,718 @@ function InlineVoiceBar({
   );
 }
 
+const VIEW_LABELS: Record<ChatDrawerProps["view"], string> = {
+  today: "Today",
+  upcoming: "Upcoming",
+  tracker: "Tracker",
+  journal: "Journal",
+};
+
+const STARTER_ITEMS_BY_VIEW: Record<
+  ChatDrawerProps["view"],
+  { icon: typeof Sun; label: string; prompt: string }[]
+> = {
+  upcoming: [
+    {
+      icon: CalendarDays,
+      label: "Prepare for upcoming exam",
+      prompt: "I have a test coming up. Help me make a preparation plan.",
+    },
+    {
+      icon: Sun,
+      label: "Spot schedule conflicts",
+      prompt:
+        "Review my upcoming tasks with their times and flag any overlaps or busy days.",
+    },
+    {
+      icon: BookOpen,
+      label: "Sort unscheduled tasks",
+      prompt:
+        "Look at my unscheduled tasks and suggest realistic times for the next few days.",
+    },
+  ],
+  tracker: [
+    {
+      icon: ChartNoAxesCombined,
+      label: "How are my trackers doing?",
+      prompt:
+        "Summarize my water, sleep, focus, and habit progress for today and this week.",
+    },
+    {
+      icon: Sparkles,
+      label: "Log 500 ml water",
+      prompt: "Log 500 ml of water right now.",
+    },
+    {
+      icon: Plus,
+      label: "Create a daily habit tracker",
+      prompt:
+        "Help me set up a new daily habit tracker with a fitting icon and pin it to Today.",
+    },
+  ],
+  journal: [
+    {
+      icon: BookOpen,
+      label: "Untangle a brain dump",
+      prompt:
+        "I have a lot on my mind. Help me sort through it, one question at a time.",
+    },
+    {
+      icon: Sparkles,
+      label: "Reflect on recent entries",
+      prompt:
+        "Look at my recent journal entries and highlight one pattern and one small next step.",
+    },
+    {
+      icon: Check,
+      label: "Turn notes into tasks",
+      prompt:
+        "Review my latest journal entry and propose actionable tasks without duplicating existing ones.",
+    },
+  ],
+  today: [
+    {
+      icon: Sun,
+      label: "Plan today realistically",
+      prompt:
+        "Help me choose a realistic plan for today using my current tasks and their times.",
+    },
+    {
+      icon: ChartNoAxesCombined,
+      label: "Check today's progress",
+      prompt:
+        "Give me a quick snapshot of today's tasks, overdue items, and pinned habits.",
+    },
+    {
+      icon: BookOpen,
+      label: "Untangle a brain dump",
+      prompt:
+        "I have a lot on my mind. Help me sort through it, one question at a time.",
+    },
+  ],
+};
+
+function useDismissOnOutsideOrEscape(
+  open: boolean,
+  containerRef: { current: HTMLElement | null },
+  onDismiss: () => void,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        onDismiss();
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onDismiss();
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open, containerRef, onDismiss]);
+}
+
+function computeOpenCountLabel(
+  view: ChatDrawerProps["view"],
+  pending: number,
+  tasks: AppData["tasks"] | undefined,
+  tz: string,
+  calendarDate: string | null,
+  todayIso: string,
+): string {
+  if (view !== "upcoming") return `${pending} open`;
+  const openTasks = (tasks || []).filter((t) => !t.done);
+  const unscheduledOpenCount = openTasks.filter((t) => !t.due_at).length;
+  const datedUpcomingCount = openTasks.filter((t) => {
+    if (!t.due_at) return false;
+    const d = dayKey(t.due_at, tz);
+    return calendarDate ? d === calendarDate : d >= todayIso;
+  }).length;
+  return unscheduledOpenCount > 0
+    ? `${datedUpcomingCount} dated · ${unscheduledOpenCount} unscheduled`
+    : `${datedUpcomingCount} open`;
+}
+
+function buildThreadRows(
+  chatMessages: Message[],
+  aiBusy: boolean,
+  streamingReplyId: string | null,
+) {
+  const rows: {
+    message: Message;
+    previousUserContent: string | null;
+    previousUserId: string | null;
+  }[] = [];
+  let lastUserContent: string | null = null;
+  let lastUserId: string | null = null;
+  for (const m of chatMessages) {
+    if (m.role === "user") {
+      lastUserContent = m.content;
+      lastUserId = m.id;
+    }
+    if (aiBusy && m.id === streamingReplyId) continue;
+    rows.push({
+      message: m,
+      previousUserContent: m.role === "assistant" ? lastUserContent : null,
+      previousUserId: m.role === "assistant" ? lastUserId : null,
+    });
+  }
+  return rows;
+}
+
+function ModelPickerPopover({
+  isAutoModel,
+  activeModel,
+  selectedModel,
+  onSelectAuto,
+  onClose,
+  onOpenAllModels,
+}: {
+  isAutoModel: boolean;
+  activeModel: AiModelOption | undefined;
+  selectedModel: string;
+  onSelectAuto: () => void;
+  onClose: () => void;
+  onOpenAllModels: () => void;
+}) {
+  return (
+    <div className="model-popover" role="listbox" aria-label="AI models">
+      <div className="model-pop-head">AI model</div>
+      <button
+        type="button"
+        role="option"
+        aria-selected={isAutoModel}
+        className={`model-pop-item ${isAutoModel ? "is-selected" : ""}`}
+        onClick={onSelectAuto}
+      >
+        <span className="model-pop-copy">
+          <span className="model-pop-name">Auto (Recommended)</span>
+          <span className="model-pop-meta">Best available model + fallback</span>
+        </span>
+        <span className="model-pop-right">
+          <span className="model-pop-badge is-vision">Vision</span>
+          {isAutoModel && <Check size={14} strokeWidth={2.5} aria-hidden="true" />}
+        </span>
+      </button>
+      {!isAutoModel && (
+        <button
+          type="button"
+          role="option"
+          aria-selected={true}
+          className="model-pop-item is-selected"
+          onClick={onClose}
+        >
+          <span className="model-pop-copy">
+            <span className="model-pop-name">
+              {activeModel ? activeModel.name : selectedModel}
+            </span>
+            <span className="model-pop-meta">{selectedModel}</span>
+          </span>
+          <span className="model-pop-right">
+            {activeModel && (
+              <span className={`model-pop-badge ${activeModel.supportsImages ? "is-vision" : ""}`}>
+                {activeModel.supportsImages ? "Vision" : "Text"}
+              </span>
+            )}
+            <Check size={14} strokeWidth={2.5} aria-hidden="true" />
+          </span>
+        </button>
+      )}
+      <button type="button" className="model-pop-item" onClick={onOpenAllModels}>
+        <span className="model-pop-copy">
+          <span className="model-pop-name">All models…</span>
+          <span className="model-pop-meta">Search and pick any model</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function ChatDrawerHeader({
+  modelWrapRef,
+  activeModelLabel,
+  modelPicker,
+  isAutoModel,
+  activeModel,
+  selectedModel,
+  allModelsSheetOpen,
+  allModelsOptions,
+  viewLabel,
+  tag,
+  calendarDate,
+  openCountLabel,
+  trackerCount,
+  memoryCount,
+  canClear,
+  confirmClear,
+  aiBusy,
+  clearingAi,
+  onToggleModelPicker,
+  onSelectAutoModel,
+  onCloseModelPicker,
+  onOpenAllModels,
+  onAllModelsSheetChange,
+  onSelectModelChange,
+  onClearConfirm,
+  onClearCancel,
+  onClearAsk,
+  onClose,
+}: {
+  modelWrapRef: { current: HTMLDivElement | null };
+  activeModelLabel: string;
+  modelPicker: boolean;
+  isAutoModel: boolean;
+  activeModel: AiModelOption | undefined;
+  selectedModel: string;
+  allModelsSheetOpen: boolean;
+  allModelsOptions: { value: string; label: string; description?: string }[];
+  viewLabel: string;
+  tag: string | null;
+  calendarDate: string | null;
+  openCountLabel: string;
+  trackerCount: number;
+  memoryCount: number;
+  canClear: boolean;
+  confirmClear: boolean;
+  aiBusy: boolean;
+  clearingAi: boolean;
+  onToggleModelPicker: () => void;
+  onSelectAutoModel: () => void;
+  onCloseModelPicker: () => void;
+  onOpenAllModels: () => void;
+  onAllModelsSheetChange: (open: boolean) => void;
+  onSelectModelChange: (val: string) => void;
+  onClearConfirm: () => void;
+  onClearCancel: () => void;
+  onClearAsk: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <header className="chat-header">
+      <div className="header-identity">
+        <span className="brand-mark" aria-hidden="true">
+          <AiOrbLogo size={34} />
+        </span>
+        <div className="header-copy" ref={modelWrapRef}>
+          <button
+            type="button"
+            id="aiDrawerTitle"
+            className="model-trigger"
+            aria-haspopup="listbox"
+            aria-expanded={modelPicker}
+            aria-label={`Choose AI model. Current: ${activeModelLabel}`}
+            onClick={onToggleModelPicker}
+          >
+            <span className="model-trigger-label">{activeModelLabel}</span>
+            <ChevronDown size={14} strokeWidth={2.2} className="model-trigger-chevron" aria-hidden="true" />
+          </button>
+          {modelPicker && (
+            <ModelPickerPopover
+              isAutoModel={isAutoModel}
+              activeModel={activeModel}
+              selectedModel={selectedModel}
+              onSelectAuto={onSelectAutoModel}
+              onClose={onCloseModelPicker}
+              onOpenAllModels={onOpenAllModels}
+            />
+          )}
+          <SheetSelect
+            hideTrigger
+            open={allModelsSheetOpen}
+            onOpenChange={onAllModelsSheetChange}
+            title="AI Model"
+            aria-label="AI Model"
+            searchable={true}
+            searchPlaceholder="Search models…"
+            value={selectedModel}
+            onChange={onSelectModelChange}
+            options={allModelsOptions}
+          />
+          <p className="header-context tabular">
+            <strong>{viewLabel}</strong>
+            {tag && (
+              <>
+                <span className="sep">·</span>#{tag}
+              </>
+            )}
+            {calendarDate && (
+              <>
+                <span className="sep">·</span>
+                {calendarDate}
+              </>
+            )}
+            <span className="sep">·</span>
+            {openCountLabel}
+            <span className="sep">·</span>
+            {trackerCount} {trackerCount === 1 ? "tracker" : "trackers"}
+            {memoryCount > 0 && (
+              <>
+                <span className="sep">·</span>
+                {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
+              </>
+            )}
+          </p>
+        </div>
+      </div>
+
+      <div className="header-actions">
+        {canClear &&
+          (confirmClear ? (
+            <div className="clear-confirm" role="group" aria-label="Confirm clear conversation">
+              <button
+                type="button"
+                className="header-btn is-confirm"
+                disabled={aiBusy || clearingAi}
+                onClick={onClearConfirm}
+              >
+                {clearingAi ? "Clearing…" : "Clear"}
+              </button>
+              <button
+                type="button"
+                className="header-btn"
+                disabled={clearingAi}
+                onClick={onClearCancel}
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="header-btn"
+              disabled={aiBusy || clearingAi}
+              aria-label="Clear conversation"
+              onClick={onClearAsk}
+            >
+              <RotateCcw size={13.5} strokeWidth={2} aria-hidden="true" />
+              <span>Clear</span>
+            </button>
+          ))}
+        <button
+          type="button"
+          className="header-btn is-icon"
+          aria-label="Close AI companion"
+          onClick={onClose}
+        >
+          <PanelRightClose size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function ChatEmptyState({
+  viewLabel,
+  trackerCount,
+  memoryCount,
+  starterItems,
+  onStartPrompt,
+}: {
+  viewLabel: string;
+  trackerCount: number;
+  memoryCount: number;
+  starterItems: { icon: typeof Sun; label: string; prompt: string }[];
+  onStartPrompt: (prompt: string) => void;
+}) {
+  return (
+    <section className="empty-state" aria-label="Start conversation">
+      <span className="empty-mark" aria-hidden="true">
+        <AiOrbLogo size={44} />
+      </span>
+      <h3>Ready for {viewLabel.toLowerCase()}</h3>
+      <p>
+        First message sends your full current task list with local times,{" "}
+        {trackerCount} {trackerCount === 1 ? "tracker" : "trackers"}, recent
+        journal, and {memoryCount}{" "}
+        {memoryCount === 1 ? "memory" : "memories"}.
+      </p>
+      <div className="empty-starters">
+        {starterItems.map((item, idx) => (
+          <button
+            key={item.label}
+            type="button"
+            className="empty-starter-btn"
+            style={staggerStyle(idx)}
+            onClick={() => onStartPrompt(item.prompt)}
+          >
+            <item.icon size={16} aria-hidden="true" />
+            <span className="empty-starter-label">{item.label}</span>
+            <span className="empty-starter-arrow" aria-hidden="true">
+              ↗
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function MemoryAttachPopover({
+  supportsImages,
+  activeModelLabel,
+  attachedImagesCount,
+  memories,
+  attachedMemoryIdSet,
+  attachedMemoriesCount,
+  onAddPhotoClick,
+  onOpenMemoriesSettings,
+  onToggleMemory,
+}: {
+  supportsImages: boolean;
+  activeModelLabel: string;
+  attachedImagesCount: number;
+  memories: AppData["memories"] | undefined;
+  attachedMemoryIdSet: Set<string>;
+  attachedMemoriesCount: number;
+  onAddPhotoClick: () => void;
+  onOpenMemoriesSettings: () => void;
+  onToggleMemory: (id: string) => void;
+}) {
+  return (
+    <div className="mem-popover" role="menu" aria-label="Attach photo or memory">
+      {supportsImages ? (
+        <>
+          <button
+            type="button"
+            className="mem-pop-photo-btn"
+            role="menuitem"
+            disabled={attachedImagesCount >= MAX_ATTACHED_IMAGES}
+            onClick={onAddPhotoClick}
+          >
+            <ImagePlus size={15} strokeWidth={2.1} aria-hidden="true" />
+            <span>
+              {attachedImagesCount >= MAX_ATTACHED_IMAGES
+                ? `Max ${MAX_ATTACHED_IMAGES} photos attached`
+                : "Add photo"}
+            </span>
+          </button>
+          <div className="mem-pop-divider" role="separator" />
+        </>
+      ) : (
+        <>
+          <p className="mem-pop-hint">
+            {activeModelLabel} is text-only. Switch model to attach photos.
+          </p>
+          <div className="mem-pop-divider" role="separator" />
+        </>
+      )}
+      <div className="mem-pop-head">
+        <span>Attach memory (max {MAX_ATTACHED_MEMORIES})</span>
+        <button
+          type="button"
+          className="mem-pop-manage"
+          onClick={onOpenMemoriesSettings}
+        >
+          Manage
+        </button>
+      </div>
+      {memories?.length ? (
+        memories.map((memory) => {
+          const checked = attachedMemoryIdSet.has(memory.id);
+          const disabled =
+            !checked && attachedMemoriesCount >= MAX_ATTACHED_MEMORIES;
+          return (
+            <button
+              key={memory.id}
+              type="button"
+              className="mem-pop-item"
+              role="menuitemcheckbox"
+              aria-checked={checked}
+              disabled={disabled}
+              onClick={() => onToggleMemory(memory.id)}
+            >
+              <span className="mem-pop-copy">
+                <span className="mem-pop-title">{memory.title}</span>
+                <span className="mem-pop-file">{memory.filename}</span>
+              </span>
+              <span className={`mem-pop-check ${checked ? "is-on" : ""}`}>
+                {checked && <Check size={11} strokeWidth={3} aria-hidden="true" />}
+              </span>
+            </button>
+          );
+        })
+      ) : (
+        <p className="mem-pop-empty">
+          Create a memory in Settings to attach it here.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ChatComposer({
+  attachedImages,
+  attachedMemoryItems,
+  promptRef,
+  prompt,
+  memoryPicker,
+  thinkingEnabled,
+  activeModel,
+  aiBusy,
+  imagesBlocked,
+  clearingAi,
+  aiConfigured,
+  onDetachImage,
+  onDetachMemory,
+  onFocus,
+  onChange,
+  onKeyDown,
+  onToggleMemoryPicker,
+  onToggleThinking,
+  onStartVoice,
+  onStopPrompt,
+}: {
+  attachedImages: ChatDrawerProps["attachedImages"];
+  attachedMemoryItems: NonNullable<AppData["memories"]>;
+  promptRef: ChatDrawerProps["promptRef"];
+  prompt: string;
+  memoryPicker: boolean;
+  thinkingEnabled: boolean;
+  activeModel: AiModelOption | undefined;
+  aiBusy: boolean;
+  imagesBlocked: boolean;
+  clearingAi: boolean;
+  aiConfigured: boolean;
+  onDetachImage: (id: string) => void;
+  onDetachMemory: (id: string) => void;
+  onFocus: () => void;
+  onChange: (e: ChangeEvent<HTMLTextAreaElement>) => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLTextAreaElement>) => void;
+  onToggleMemoryPicker: () => void;
+  onToggleThinking: () => void;
+  onStartVoice?: () => void;
+  onStopPrompt: () => void;
+}) {
+  const thinkingUnsupported = Boolean(activeModel && activeModel.supportsThinking === false);
+  const thinkingOn = thinkingEnabled && !thinkingUnsupported;
+  const thinkingTitle = thinkingUnsupported
+    ? "Thinking is not supported by the selected model"
+    : thinkingEnabled
+      ? "Thinking mode on"
+      : "Thinking mode off";
+  const sendDisabled =
+    (!prompt.trim() && !attachedImages.length) ||
+    imagesBlocked ||
+    clearingAi ||
+    !aiConfigured;
+
+  return (
+    <div className="composer" role="group" aria-label="Message composer">
+      {(!!attachedMemoryItems.length || !!attachedImages.length) && (
+        <div className="composer-chips">
+          {attachedImages.map((img) => (
+            <span key={img.id} className="img-chip" title={img.name}>
+              <img src={img.previewUrl} alt={img.name} className="img-chip-thumb" />
+              <button
+                type="button"
+                className="mem-chip-x"
+                aria-label={`Remove ${img.name}`}
+                onClick={() => onDetachImage(img.id)}
+              >
+                <X size={11} strokeWidth={2.5} aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+          {attachedMemoryItems.map((memory) => (
+            <span key={memory.id} className="mem-chip" title={memory.filename}>
+              <FileText size={15} strokeWidth={2} aria-hidden="true" />
+              <span className="mem-chip-label">{memory.title}</span>
+              <button
+                type="button"
+                className="mem-chip-x"
+                aria-label={`Remove ${memory.title}`}
+                onClick={() => onDetachMemory(memory.id)}
+              >
+                <X size={11} strokeWidth={2.4} aria-hidden="true" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <textarea
+        ref={promptRef}
+        className="composer-input"
+        value={prompt}
+        onFocus={onFocus}
+        onChange={onChange}
+        maxLength={6000}
+        rows={1}
+        placeholder="Message AI companion…"
+        aria-label="Message AI companion"
+        onKeyDown={onKeyDown}
+      />
+
+      <div className="composer-row">
+        <div className="composer-tools">
+          <button
+            type="button"
+            className="attach-btn"
+            aria-label="Attach memory"
+            aria-expanded={memoryPicker}
+            onClick={onToggleMemoryPicker}
+          >
+            <Plus size={16} strokeWidth={2} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className={`think-toggle-btn ${thinkingOn ? "is-on" : ""}`}
+            aria-pressed={thinkingOn}
+            aria-label="Toggle thinking"
+            disabled={thinkingUnsupported}
+            title={thinkingTitle}
+            onClick={onToggleThinking}
+          >
+            <Brain size={15} strokeWidth={2} aria-hidden="true" />
+          </button>
+
+          {onStartVoice && (
+            <button
+              type="button"
+              className="attach-btn"
+              aria-label="Voice input"
+              title="Voice input"
+              onClick={onStartVoice}
+            >
+              <Mic size={15} strokeWidth={2} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {aiBusy ? (
+          <button
+            key="stop"
+            type="button"
+            className="send-btn"
+            onClick={onStopPrompt}
+            aria-label="Stop generating"
+          >
+            <Square size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            key="send"
+            type="submit"
+            className="send-btn"
+            disabled={sendDisabled}
+            aria-label="Send message"
+          >
+            <ArrowUp size={15} strokeWidth={2.3} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ChatDrawer({
   closing,
   data,
@@ -1946,6 +2883,7 @@ export function ChatDrawer({
     [],
   );
   const handleCloseModelPicker = useCallback(() => setModelPicker(false), []);
+  const handleCloseMemoryPicker = useCallback(() => setMemoryPicker(false), []);
   const handleSelectAutoModel = useCallback(() => {
     onSelectModel("auto");
     setModelPicker(false);
@@ -1970,7 +2908,10 @@ export function ChatDrawer({
     () => setMemoryPicker((open) => !open),
     [],
   );
-  const handleComposerFocus = useCallback(() => setMemoryPicker(false), []);
+  const handleAddPhotoClick = useCallback(() => {
+    setMemoryPicker(false);
+    imageInputRef.current?.click();
+  }, []);
   const handleComposerChange = useCallback(
     (e: ChangeEvent<HTMLTextAreaElement>) => {
       setMemoryPicker(false);
@@ -2001,47 +2942,8 @@ export function ChatDrawer({
   );
   const handleStopPrompt = useCallback(() => onStopPrompt?.(), [onStopPrompt]);
 
-  useEffect(() => {
-    if (!modelPicker) return;
-    const onOutside = (e: MouseEvent) => {
-      if (modelWrapRef.current && !modelWrapRef.current.contains(e.target as Node)) {
-        setModelPicker(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setModelPicker(false);
-      }
-    };
-    document.addEventListener("mousedown", onOutside);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onOutside);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [modelPicker]);
-
-  useEffect(() => {
-    if (!memoryPicker) return;
-    const onOutside = (e: MouseEvent) => {
-      if (shellRef.current && !shellRef.current.contains(e.target as Node)) {
-        setMemoryPicker(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        setMemoryPicker(false);
-      }
-    };
-    document.addEventListener("mousedown", onOutside);
-    document.addEventListener("keydown", onKey, true);
-    return () => {
-      document.removeEventListener("mousedown", onOutside);
-      document.removeEventListener("keydown", onKey, true);
-    };
-  }, [memoryPicker]);
+  useDismissOnOutsideOrEscape(modelPicker, modelWrapRef, handleCloseModelPicker);
+  useDismissOnOutsideOrEscape(memoryPicker, shellRef, handleCloseMemoryPicker);
 
   useEffect(() => {
     const el = promptRef.current;
@@ -2051,129 +2953,20 @@ export function ChatDrawer({
   }, [prompt, promptRef]);
 
   const todayIso = useMemo(() => dayKey(now, tz), [now, tz]);
-  const viewLabel =
-    view === "today"
-      ? "Today"
-      : view === "upcoming"
-        ? "Upcoming"
-        : view === "tracker"
-          ? "Tracker"
-          : "Journal";
+  const viewLabel = VIEW_LABELS[view];
   const trackerCount = data?.metrics?.length || 0;
   const memoryCount = data?.memories?.length || 0;
-  const openCountLabel = useMemo(() => {
-    if (view !== "upcoming") return `${pending} open`;
-    const openTasks = (data?.tasks || []).filter((t) => !t.done);
-    const unscheduledOpenCount = openTasks.filter((t) => !t.due_at).length;
-    const datedUpcomingCount = openTasks.filter((t) => {
-      if (!t.due_at) return false;
-      const d = dayKey(t.due_at, tz);
-      return calendarDate ? d === calendarDate : d >= todayIso;
-    }).length;
-    return unscheduledOpenCount > 0
-      ? `${datedUpcomingCount} dated · ${unscheduledOpenCount} unscheduled`
-      : `${datedUpcomingCount} open`;
-  }, [view, pending, data?.tasks, tz, calendarDate, todayIso]);
-  const sessionDateLabel = useMemo(() => formatSessionDate(now, tz), [now, tz]);
-
-  const threadRows = useMemo(() => {
-    const rows: {
-      message: Message;
-      previousUserContent: string | null;
-      previousUserId: string | null;
-    }[] = [];
-    let lastUserContent: string | null = null;
-    let lastUserId: string | null = null;
-    for (const m of chatMessages) {
-      if (m.role === "user") {
-        lastUserContent = m.content;
-        lastUserId = m.id;
-      }
-      if (aiBusy && m.id === streamingReplyId) continue;
-      rows.push({
-        message: m,
-        previousUserContent: m.role === "assistant" ? lastUserContent : null,
-        previousUserId: m.role === "assistant" ? lastUserId : null,
-      });
-    }
-    return rows;
-  }, [chatMessages, aiBusy, streamingReplyId]);
-
-  const starterItems = useMemo(
-    () =>
-      view === "upcoming"
-        ? [
-            {
-              icon: CalendarDays,
-              label: "Prepare for upcoming exam",
-              prompt: "I have a test coming up. Help me make a preparation plan.",
-            },
-            {
-              icon: Sun,
-              label: "Spot schedule conflicts",
-              prompt: "Review my upcoming tasks with their times and flag any overlaps or busy days.",
-            },
-            {
-              icon: BookOpen,
-              label: "Sort unscheduled tasks",
-              prompt: "Look at my unscheduled tasks and suggest realistic times for the next few days.",
-            },
-          ]
-        : view === "tracker"
-          ? [
-              {
-                icon: ChartNoAxesCombined,
-                label: "How are my trackers doing?",
-                prompt: "Summarize my water, sleep, focus, and habit progress for today and this week.",
-              },
-              {
-                icon: Sparkles,
-                label: "Log 500 ml water",
-                prompt: "Log 500 ml of water right now.",
-              },
-              {
-                icon: Plus,
-                label: "Create a daily habit tracker",
-                prompt: "Help me set up a new daily habit tracker with a fitting icon and pin it to Today.",
-              },
-            ]
-          : view === "journal"
-            ? [
-                {
-                  icon: BookOpen,
-                  label: "Untangle a brain dump",
-                  prompt: "I have a lot on my mind. Help me sort through it, one question at a time.",
-                },
-                {
-                  icon: Sparkles,
-                  label: "Reflect on recent entries",
-                  prompt: "Look at my recent journal entries and highlight one pattern and one small next step.",
-                },
-                {
-                  icon: Check,
-                  label: "Turn notes into tasks",
-                  prompt: "Review my latest journal entry and propose actionable tasks without duplicating existing ones.",
-                },
-              ]
-            : [
-                {
-                  icon: Sun,
-                  label: "Plan today realistically",
-                  prompt: "Help me choose a realistic plan for today using my current tasks and their times.",
-                },
-                {
-                  icon: ChartNoAxesCombined,
-                  label: "Check today's progress",
-                  prompt: "Give me a quick snapshot of today's tasks, overdue items, and pinned habits.",
-                },
-                {
-                  icon: BookOpen,
-                  label: "Untangle a brain dump",
-                  prompt: "I have a lot on my mind. Help me sort through it, one question at a time.",
-                },
-              ],
-    [view],
+  const openCountLabel = useMemo(
+    () => computeOpenCountLabel(view, pending, data?.tasks, tz, calendarDate, todayIso),
+    [view, pending, data?.tasks, tz, calendarDate, todayIso],
   );
+  const sessionDateLabel = useMemo(() => formatSessionDate(now, tz), [now, tz]);
+  const threadRows = useMemo(
+    () => buildThreadRows(chatMessages, aiBusy, streamingReplyId),
+    [chatMessages, aiBusy, streamingReplyId],
+  );
+  const starterItems = STARTER_ITEMS_BY_VIEW[view];
+  const aiConfigured = Boolean(data?.aiConfigured);
 
   return (
     <div
@@ -2189,161 +2982,36 @@ export function ChatDrawer({
         aria-label="AI companion"
         data-busy={aiBusy ? "true" : undefined}
       >
-        <header className="chat-header">
-          <div className="header-identity">
-            <span className="brand-mark" aria-hidden="true">
-              <AiOrbLogo size={34} />
-            </span>
-            <div className="header-copy" ref={modelWrapRef}>
-              <button
-                type="button"
-                id="aiDrawerTitle"
-                className="model-trigger"
-                aria-haspopup="listbox"
-                aria-expanded={modelPicker}
-                aria-label={`Choose AI model. Current: ${activeModelLabel}`}
-                onClick={handleToggleModelPicker}
-              >
-                <span className="model-trigger-label">{activeModelLabel}</span>
-                <ChevronDown size={14} strokeWidth={2.2} className="model-trigger-chevron" aria-hidden="true" />
-              </button>
-              {modelPicker && (
-                <div className="model-popover" role="listbox" aria-label="AI models">
-                  <div className="model-pop-head">AI model</div>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={isAutoModel}
-                    className={`model-pop-item ${isAutoModel ? "is-selected" : ""}`}
-                    onClick={handleSelectAutoModel}
-                  >
-                    <span className="model-pop-copy">
-                      <span className="model-pop-name">Auto (Recommended)</span>
-                      <span className="model-pop-meta">Best available model + fallback</span>
-                    </span>
-                    <span className="model-pop-right">
-                      <span className="model-pop-badge is-vision">Vision</span>
-                      {isAutoModel && <Check size={14} strokeWidth={2.5} aria-hidden="true" />}
-                    </span>
-                  </button>
-                  {!isAutoModel && (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={true}
-                      className="model-pop-item is-selected"
-                      onClick={handleCloseModelPicker}
-                    >
-                      <span className="model-pop-copy">
-                        <span className="model-pop-name">
-                          {activeModel ? activeModel.name : selectedModel}
-                        </span>
-                        <span className="model-pop-meta">{selectedModel}</span>
-                      </span>
-                      <span className="model-pop-right">
-                        {activeModel && (
-                          <span className={`model-pop-badge ${activeModel.supportsImages ? "is-vision" : ""}`}>
-                            {activeModel.supportsImages ? "Vision" : "Text"}
-                          </span>
-                        )}
-                        <Check size={14} strokeWidth={2.5} aria-hidden="true" />
-                      </span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="model-pop-item"
-                    onClick={handleOpenAllModels}
-                  >
-                    <span className="model-pop-copy">
-                      <span className="model-pop-name">All models…</span>
-                      <span className="model-pop-meta">Search and pick any model</span>
-                    </span>
-                  </button>
-                </div>
-              )}
-              <SheetSelect
-                hideTrigger
-                open={allModelsSheetOpen}
-                onOpenChange={setAllModelsSheetOpen}
-                title="AI Model"
-                aria-label="AI Model"
-                searchable={true}
-                searchPlaceholder="Search models…"
-                value={selectedModel}
-                onChange={handleSelectModelChange}
-                options={allModelsOptions}
-              />
-              <p className="header-context tabular">
-                <strong>{viewLabel}</strong>
-                {tag && (
-                  <>
-                    <span className="sep">·</span>#{tag}
-                  </>
-                )}
-                {calendarDate && (
-                  <>
-                    <span className="sep">·</span>
-                    {calendarDate}
-                  </>
-                )}
-                <span className="sep">·</span>
-                {openCountLabel}
-                <span className="sep">·</span>
-                {trackerCount} {trackerCount === 1 ? "tracker" : "trackers"}
-                {memoryCount > 0 && (
-                  <>
-                    <span className="sep">·</span>
-                    {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
-                  </>
-                )}
-              </p>
-            </div>
-          </div>
-
-          <div className="header-actions">
-            {!recovery && !!data?.messages?.length &&
-              (confirmClear ? (
-                <div className="clear-confirm" role="group" aria-label="Confirm clear conversation">
-                  <button
-                    type="button"
-                    className="header-btn is-confirm"
-                    disabled={aiBusy || clearingAi}
-                    onClick={onClearConfirm}
-                  >
-                    {clearingAi ? "Clearing…" : "Clear"}
-                  </button>
-                  <button
-                    type="button"
-                    className="header-btn"
-                    disabled={clearingAi}
-                    onClick={onClearCancel}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="header-btn"
-                  disabled={aiBusy || clearingAi}
-                  aria-label="Clear conversation"
-                  onClick={onClearAsk}
-                >
-                  <RotateCcw size={13.5} strokeWidth={2} aria-hidden="true" />
-                  <span>Clear</span>
-                </button>
-              ))}
-            <button
-              type="button"
-              className="header-btn is-icon"
-              aria-label="Close AI companion"
-              onClick={onClose}
-            >
-              <PanelRightClose size={16} aria-hidden="true" />
-            </button>
-          </div>
-        </header>
+        <ChatDrawerHeader
+          modelWrapRef={modelWrapRef}
+          activeModelLabel={activeModelLabel}
+          modelPicker={modelPicker}
+          isAutoModel={isAutoModel}
+          activeModel={activeModel}
+          selectedModel={selectedModel}
+          allModelsSheetOpen={allModelsSheetOpen}
+          allModelsOptions={allModelsOptions}
+          viewLabel={viewLabel}
+          tag={tag}
+          calendarDate={calendarDate}
+          openCountLabel={openCountLabel}
+          trackerCount={trackerCount}
+          memoryCount={memoryCount}
+          canClear={!recovery && Boolean(data?.messages?.length)}
+          confirmClear={confirmClear}
+          aiBusy={aiBusy}
+          clearingAi={clearingAi}
+          onToggleModelPicker={handleToggleModelPicker}
+          onSelectAutoModel={handleSelectAutoModel}
+          onCloseModelPicker={handleCloseModelPicker}
+          onOpenAllModels={handleOpenAllModels}
+          onAllModelsSheetChange={setAllModelsSheetOpen}
+          onSelectModelChange={handleSelectModelChange}
+          onClearConfirm={onClearConfirm}
+          onClearCancel={onClearCancel}
+          onClearAsk={onClearAsk}
+          onClose={onClose}
+        />
 
         <div
           className="chat-main"
@@ -2351,35 +3019,13 @@ export function ChatDrawer({
           onScroll={handleChatScroll}
         >
           {!chatMessages.length ? (
-            <section className="empty-state" aria-label="Start conversation">
-              <span className="empty-mark" aria-hidden="true">
-                <AiOrbLogo size={44} />
-              </span>
-              <h3>Ready for {viewLabel.toLowerCase()}</h3>
-              <p>
-                First message sends your full current task list with local times,{" "}
-                {trackerCount} {trackerCount === 1 ? "tracker" : "trackers"}, recent
-                journal, and {memoryCount}{" "}
-                {memoryCount === 1 ? "memory" : "memories"}.
-              </p>
-              <div className="empty-starters">
-                {starterItems.map((item, idx) => (
-                  <button
-                    key={item.label}
-                    type="button"
-                    className="empty-starter-btn"
-                    style={staggerStyle(idx)}
-                    onClick={() => onStartPrompt(item.prompt)}
-                  >
-                    <item.icon size={16} aria-hidden="true" />
-                    <span className="empty-starter-label">{item.label}</span>
-                    <span className="empty-starter-arrow" aria-hidden="true">
-                      ↗
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
+            <ChatEmptyState
+              viewLabel={viewLabel}
+              trackerCount={trackerCount}
+              memoryCount={memoryCount}
+              starterItems={starterItems}
+              onStartPrompt={onStartPrompt}
+            />
           ) : (
             <>
               <div className="session-divider tabular">
@@ -2405,7 +3051,7 @@ export function ChatDrawer({
                     isApplying={busyIds.has(m.id)}
                     isLastAssistant={m.id === lastAssistantId}
                     aiBusy={aiBusy}
-                    aiConfigured={!!data?.aiConfigured}
+                    aiConfigured={aiConfigured}
                     animateEnter={liveMessageIds.has(m.id)}
                     animateProposal={liveProposalIds.has(m.id)}
                     isCopied={copiedId === m.id}
@@ -2437,7 +3083,7 @@ export function ChatDrawer({
 
         <form onSubmit={onSendPrompt} className="chat-footer">
           <div className="composer-shell" ref={shellRef}>
-            {!data?.aiConfigured && (
+            {!aiConfigured && (
               <button
                 type="button"
                 className="connect-notice"
@@ -2456,7 +3102,7 @@ export function ChatDrawer({
                   <AlertCircle size={14} aria-hidden="true" />
                   <span>{aiError}</span>
                 </div>
-                {!aiBusy && prompt.trim() && data?.aiConfigured && (
+                {!aiBusy && prompt.trim() && aiConfigured && (
                   <button
                     type="button"
                     className="btn-retry"
@@ -2470,77 +3116,17 @@ export function ChatDrawer({
             )}
 
             {memoryPicker && (
-              <div className="mem-popover" role="menu" aria-label="Attach photo or memory">
-                {supportsImages ? (
-                  <>
-                    <button
-                      type="button"
-                      className="mem-pop-photo-btn"
-                      role="menuitem"
-                      disabled={attachedImages.length >= MAX_ATTACHED_IMAGES}
-                      onClick={() => {
-                        setMemoryPicker(false);
-                        imageInputRef.current?.click();
-                      }}
-                    >
-                      <ImagePlus size={15} strokeWidth={2.1} aria-hidden="true" />
-                      <span>
-                        {attachedImages.length >= MAX_ATTACHED_IMAGES
-                          ? `Max ${MAX_ATTACHED_IMAGES} photos attached`
-                          : "Add photo"}
-                      </span>
-                    </button>
-                    <div className="mem-pop-divider" role="separator" />
-                  </>
-                ) : (
-                  <>
-                    <p className="mem-pop-hint">
-                      {activeModelLabel} is text-only. Switch model to attach photos.
-                    </p>
-                    <div className="mem-pop-divider" role="separator" />
-                  </>
-                )}
-                <div className="mem-pop-head">
-                  <span>Attach memory (max {MAX_ATTACHED_MEMORIES})</span>
-                  <button
-                    type="button"
-                    className="mem-pop-manage"
-                    onClick={handleOpenMemoriesSettings}
-                  >
-                    Manage
-                  </button>
-                </div>
-                {data?.memories?.length ? (
-                  data.memories.map((memory) => {
-                    const checked = attachedMemoryIdSet.has(memory.id);
-                    const disabled =
-                      !checked && attachedMemories.length >= MAX_ATTACHED_MEMORIES;
-                    return (
-                      <button
-                        key={memory.id}
-                        type="button"
-                        className="mem-pop-item"
-                        role="menuitemcheckbox"
-                        aria-checked={checked}
-                        disabled={disabled}
-                        onClick={() => onToggleMemory(memory.id)}
-                      >
-                        <span className="mem-pop-copy">
-                          <span className="mem-pop-title">{memory.title}</span>
-                          <span className="mem-pop-file">{memory.filename}</span>
-                        </span>
-                        <span className={`mem-pop-check ${checked ? "is-on" : ""}`}>
-                          {checked && <Check size={11} strokeWidth={3} aria-hidden="true" />}
-                        </span>
-                      </button>
-                    );
-                  })
-                ) : (
-                  <p className="mem-pop-empty">
-                    Create a memory in Settings to attach it here.
-                  </p>
-                )}
-              </div>
+              <MemoryAttachPopover
+                supportsImages={supportsImages}
+                activeModelLabel={activeModelLabel}
+                attachedImagesCount={attachedImages.length}
+                memories={data?.memories}
+                attachedMemoryIdSet={attachedMemoryIdSet}
+                attachedMemoriesCount={attachedMemories.length}
+                onAddPhotoClick={handleAddPhotoClick}
+                onOpenMemoriesSettings={handleOpenMemoriesSettings}
+                onToggleMemory={onToggleMemory}
+              />
             )}
 
             <input
@@ -2562,123 +3148,28 @@ export function ChatDrawer({
                 onSend={onVoiceSend}
               />
             ) : (
-            <div className="composer" role="group" aria-label="Message composer">
-              {(!!attachedMemories.length || !!attachedImages.length) && (
-                <div className="composer-chips">
-                  {attachedImages.map((img) => (
-                    <span key={img.id} className="img-chip" title={img.name}>
-                      <img src={img.previewUrl} alt={img.name} className="img-chip-thumb" />
-                      <button
-                        type="button"
-                        className="mem-chip-x"
-                        aria-label={`Remove ${img.name}`}
-                        onClick={() => onDetachImage(img.id)}
-                      >
-                        <X size={11} strokeWidth={2.5} aria-hidden="true" />
-                      </button>
-                    </span>
-                  ))}
-                  {attachedMemoryItems.map((memory) => (
-                    <span key={memory.id} className="mem-chip" title={memory.filename}>
-                      <FileText size={15} strokeWidth={2} aria-hidden="true" />
-                      <span className="mem-chip-label">{memory.title}</span>
-                      <button
-                        type="button"
-                        className="mem-chip-x"
-                        aria-label={`Remove ${memory.title}`}
-                        onClick={() => onDetachMemory(memory.id)}
-                      >
-                        <X size={11} strokeWidth={2.4} aria-hidden="true" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <textarea
-                ref={promptRef}
-                className="composer-input"
-                value={prompt}
-                onFocus={handleComposerFocus}
+              <ChatComposer
+                attachedImages={attachedImages}
+                attachedMemoryItems={attachedMemoryItems}
+                promptRef={promptRef}
+                prompt={prompt}
+                memoryPicker={memoryPicker}
+                thinkingEnabled={thinkingEnabled}
+                activeModel={activeModel}
+                aiBusy={aiBusy}
+                imagesBlocked={imagesBlocked}
+                clearingAi={clearingAi}
+                aiConfigured={aiConfigured}
+                onDetachImage={onDetachImage}
+                onDetachMemory={onDetachMemory}
+                onFocus={handleCloseMemoryPicker}
                 onChange={handleComposerChange}
-                maxLength={6000}
-                rows={1}
-                placeholder="Message AI companion…"
-                aria-label="Message AI companion"
                 onKeyDown={handleComposerKeyDown}
+                onToggleMemoryPicker={handleToggleMemoryPicker}
+                onToggleThinking={onToggleThinking}
+                onStartVoice={onStartVoice}
+                onStopPrompt={handleStopPrompt}
               />
-
-              <div className="composer-row">
-                <div className="composer-tools">
-                  <button
-                    type="button"
-                    className="attach-btn"
-                    aria-label="Attach memory"
-                    aria-expanded={memoryPicker}
-                    onClick={handleToggleMemoryPicker}
-                  >
-                    <Plus size={16} strokeWidth={2} aria-hidden="true" />
-                  </button>
-
-                  <button
-                    type="button"
-                    className={`think-toggle-btn ${thinkingEnabled && (!activeModel || activeModel.supportsThinking !== false) ? "is-on" : ""}`}
-                    aria-pressed={thinkingEnabled && (!activeModel || activeModel.supportsThinking !== false)}
-                    aria-label="Toggle thinking"
-                    disabled={Boolean(activeModel && activeModel.supportsThinking === false)}
-                    title={
-                      activeModel && activeModel.supportsThinking === false
-                        ? "Thinking is not supported by the selected model"
-                        : thinkingEnabled
-                          ? "Thinking mode on"
-                          : "Thinking mode off"
-                    }
-                    onClick={onToggleThinking}
-                  >
-                    <Brain size={15} strokeWidth={2} aria-hidden="true" />
-                  </button>
-
-                  {onStartVoice && (
-                    <button
-                      type="button"
-                      className="attach-btn"
-                      aria-label="Voice input"
-                      title="Voice input"
-                      onClick={onStartVoice}
-                    >
-                      <Mic size={15} strokeWidth={2} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-
-                {aiBusy ? (
-                  <button
-                    key="stop"
-                    type="button"
-                    className="send-btn"
-                    onClick={handleStopPrompt}
-                    aria-label="Stop generating"
-                  >
-                    <Square size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
-                  </button>
-                ) : (
-                  <button
-                    key="send"
-                    type="submit"
-                    className="send-btn"
-                    disabled={
-                      (!prompt.trim() && !attachedImages.length) ||
-                      imagesBlocked ||
-                      clearingAi ||
-                      !data?.aiConfigured
-                    }
-                    aria-label="Send message"
-                  >
-                    <ArrowUp size={15} strokeWidth={2.3} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            </div>
             )}
 
             <p className="composer-hint">

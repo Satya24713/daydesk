@@ -27,6 +27,47 @@ function areTagsEqual(a: string[], b: string[]) {
   return true;
 }
 
+function taskRowClassName(task: Task, overdue: boolean, phase: "idle" | "completing" | "reopening") {
+  return [
+    "task-row",
+    task.tag ? "tagged-task" : "",
+    overdue ? "is-overdue" : "",
+    task.done ? "is-done" : "",
+    phase === "completing" ? "is-completing" : "",
+    phase === "reopening" ? "is-reopening" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function TaskRowMeta({
+  task,
+  timezone,
+  overdue,
+  showTime,
+  showNotes,
+}: {
+  task: Task;
+  timezone: string;
+  overdue: boolean;
+  showTime: boolean;
+  showNotes: boolean;
+}) {
+  if (!showTime && !showNotes) return null;
+  const dateSource = (task.done && task.completed_at) || task.due_at;
+  return (
+    <span className="task-meta">
+      {showTime && dateSource && (
+        <span className={overdue ? "overdue" : ""}>
+          {overdue ? "Overdue · " : ""}
+          {relativeTaskDate(dateSource, timezone, !!task.done)}
+        </span>
+      )}
+      {showNotes && <span className="note-preview">{task.notes}</span>}
+    </span>
+  );
+}
+
 export const TaskRow = memo(
   function TaskRow({
     task,
@@ -37,51 +78,46 @@ export const TaskRow = memo(
     onToggle,
     onEdit,
   }: TaskRowProps) {
-    const overdue =
+    const overdue = Boolean(
       task.due_at &&
-      !task.done &&
-      dayKey(task.due_at, timezone) < dayKey(new Date(), timezone);
+        !task.done &&
+        dayKey(task.due_at, timezone) < dayKey(new Date(), timezone),
+    );
     const showTime =
-      !hideTime && !!((task.done && task.completed_at) || task.due_at);
-    const showNotes = !!(task.notes && !task.due_at);
+      !hideTime && Boolean((task.done && task.completed_at) || task.due_at);
+    const showNotes = Boolean(task.notes && !task.due_at);
     const [phase, setPhase] = useState<"idle" | "completing" | "reopening">("idle");
     const phaseTimerRef = useRef<number | null>(null);
+
     useEffect(() => {
       return () => {
-        if (phaseTimerRef.current != null) {
-          window.clearTimeout(phaseTimerRef.current);
-        }
+        if (phaseTimerRef.current != null) window.clearTimeout(phaseTimerRef.current);
       };
     }, []);
+
     const handleToggle = () => {
       if (busy || phase !== "idle") return;
-      if (phaseTimerRef.current != null) {
-        window.clearTimeout(phaseTimerRef.current);
-      }
-      if (!task.done) {
-        haptic("success");
-        setPhase("completing");
-        phaseTimerRef.current = window.setTimeout(() => {
-          setPhase("idle");
-          onToggle();
-        }, 235);
-      } else {
-        haptic("light");
-        setPhase("reopening");
-        phaseTimerRef.current = window.setTimeout(() => {
-          setPhase("idle");
-          onToggle();
-        }, 180);
-      }
+      if (phaseTimerRef.current != null) window.clearTimeout(phaseTimerRef.current);
+      const nextPhase = task.done ? "reopening" : "completing";
+      haptic(task.done ? "light" : "success");
+      setPhase(nextPhase);
+      phaseTimerRef.current = window.setTimeout(() => {
+        setPhase("idle");
+        onToggle();
+      }, task.done ? 180 : 235);
     };
+
     const visuallyChecked =
-      phase === "completing" ? true : phase === "reopening" ? false : !!task.done;
+      phase === "completing" ? true : phase === "reopening" ? false : Boolean(task.done);
+    const openEdit = (target: HTMLElement) => {
+      captureMorphOrigin(target);
+      onEdit();
+    };
+
     return (
       <div
-        className={`task-row ${task.tag ? "tagged-task" : ""} ${overdue ? "is-overdue" : ""} ${task.done ? "is-done" : ""} ${phase === "completing" ? "is-completing" : ""} ${phase === "reopening" ? "is-reopening" : ""}`}
-        style={
-          task.tag ? (tagColors(task.tag, tags) as CSSProperties) : undefined
-        }
+        className={taskRowClassName(task, overdue, phase)}
+        style={task.tag ? (tagColors(task.tag, tags) as CSSProperties) : undefined}
       >
         <button
           className="check-target"
@@ -95,36 +131,20 @@ export const TaskRow = memo(
             {visuallyChecked && <Check size={13} strokeWidth={3} />}
           </span>
         </button>
-        <button
-          className="task-body"
-          onClick={(e) => {
-            captureMorphOrigin(e.currentTarget);
-            onEdit();
-          }}
-        >
+        <button className="task-body" onClick={(e) => openEdit(e.currentTarget)}>
           <span className="task-title">
             {task.kind === "event" && (
               <CalendarDays size={14} className="task-event-icon" />
             )}
             {task.title}
           </span>
-          {(showTime || showNotes) && (
-            <span className="task-meta">
-              {showTime && (
-                <span className={overdue ? "overdue" : ""}>
-                  {overdue ? "Overdue · " : ""}
-                  {relativeTaskDate(
-                    (task.done && task.completed_at) || task.due_at!,
-                    timezone,
-                    !!task.done,
-                  )}
-                </span>
-              )}
-              {showNotes && (
-                <span className="note-preview">{task.notes}</span>
-              )}
-            </span>
-          )}
+          <TaskRowMeta
+            task={task}
+            timezone={timezone}
+            overdue={overdue}
+            showTime={showTime}
+            showNotes={showNotes}
+          />
         </button>
         <div className="task-row-right">
           {task.tag && <span className="task-tag-label">{task.tag}</span>}
@@ -136,10 +156,7 @@ export const TaskRow = memo(
           />
           <button
             className="icon-button row-edit"
-            onClick={(e) => {
-              captureMorphOrigin(e.currentTarget);
-              onEdit();
-            }}
+            onClick={(e) => openEdit(e.currentTarget)}
             aria-label={`Edit ${task.title}`}
           >
             <ChevronRight size={16} />

@@ -282,6 +282,59 @@ function scoreField(
   return score;
 }
 
+function pushDocResult(
+  index: SearchIndex,
+  doc: IndexedDoc,
+  score: number,
+  tasks: SearchResultTask[],
+  notes: SearchResultNote[],
+  tags: SearchResultTag[],
+) {
+  if (doc.kind === "task") {
+    tasks.push({ task: doc.payload as Task, schedule: doc.extra, score });
+  } else if (doc.kind === "note") {
+    const meta = index.noteSnippetById.get((doc.payload as Journal).id)!;
+    notes.push({ note: doc.payload as Journal, snippet: meta.snippet, meta: meta.meta, score });
+  } else {
+    tags.push({ tag: doc.payload as SearchTagItem, score });
+  }
+}
+
+function collectCandidateDocIds(
+  index: SearchIndex,
+  queryLower: string,
+  queryTokens: string[],
+  allowKind: (kind: IndexedDoc["kind"]) => boolean,
+): Set<number> {
+  const candidateIds = new Set<number>();
+  for (const tok of queryTokens) {
+    const hits = lookupPrefix(index.trie, tok);
+    if (!hits) continue;
+    for (const id of hits) {
+      if (allowKind(index.docs[id].kind)) candidateIds.add(id);
+    }
+  }
+  if (candidateIds.size >= 12) return candidateIds;
+
+  const maxDist = queryLower.length >= 6 ? 2 : 1;
+  const fuzzyTokens = queryLower.length >= 3 ? queryTokens.filter((t) => t.length >= 3) : [];
+  for (const doc of index.docs) {
+    if (!allowKind(doc.kind) || candidateIds.has(doc.id)) continue;
+    if (
+      doc.primaryLower.includes(queryLower) ||
+      doc.secondaryLower.includes(queryLower) ||
+      doc.tertiaryLower.includes(queryLower)
+    ) {
+      candidateIds.add(doc.id);
+      continue;
+    }
+    if (fuzzyTokens.some((qTok) => doc.tokens.some((t) => isWithinEditDistance(qTok, t, maxDist)))) {
+      candidateIds.add(doc.id);
+    }
+  }
+  return candidateIds;
+}
+
 export function querySearchIndex(
   index: SearchIndex,
   rawQuery: string,
@@ -291,20 +344,13 @@ export function querySearchIndex(
   const queryLower = query.toLowerCase();
   const allowKind = (kind: IndexedDoc["kind"]) => scope === "all" || scope === kind;
 
+  const tasks: SearchResultTask[] = [];
+  const notes: SearchResultNote[] = [];
+  const tags: SearchResultTag[] = [];
+
   if (!query) {
-    const tasks: SearchResultTask[] = [];
-    const notes: SearchResultNote[] = [];
-    const tags: SearchResultTag[] = [];
     for (const doc of index.docs) {
-      if (!allowKind(doc.kind)) continue;
-      if (doc.kind === "task") {
-        tasks.push({ task: doc.payload as Task, schedule: doc.extra, score: doc.boost });
-      } else if (doc.kind === "note") {
-        const meta = index.noteSnippetById.get((doc.payload as Journal).id)!;
-        notes.push({ note: doc.payload as Journal, snippet: meta.snippet, meta: meta.meta, score: doc.boost });
-      } else {
-        tags.push({ tag: doc.payload as SearchTagItem, score: doc.boost });
-      }
+      if (allowKind(doc.kind)) pushDocResult(index, doc, doc.boost, tasks, notes, tags);
     }
     tasks.sort((a, b) => b.score - a.score);
     tags.sort((a, b) => b.tag.count - a.tag.count);
@@ -312,60 +358,17 @@ export function querySearchIndex(
   }
 
   const queryTokens = tokenize(queryLower);
-  const candidateIds = new Set<number>();
-
-  // 1. O(L) Trie prefix lookup for every query token, filtered by active scope
-  if (queryTokens.length > 0) {
-    for (const tok of queryTokens) {
-      const hits = lookupPrefix(index.trie, tok);
-      if (hits) {
-        for (const id of hits) {
-          if (allowKind(index.docs[id].kind)) candidateIds.add(id);
-        }
-      }
-    }
-  }
-
-  // 2. Substring + bounded fuzzy fallback when prefix hits are sparse
-  if (candidateIds.size < 12) {
-    for (const doc of index.docs) {
-      if (!allowKind(doc.kind) || candidateIds.has(doc.id)) continue;
-      if (
-        doc.primaryLower.includes(queryLower) ||
-        doc.secondaryLower.includes(queryLower) ||
-        doc.tertiaryLower.includes(queryLower)
-      ) {
-        candidateIds.add(doc.id);
-        continue;
-      }
-      if (queryLower.length >= 3) {
-        const maxDist = queryLower.length >= 6 ? 2 : 1;
-        for (const qTok of queryTokens) {
-          if (qTok.length < 3) continue;
-          if (doc.tokens.some((t) => isWithinEditDistance(qTok, t, maxDist))) {
-            candidateIds.add(doc.id);
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  const tasks: SearchResultTask[] = [];
-  const notes: SearchResultNote[] = [];
-  const tags: SearchResultTag[] = [];
+  const candidateIds = collectCandidateDocIds(index, queryLower, queryTokens, allowKind);
 
   for (const id of candidateIds) {
     const doc = index.docs[id];
     if (!allowKind(doc.kind)) continue;
-
     let score =
       doc.boost +
       scoreField(doc.primaryLower, queryLower, queryTokens, 10) +
       scoreField(doc.secondaryLower, queryLower, queryTokens, 5) +
       scoreField(doc.tertiaryLower, queryLower, queryTokens, 2);
 
-    // Bonus when all query tokens match via prefix or substring
     if (
       queryTokens.length > 1 &&
       queryTokens.every(
@@ -377,15 +380,7 @@ export function querySearchIndex(
     ) {
       score += 12;
     }
-
-    if (doc.kind === "task") {
-      tasks.push({ task: doc.payload as Task, schedule: doc.extra, score });
-    } else if (doc.kind === "note") {
-      const meta = index.noteSnippetById.get((doc.payload as Journal).id)!;
-      notes.push({ note: doc.payload as Journal, snippet: meta.snippet, meta: meta.meta, score });
-    } else {
-      tags.push({ tag: doc.payload as SearchTagItem, score });
-    }
+    pushDocResult(index, doc, score, tasks, notes, tags);
   }
 
   tasks.sort(
@@ -466,6 +461,47 @@ export type RemoteFtsPayload = {
  * journal notes outside the boot window) into local instant search results,
  * deduplicating by id while keeping local ranking order first.
  */
+function parseRemoteTask(raw: unknown): Task | null {
+  if (!raw || typeof raw !== "object") return null;
+  const t = raw as Record<string, unknown>;
+  if (typeof t.id !== "string" || typeof t.title !== "string") return null;
+  const doneFlag =
+    t.done === true ||
+    t.done === 1 ||
+    (typeof t.done === "string" && (t.done === "1" || t.done.toLowerCase() === "true"));
+  return {
+    id: t.id,
+    title: t.title,
+    notes: typeof t.notes === "string" ? t.notes : "",
+    tag: typeof t.tag === "string" ? t.tag : "",
+    kind: t.kind === "event" ? "event" : "task",
+    priority: t.priority === "high" || t.priority === "low" ? t.priority : "normal",
+    due_at: typeof t.due_at === "string" ? t.due_at : null,
+    done: doneFlag ? 1 : 0,
+    completed_at: typeof t.completed_at === "string" ? t.completed_at : null,
+    created_at: typeof t.created_at === "string" ? t.created_at : "",
+    updated_at: typeof t.updated_at === "string" ? t.updated_at : "",
+  };
+}
+
+function formatRemoteTaskSchedule(task: Task, timezone: string, now: Date): string {
+  if (task.due_at) return relativeTaskDate(task.due_at, timezone, !!task.done, now);
+  if (task.notes) return task.notes.slice(0, 60);
+  return task.done ? "Completed" : "Unscheduled";
+}
+
+function parseRemoteNote(raw: unknown): Journal | null {
+  if (!raw || typeof raw !== "object") return null;
+  const n = raw as Record<string, unknown>;
+  if (typeof n.id !== "string" || typeof n.body !== "string") return null;
+  return {
+    id: n.id,
+    body: n.body,
+    summary: typeof n.summary === "string" ? n.summary : null,
+    created_at: typeof n.created_at === "string" ? n.created_at : "",
+  };
+}
+
 export function mergeSearchResults(
   local: SearchResults,
   remote: RemoteFtsPayload | null | undefined,
@@ -482,40 +518,10 @@ export function mergeSearchResults(
   const extraTasks: SearchResultTask[] = [];
   if (allowTasks && Array.isArray(remote.tasks)) {
     for (const raw of remote.tasks) {
-      if (!raw || typeof raw !== "object") continue;
-      const t = raw as Record<string, unknown>;
-      if (typeof t.id !== "string" || typeof t.title !== "string") continue;
-      if (seenTaskIds.has(t.id)) continue;
-      seenTaskIds.add(t.id);
-      const task: Task = {
-        id: t.id,
-        title: t.title,
-        notes: typeof t.notes === "string" ? t.notes : "",
-        tag: typeof t.tag === "string" ? t.tag : "",
-        kind: t.kind === "event" ? "event" : "task",
-        priority:
-          t.priority === "high" || t.priority === "low" ? t.priority : "normal",
-        due_at: typeof t.due_at === "string" ? t.due_at : null,
-        done:
-          t.done === true ||
-          t.done === 1 ||
-          (typeof t.done === "string" &&
-            (t.done === "1" || t.done.toLowerCase() === "true"))
-            ? 1
-            : 0,
-        completed_at:
-          typeof t.completed_at === "string" ? t.completed_at : null,
-        created_at: typeof t.created_at === "string" ? t.created_at : "",
-        updated_at: typeof t.updated_at === "string" ? t.updated_at : "",
-      };
-      const schedule = task.due_at
-        ? relativeTaskDate(task.due_at, timezone, !!task.done, now)
-        : task.notes
-          ? task.notes.slice(0, 60)
-          : task.done
-            ? "Completed"
-            : "Unscheduled";
-      extraTasks.push({ task, schedule, score: 1 });
+      const task = parseRemoteTask(raw);
+      if (!task || seenTaskIds.has(task.id)) continue;
+      seenTaskIds.add(task.id);
+      extraTasks.push({ task, schedule: formatRemoteTaskSchedule(task, timezone, now), score: 1 });
     }
   }
 
@@ -523,21 +529,12 @@ export function mergeSearchResults(
   const extraNotes: SearchResultNote[] = [];
   if (allowNotes && Array.isArray(remote.notes)) {
     for (const raw of remote.notes) {
-      if (!raw || typeof raw !== "object") continue;
-      const n = raw as Record<string, unknown>;
-      if (typeof n.id !== "string" || typeof n.body !== "string") continue;
-      if (seenNoteIds.has(n.id)) continue;
-      seenNoteIds.add(n.id);
-      const note: Journal = {
-        id: n.id,
-        body: n.body,
-        summary: typeof n.summary === "string" ? n.summary : null,
-        created_at: typeof n.created_at === "string" ? n.created_at : "",
-      };
+      const note = parseRemoteNote(raw);
+      if (!note || seenNoteIds.has(note.id)) continue;
+      seenNoteIds.add(note.id);
       const rawBody = note.body.replace(/\s+/g, " ").trim();
       const snippet = rawBody.slice(0, 120) || "Empty entry";
-      const meta = formatNoteMeta(note.created_at, timezone);
-      extraNotes.push({ note, snippet, meta, score: 1 });
+      extraNotes.push({ note, snippet, meta: formatNoteMeta(note.created_at, timezone), score: 1 });
     }
   }
 

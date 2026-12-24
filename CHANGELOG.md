@@ -5,6 +5,19 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.1] - 2026-12-24
+
+**Major internal refactoring across Android native, SPA components, shared libraries, and stylesheets, plus unused CSS removal and new parity tests.**
+
+### Added
+- **Parity test suites:** Add `RefactorParityTest.java` (device instrumentation tests covering FTS search/scope filtering, automation save/context, and refactored `DatabaseHelper`/`AndroidBridge` helpers) and `tests/refactored-modules.test.mjs` (unit tests for `search-index`, `tracker-entry-controls`, and ZIP roundtrip/validation in `backup.ts`).
+
+### Changed
+- **Android decomposition:** Extract focused helpers across `AndroidBridge` (network-bound routing, async request execution, chunk listener, recall rounds, shared `handleStreamIoError` / `cleanupStreamConnection`), `DatabaseHelper` (workspace readers, FTS/LIKE queries, metric/task/entry mutation helpers, proposal execution, automation context builders), `MainActivity` (backup extraction/swap/collection, SAF result handlers, file chooser fallback), `TaskReminderReceiver`, and `TrackerStats`; format `AlarmScheduler`, `AssistantTime`, `AssistantValidation`, and `UpgradeTest`.
+- **SPA modularity:** Split `settings-sheet.tsx` into `settings-app-tab.tsx` and `settings-model-tab.tsx`, extract `top-header-actions.tsx`, and decompose `chat-drawer.tsx`, `tracker-panel.tsx`, `automations-settings.tsx`, `search-sheet.tsx`, `journal-reader.tsx`, `task-editor.tsx`, `task-row.tsx`, `tracker-entry-editor.tsx`, `tracker-icon-picker.tsx`, `journal-view.tsx`, `today-view.tsx`, `upcoming-view.tsx`, and `workspace.tsx` into smaller, single-responsibility components and helpers.
+- **Shared libraries & cleanup:** Refactor `lib/assistant-contract.ts`, `lib/assistant-stream.ts`, `lib/backup.ts`, `lib/client.ts`, `lib/proactive-insights.ts`, `lib/search-index.ts`, `lib/tracker-config.ts`, `lib/tracker-entry-controls.ts`, `lib/tracking.ts`, `lib/use-sheet-drag.ts`, and `lib/use-voice-session.ts`; remove unused legacy CSS rules in `app/globals.css`, `app/tracker.css`, `app/task-workspace.css`, and `app/motion.css`.
+- **Tooling & preview server:** Decompose API/asset route handlers in `tests/ui-preview.mjs`, simplify the server reachability check in `tests/backup-roundtrip.test.mjs`, and narrow exception handling with warning logs in `scripts/perf_audit.py`.
+
 ## [2.8.0] - 2026-12-24
 
 **Migrates task-tracker links to SQLite schema v9 for full backup parity, streamlines Android widget/bridge/alarm internals, and strengthens validation and SPA modularity with expanded test coverage.**

@@ -148,6 +148,442 @@ if (unitRegression) {
 if (taskTimeRegression) {
   data.tasks.unshift({ ...make("raj", "Call Raj Bhai", "personal", "normal", "2026-10-02"), due_at: "2026-10-02T13:30:00Z" });
 }
+function memoryMetadata(memory) {
+  return {
+    id: memory.id,
+    filename: memory.filename,
+    title: memory.title,
+    summary: memory.summary,
+    created_at: memory.created_at,
+    updated_at: memory.updated_at,
+  };
+}
+
+function handleModelsRoute(send) {
+  const models = [];
+  if (data.geminiConfigured) {
+    models.push(
+      { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", supportsImages: true, family: "gemini", provider: "gemini", isDefault: true },
+      { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", supportsImages: true, family: "gemini", provider: "gemini", isDefault: false },
+      { id: "gemma-4-26b-a4b-it", name: "Gemma 4 26B A4B", supportsImages: true, family: "gemma", provider: "gemini", isDefault: false },
+      { id: "gemma-4-31b-it", name: "Gemma 4 31B", supportsImages: true, family: "gemma", provider: "gemini", isDefault: false },
+    );
+  }
+  if (data.openAiConfigured) {
+    models.push(
+      { id: "nvidia/llama-3.1-nemotron-70b-instruct", name: "nvidia/llama-3.1-nemotron-70b-instruct", supportsImages: false, family: "nvidia", provider: "openai", isDefault: models.length === 0 },
+      { id: "meta/llama-3.2-90b-vision-instruct", name: "meta/llama-3.2-90b-vision-instruct", supportsImages: true, family: "meta", provider: "openai", isDefault: false },
+      { id: "deepseek-ai/deepseek-r1", name: "deepseek-ai/deepseek-r1", supportsImages: false, family: "deepseek", provider: "openai", isDefault: false },
+    );
+  }
+  return send({ source: "preview", models });
+}
+
+function handleSettingsRoute(pathname, method, res, payload, send) {
+  if (pathname === "/api/settings/gemini") {
+    if (method === "DELETE") {
+      data.geminiConfigured = false;
+      data.aiConfigured = Boolean(data.geminiConfigured || data.openAiConfigured);
+      send({ ok: true, connected: false });
+      return true;
+    }
+    if (method === "PUT" || method === "POST") {
+      data.geminiConfigured = true;
+      data.aiConfigured = true;
+      send({ ok: true, connected: true });
+      return true;
+    }
+  }
+  if (pathname === "/api/settings/ai") {
+    if (method === "DELETE") {
+      data.openAiConfigured = false;
+      data.aiBaseUrl = "https://integrate.api.nvidia.com/v1";
+      data.aiConfigured = Boolean(data.geminiConfigured || data.openAiConfigured);
+      send({ ok: true, connected: false });
+      return true;
+    }
+    if (method === "PUT" || method === "POST") {
+      const nextBase = String(payload.baseUrl || "").trim().replace(/\/+$/, "");
+      if (!/^https?:\/\/\S+$/i.test(nextBase)) {
+        res.statusCode = 400;
+        send({ error: "Enter a valid http:// or https:// base URL." });
+        return true;
+      }
+      data.aiBaseUrl = nextBase;
+      data.openAiConfigured = true;
+      data.aiConfigured = true;
+      send({ ok: true, connected: true, baseUrl: nextBase });
+      return true;
+    }
+  }
+  return false;
+}
+
+function handleBackupImport(res, payload, send) {
+  if (!payload || typeof payload !== "object" || !payload.profile) {
+    res.statusCode = 400;
+    return send({ error: "Invalid backup payload." });
+  }
+  if (payload.profile && typeof payload.profile === "object") {
+    data.profile = { ...data.profile, ...payload.profile };
+  }
+  for (const k of ["tasks", "journal", "messages", "metrics", "metricEntries", "memories"]) {
+    if (Array.isArray(payload[k])) data[k] = payload[k];
+  }
+  return send({ ok: true });
+}
+
+function handleProfileUpdate(res, payload, send) {
+  if (payload.timezone !== undefined) {
+    try {
+      new Intl.DateTimeFormat("en", { timeZone: String(payload.timezone) });
+    } catch {
+      res.statusCode = 400;
+      return send({ error: "Choose a valid timezone." });
+    }
+  }
+  if (payload.name !== undefined && !String(payload.name).trim()) {
+    res.statusCode = 400;
+    return send({ error: "Give your profile a name." });
+  }
+  const fields = ["name", "role", "context", "goals"];
+  const patch = {
+    onboarded: payload.onboarded === false || payload.onboarded === 0 ? 0 : 1,
+  };
+  for (const f of fields) {
+    if (payload[f] !== undefined) patch[f] = String(payload[f]).trim();
+  }
+  if (payload.timezone !== undefined) patch.timezone = String(payload.timezone);
+  Object.assign(data.profile, patch);
+  return send({ ok: true });
+}
+
+function patchCollectionRecord(key, recordId, record, payload, res, send) {
+  if (key === "metrics") {
+    try {
+      const own = data.metricEntries.filter((entry) => entry.metric_id === recordId);
+      const resolved = resolveMetricUpdate(record, payload, own.length > 0);
+      if (resolved.entryFactor !== null && resolved.entryFactor !== 1) {
+        own.forEach((entry) => {
+          entry.value = reconfiguredEntryValue(entry, resolved.metric, resolved.entryFactor, record.unit);
+        });
+      }
+      Object.assign(record, resolved.metric);
+    } catch (error) {
+      res.statusCode = 400;
+      send({ error: error.message });
+      return false;
+    }
+  } else {
+    Object.assign(record, payload);
+  }
+  record.updated_at = new Date().toISOString();
+  return true;
+}
+
+function handleCollectionRoute(pathname, method, res, payload, send) {
+  const [, , collection, recordId] = pathname.split("/");
+  const key = { metrics: "metrics", "metric-entries": "metricEntries", memories: "memories" }[collection];
+  if (!key) return false;
+  if (method === "GET" && !recordId) {
+    send(key === "memories" ? data.memories.map(memoryMetadata) : data[key]);
+    return true;
+  }
+  if (method === "POST") {
+    const id = crypto.randomUUID();
+    data[key].push({
+      ...(key === "memories" ? { summary: "", content: "" } : {}),
+      ...payload,
+      id,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    send({ id, ok: true });
+    return true;
+  }
+  const record = data[key].find((item) => item.id === recordId);
+  if (!record) {
+    res.statusCode = 404;
+    send({ error: "Not found" });
+    return true;
+  }
+  if (method === "GET") {
+    send(record);
+    return true;
+  }
+  if (method === "PATCH" && !patchCollectionRecord(key, recordId, record, payload, res, send)) {
+    return true;
+  }
+  if (method === "DELETE") {
+    data[key] = data[key].filter((item) => item.id !== recordId);
+    if (key === "metrics") {
+      data.metricEntries = data.metricEntries.filter((item) => item.metric_id !== recordId);
+    }
+  }
+  send({ ok: true });
+  return true;
+}
+
+function handleTasksRoute(pathname, method, res, payload, send) {
+  if (pathname === "/api/tasks" && method === "POST") {
+    const id = crypto.randomUUID();
+    data.tasks.unshift({
+      id,
+      title: String(payload.title || "").trim(),
+      notes: String(payload.notes || ""),
+      tag: String(payload.tag || ""),
+      kind: payload.kind === "event" ? "event" : "task",
+      priority: ["high", "low"].includes(payload.priority) ? payload.priority : "normal",
+      due_at: payload.due_at ?? null,
+      done: 0,
+      completed_at: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    send({ id, ok: true });
+    return true;
+  }
+  if (!pathname.startsWith("/api/tasks/")) return false;
+  const taskId = pathname.split("/").at(-1);
+  const task = data.tasks.find((t) => t.id === taskId);
+  if (!task) {
+    res.statusCode = 404;
+    send({ error: "Not found" });
+    return true;
+  }
+  if (method === "PATCH") {
+    Object.assign(task, payload, { updated_at: new Date().toISOString() });
+    if ("done" in payload) {
+      task.done = payload.done ? 1 : 0;
+      task.completed_at = task.done ? new Date().toISOString() : null;
+    }
+    send({ ok: true });
+    return true;
+  }
+  if (method === "DELETE") {
+    data.tasks = data.tasks.filter((t) => t.id !== taskId);
+    send({ ok: true });
+    return true;
+  }
+  return false;
+}
+
+function buildDemoProposalActions(lower) {
+  if (/\bdelete\b/i.test(lower)) return [{ type: "task_delete", id: "t7" }];
+  if (/\bjournal\b/i.test(lower)) {
+    return [{ type: "journal", body: "Felt scattered in the morning, but once I wrote down the three blocks I actually felt lighter.", summary: "Breaking a noisy morning into three clear blocks reduced overwhelm." }];
+  }
+  if (/\bmemory\b/i.test(lower)) {
+    return [{ type: "memory_update", id: "memory-one", filename: "memory.md", title: "Study preferences", content: "# Study preferences\n- Prefer 25-minute Pomodoro blocks.\n- Prefer DSA problem practice after dinner instead of mornings." }];
+  }
+  if (/\b(habit|meditation|link)\b/i.test(lower)) {
+    return [
+      { type: "metric", title: "Meditation", metric_type: "duration", unit: "min", goal: 10, frequency: "daily", aggregation: "sum", icon: "flower-2", pinned: true },
+      { type: "metric_entry", metric_ref: 0, value: 10, recorded_at: now.toISOString(), notes: "Morning breathing" },
+    ];
+  }
+  if (/\bgoal\b/i.test(lower)) {
+    return [{ type: "metric_update", id: "water", goal: 2500, icon: "glass-water", pinned: true }];
+  }
+  return [
+    { type: "metric_entry", metric_id: "water", value: 500, recorded_at: now.toISOString(), notes: "Preview quick log" },
+    { type: "metric_update", id: "water", goal: 2500, icon: "glass-water", pinned: true },
+    { type: "task", title: "Review physics notes", tag: "study", priority: "high", due_at: `${today}T19:00:00+05:30` },
+  ];
+}
+
+function buildAssistantResponse(msgText, payload) {
+  const modelLabel = payload.model && payload.model !== "auto" ? payload.model : "auto";
+  const imgCount = Array.isArray(payload.images) ? payload.images.length : 0;
+  const lower = msgText.toLowerCase();
+  const savedTimeReply = taskTimeReply(msgText, data.tasks, data.profile.timezone);
+  const isDemoProposal =
+    !crashRegression &&
+    !savedTimeReply &&
+    /\b(water|demo|tracker|habit|plan|log|delete|journal|memory|exam)\b/i.test(lower);
+
+  let reply = savedTimeReply;
+  if (!reply && crashRegression) reply = "Tool reply regression fixture.";
+  if (!reply && isDemoProposal) {
+    const viewName = payload.ui_context?.active_view || "today";
+    const visibleCount = payload.ui_context?.visible_task_ids?.length ?? data.tasks.length;
+    reply = `Here’s a preview proposal (${viewName} view, ${visibleCount} visible tasks): review and toggle each change before applying.`;
+  }
+  if (!reply) {
+    const imgSuffix = imgCount ? ` · ${imgCount} image${imgCount === 1 ? "" : "s"}` : "";
+    reply = `[${modelLabel}${imgSuffix}] Let’s start with your physics assignment. Work on the first question for 20 minutes, then take a short break.`;
+  }
+
+  let actions = [];
+  if (crashRegression) {
+    actions = msgText.includes("malformed")
+      ? [null, { type: "task", title: { invalid: true }, due_at: "tomorrow" }]
+      : [{ type: "task", title: "Tool proposal renders safely", due_at: now.toISOString() }];
+  } else if (isDemoProposal) {
+    actions = buildDemoProposalActions(lower);
+  }
+  return { reply, actions, savedTimeReply, isDemoProposal };
+}
+
+async function handleAssistantStream(res, payload) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-store",
+  });
+  const msgText = String(payload.message || "");
+  const { reply, actions, savedTimeReply, isDemoProposal } = buildAssistantResponse(msgText, payload);
+  const raw = JSON.stringify({ reply, actions });
+  const initialDelay = savedTimeReply ? 5 : crashRegression ? 50 : isDemoProposal ? 180 : 1800;
+  const chunkDelay = savedTimeReply || crashRegression ? 5 : isDemoProposal ? 20 : 300;
+
+  await new Promise((resolve) => setTimeout(resolve, initialDelay));
+  for (let i = 0; i < raw.length; i += 8) {
+    if (res.destroyed) return;
+    res.write(`data: ${JSON.stringify({ type: "chunk", text: raw.slice(i, i + 8) })}\n\n`);
+    await new Promise((resolve) => setTimeout(resolve, chunkDelay));
+  }
+  if (msgText.includes("fail")) {
+    res.end(`data: ${JSON.stringify({ type: "error", error: "Preview: connection interrupted. Your message is ready to retry." })}\n\n`);
+    return;
+  }
+  const userId = crypto.randomUUID();
+  const id = crypto.randomUUID();
+  data.messages.push(
+    { id: userId, role: "user", content: msgText, proposal: null, applied: 0, created_at: now.toISOString() },
+    { id, role: "assistant", content: reply, proposal: actions, applied: 0, created_at: now.toISOString() },
+  );
+  res.end(`data: ${JSON.stringify({ type: "done", result: { id, userId, reply, actions } })}\n\n`);
+}
+
+function applyPreviewAction(a, index, createdMetrics) {
+  if (!a) return;
+  if (a.type === "task") {
+    data.tasks.unshift({
+      id: crypto.randomUUID(),
+      title: a.title,
+      notes: a.notes || "",
+      tag: a.tag || "",
+      kind: a.kind === "event" ? "event" : "task",
+      priority: a.priority || "normal",
+      due_at: a.due_at ?? null,
+      done: 0,
+      completed_at: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+  } else if (a.type === "task_update") {
+    const t = data.tasks.find((x) => x.id === a.id);
+    if (t) Object.assign(t, a, { done: a.done === undefined ? t.done : a.done ? 1 : 0 });
+  } else if (a.type === "task_delete") {
+    data.tasks = data.tasks.filter((x) => x.id !== a.id);
+  } else if (a.type === "metric") {
+    const id = crypto.randomUUID();
+    createdMetrics.set(index, id);
+    data.metrics.push({ ...a, type: a.metric_type || "quantity", id, pinned: a.pinned ? 1 : 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+  } else if (a.type === "metric_update") {
+    const m = data.metrics.find((x) => x.id === a.id);
+    if (m) {
+      if (a.icon !== undefined) m.icon = a.icon;
+      if (a.pinned !== undefined) m.pinned = a.pinned ? 1 : 0;
+      if (a.goal !== undefined) m.goal = a.goal;
+      if (a.title !== undefined) m.title = a.title;
+    }
+  } else if (a.type === "metric_entry") {
+    const mid = a.metric_ref !== undefined ? createdMetrics.get(a.metric_ref) : a.metric_id;
+    if (mid) data.metricEntries.push({ id: crypto.randomUUID(), metric_id: mid, value: a.value, recorded_at: a.recorded_at, end_at: a.end_at ?? null, notes: a.notes || "", tags: a.tags || "" });
+  }
+}
+
+function handleAssistantApply(res, payload, send) {
+  const msg = data.messages.find((m) => m.id === payload.messageId);
+  if (!msg) {
+    res.statusCode = 404;
+    return send({ error: "Plan not found." });
+  }
+  if (msg.applied) return send({ ok: true, alreadyApplied: true });
+  const actions = Array.isArray(msg.proposal) ? msg.proposal : [];
+  const indices = Array.isArray(payload.selectedIndices)
+    ? payload.selectedIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < actions.length)
+    : actions.map((_, i) => i);
+  if (actions.length && !indices.length) {
+    res.statusCode = 400;
+    return send({ error: "Select at least one change to apply." });
+  }
+  const createdMetrics = new Map();
+  for (const i of indices) applyPreviewAction(actions[i], i, createdMetrics);
+  if (indices.length < actions.length) {
+    const remap = new Map();
+    msg.proposal = indices.map((origIdx, newIdx) => {
+      const copy = { ...actions[origIdx] };
+      if (copy.type === "metric_entry" && copy.metric_ref !== undefined && remap.has(copy.metric_ref)) {
+        copy.metric_ref = remap.get(copy.metric_ref);
+      }
+      remap.set(origIdx, newIdx);
+      return copy;
+    });
+  }
+  msg.applied = 1;
+  return send({ ok: true, count: indices.length });
+}
+
+async function handleApiRequest(url, req, res, send) {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const payload = body ? JSON.parse(body) : {};
+  const { pathname } = url;
+  const { method } = req;
+
+  if (pathname === "/api/workspace") {
+    return send({ ...data, memories: data.memories.map(memoryMetadata) });
+  }
+  if (pathname === "/api/assistant/models" && method === "GET") {
+    return handleModelsRoute(send);
+  }
+  if (handleSettingsRoute(pathname, method, res, payload, send)) return;
+  if (pathname === "/api/backup/import" && method === "POST") {
+    return handleBackupImport(res, payload, send);
+  }
+  if (pathname === "/api/profile" && (method === "PATCH" || method === "POST")) {
+    return handleProfileUpdate(res, payload, send);
+  }
+  if (handleCollectionRoute(pathname, method, res, payload, send)) return;
+  if (handleTasksRoute(pathname, method, res, payload, send)) return;
+  if (pathname === "/api/assistant" && method === "POST") {
+    return handleAssistantStream(res, payload);
+  }
+  if (pathname === "/api/assistant/apply" && method === "POST") {
+    return handleAssistantApply(res, payload, send);
+  }
+  if (pathname === "/api/assistant" && method === "DELETE") {
+    data.messages = [];
+    return send({ ok: true });
+  }
+  res.statusCode = 404;
+  return send({ error: "QA endpoint not implemented" });
+}
+
+async function serveStaticAsset(url, res) {
+  try {
+    const relative = decodeURIComponent(url.pathname).replace(/^\/+/, "") || "index.html";
+    const target = path.resolve(root, relative);
+    if (!target.startsWith(root + path.sep)) throw Error("Invalid path");
+    const file = await fs.readFile(target);
+    const type =
+      {
+        ".html": "text/html",
+        ".js": "text/javascript",
+        ".css": "text/css",
+        ".woff2": "font/woff2",
+        ".svg": "image/svg+xml",
+      }[path.extname(target)] || "application/octet-stream";
+    res.setHeader("Content-Type", type);
+    res.end(file);
+  } catch {
+    res.statusCode = 404;
+    res.end("Not found");
+  }
+}
+
 http
   .createServer(async (req, res) => {
     const url = new URL(req.url, "http://127.0.0.1");
@@ -164,381 +600,9 @@ http
       return;
     }
     if (url.pathname.startsWith("/api/")) {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      const payload = body ? JSON.parse(body) : {};
-      const memoryMetadata = (memory) => ({
-        id: memory.id,
-        filename: memory.filename,
-        title: memory.title,
-        summary: memory.summary,
-        created_at: memory.created_at,
-        updated_at: memory.updated_at,
-      });
-      if (url.pathname === "/api/workspace") {
-        return send({
-          ...data,
-          memories: data.memories.map(memoryMetadata),
-        });
-      }
-      if (url.pathname === "/api/assistant/models" && req.method === "GET") {
-        const models = [];
-        if (data.geminiConfigured) {
-          models.push(
-            { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", supportsImages: true, family: "gemini", provider: "gemini", isDefault: true },
-            { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", supportsImages: true, family: "gemini", provider: "gemini", isDefault: false },
-            { id: "gemma-4-26b-a4b-it", name: "Gemma 4 26B A4B", supportsImages: true, family: "gemma", provider: "gemini", isDefault: false },
-            { id: "gemma-4-31b-it", name: "Gemma 4 31B", supportsImages: true, family: "gemma", provider: "gemini", isDefault: false },
-          );
-        }
-        if (data.openAiConfigured) {
-          models.push(
-            { id: "nvidia/llama-3.1-nemotron-70b-instruct", name: "nvidia/llama-3.1-nemotron-70b-instruct", supportsImages: false, family: "nvidia", provider: "openai", isDefault: models.length === 0 },
-            { id: "meta/llama-3.2-90b-vision-instruct", name: "meta/llama-3.2-90b-vision-instruct", supportsImages: true, family: "meta", provider: "openai", isDefault: false },
-            { id: "deepseek-ai/deepseek-r1", name: "deepseek-ai/deepseek-r1", supportsImages: false, family: "deepseek", provider: "openai", isDefault: false },
-          );
-        }
-        return send({ source: "preview", models });
-      }
-      if (url.pathname === "/api/settings/gemini") {
-        if (req.method === "DELETE") {
-          data.geminiConfigured = false;
-          data.aiConfigured = Boolean(data.geminiConfigured || data.openAiConfigured);
-          return send({ ok: true, connected: false });
-        }
-        if (req.method === "PUT" || req.method === "POST") {
-          data.geminiConfigured = true;
-          data.aiConfigured = true;
-          return send({ ok: true, connected: true });
-        }
-      }
-      if (url.pathname === "/api/settings/ai") {
-        if (req.method === "DELETE") {
-          data.openAiConfigured = false;
-          data.aiBaseUrl = "https://integrate.api.nvidia.com/v1";
-          data.aiConfigured = Boolean(data.geminiConfigured || data.openAiConfigured);
-          return send({ ok: true, connected: false });
-        }
-        if (req.method === "PUT" || req.method === "POST") {
-          const nextBase = String(payload.baseUrl || "").trim().replace(/\/+$/, "");
-          if (!/^https?:\/\/\S+$/i.test(nextBase)) {
-            res.statusCode = 400;
-            return send({ error: "Enter a valid http:// or https:// base URL." });
-          }
-          data.aiBaseUrl = nextBase;
-          data.openAiConfigured = true;
-          data.aiConfigured = true;
-          return send({ ok: true, connected: true, baseUrl: nextBase });
-        }
-      }
-      if (url.pathname === "/api/backup/import" && req.method === "POST") {
-        if (!payload || typeof payload !== "object" || !payload.profile) {
-          res.statusCode = 400;
-          return send({ error: "Invalid backup payload." });
-        }
-        if (payload.profile && typeof payload.profile === "object") {
-          data.profile = { ...data.profile, ...payload.profile };
-        }
-        for (const k of ["tasks", "journal", "messages", "metrics", "metricEntries", "memories"]) {
-          if (Array.isArray(payload[k])) data[k] = payload[k];
-        }
-        return send({ ok: true });
-      }
-      if (url.pathname === "/api/profile" && (req.method === "PATCH" || req.method === "POST")) {
-        if (payload.timezone !== undefined) {
-          try {
-            new Intl.DateTimeFormat("en", { timeZone: String(payload.timezone) });
-          } catch {
-            res.statusCode = 400;
-            return send({ error: "Choose a valid timezone." });
-          }
-        }
-        if (payload.name !== undefined && !String(payload.name).trim()) {
-          res.statusCode = 400;
-          return send({ error: "Give your profile a name." });
-        }
-        Object.assign(data.profile, {
-          ...(payload.name !== undefined ? { name: String(payload.name).trim() } : {}),
-          ...(payload.role !== undefined ? { role: String(payload.role).trim() } : {}),
-          ...(payload.context !== undefined ? { context: String(payload.context).trim() } : {}),
-          ...(payload.goals !== undefined ? { goals: String(payload.goals).trim() } : {}),
-          ...(payload.timezone !== undefined ? { timezone: String(payload.timezone) } : {}),
-          onboarded: payload.onboarded === false || payload.onboarded === 0 ? 0 : 1,
-        });
-        return send({ ok: true });
-      }
-      const [, , collection, recordId] = url.pathname.split("/");
-      const key = { metrics: "metrics", "metric-entries": "metricEntries", memories: "memories" }[collection];
-      if (key) {
-        if (req.method === "GET" && !recordId) {
-          return send(key === "memories" ? data.memories.map(memoryMetadata) : data[key]);
-        }
-        if (req.method === "POST") {
-          const id = crypto.randomUUID();
-          data[key].push({
-            ...(key === "memories" ? { summary: "", content: "" } : {}),
-            ...payload,
-            id,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          });
-          return send({ id, ok: true });
-        }
-        const record = data[key].find(item => item.id === recordId);
-        if (!record) { res.statusCode = 404; return send({ error: "Not found" }); }
-        if (req.method === "GET") return send(record);
-        if (req.method === "PATCH") {
-          if (key === "metrics") {
-            try {
-              const own = data.metricEntries.filter(entry => entry.metric_id === recordId);
-              const resolved = resolveMetricUpdate(record, payload, own.length > 0);
-              if (resolved.entryFactor !== null && resolved.entryFactor !== 1) {
-                own.forEach(entry => {
-                  entry.value = reconfiguredEntryValue(
-                    entry,
-                    resolved.metric,
-                    resolved.entryFactor,
-                    record.unit,
-                  );
-                });
-              }
-              Object.assign(record, resolved.metric);
-            } catch (error) {
-              res.statusCode = 400;
-              return send({ error: error.message });
-            }
-          } else Object.assign(record, payload);
-          record.updated_at = new Date().toISOString();
-        }
-        if (req.method === "DELETE") { data[key] = data[key].filter(item => item.id !== recordId); if (key === "metrics") data.metricEntries = data.metricEntries.filter(item => item.metric_id !== recordId); }
-        return send({ ok: true });
-      }
-      if (url.pathname === "/api/tasks" && req.method === "POST") {
-        const id = crypto.randomUUID();
-        data.tasks.unshift({
-          id,
-          title: String(payload.title || "").trim(),
-          notes: String(payload.notes || ""),
-          tag: String(payload.tag || ""),
-          kind: payload.kind === "event" ? "event" : "task",
-          priority: ["high", "low"].includes(payload.priority) ? payload.priority : "normal",
-          due_at: payload.due_at ?? null,
-          done: 0,
-          completed_at: null,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        });
-        return send({ id, ok: true });
-      }
-      if (url.pathname.startsWith("/api/tasks/")) {
-        const taskId = url.pathname.split("/").at(-1);
-        const task = data.tasks.find((t) => t.id === taskId);
-        if (!task) { res.statusCode = 404; return send({ error: "Not found" }); }
-        if (req.method === "PATCH") {
-          Object.assign(task, payload, { updated_at: new Date().toISOString() });
-          if ("done" in payload) {
-            task.done = payload.done ? 1 : 0;
-            task.completed_at = task.done ? new Date().toISOString() : null;
-          }
-          return send({ ok: true });
-        }
-        if (req.method === "DELETE") {
-          data.tasks = data.tasks.filter((t) => t.id !== taskId);
-          return send({ ok: true });
-        }
-      }
-      if (url.pathname === "/api/assistant" && req.method === "POST") {
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream",
-          "Cache-Control": "no-store",
-        });
-        const msgText = String(payload.message || "");
-        const modelLabel = payload.model && payload.model !== "auto" ? payload.model : "auto";
-        const imgCount = Array.isArray(payload.images) ? payload.images.length : 0;
-        const lower = msgText.toLowerCase();
-        const savedTimeReply = taskTimeReply(msgText, data.tasks, data.profile.timezone);
-        const isDemoProposal =
-          !crashRegression &&
-          !savedTimeReply &&
-          /\b(water|demo|tracker|habit|plan|log|delete|journal|memory|exam)\b/i.test(lower);
-        const reply = savedTimeReply || (crashRegression ? "Tool reply regression fixture." :
-          isDemoProposal
-            ? `Here’s a preview proposal (${payload.ui_context?.active_view || "today"} view, ${payload.ui_context?.visible_task_ids?.length ?? data.tasks.length} visible tasks): review and toggle each change before applying.`
-            : `[${modelLabel}${imgCount ? ` · ${imgCount} image${imgCount === 1 ? "" : "s"}` : ""}] Let’s start with your physics assignment. Work on the first question for 20 minutes, then take a short break.`);
-        const actions = crashRegression ? (msgText.includes("malformed")
-          ? [null, { type: "task", title: { invalid: true }, due_at: "tomorrow" }]
-          : [{ type: "task", title: "Tool proposal renders safely", due_at: now.toISOString() }])
-          : isDemoProposal
-            ? /\bdelete\b/i.test(lower)
-              ? [{ type: "task_delete", id: "t7" }]
-              : /\bjournal\b/i.test(lower)
-                ? [{ type: "journal", body: "Felt scattered in the morning, but once I wrote down the three blocks I actually felt lighter.", summary: "Breaking a noisy morning into three clear blocks reduced overwhelm." }]
-                : /\bmemory\b/i.test(lower)
-                  ? [{ type: "memory_update", id: "memory-one", filename: "memory.md", title: "Study preferences", content: "# Study preferences\n- Prefer 25-minute Pomodoro blocks.\n- Prefer DSA problem practice after dinner instead of mornings." }]
-                  : /\b(habit|meditation|link)\b/i.test(lower)
-                    ? [
-                        { type: "metric", title: "Meditation", metric_type: "duration", unit: "min", goal: 10, frequency: "daily", aggregation: "sum", icon: "flower-2", pinned: true },
-                        { type: "metric_entry", metric_ref: 0, value: 10, recorded_at: now.toISOString(), notes: "Morning breathing" },
-                      ]
-                    : /\bgoal\b/i.test(lower)
-                      ? [{ type: "metric_update", id: "water", goal: 2500, icon: "glass-water", pinned: true }]
-                      : [
-                          {
-                            type: "metric_entry",
-                            metric_id: "water",
-                            value: 500,
-                            recorded_at: now.toISOString(),
-                            notes: "Preview quick log",
-                          },
-                          {
-                            type: "metric_update",
-                            id: "water",
-                            goal: 2500,
-                            icon: "glass-water",
-                            pinned: true,
-                          },
-                          {
-                            type: "task",
-                            title: "Review physics notes",
-                            tag: "study",
-                            priority: "high",
-                            due_at: `${today}T19:00:00+05:30`,
-                          },
-                        ]
-            : [];
-        const raw = JSON.stringify({ reply, actions });
-        await new Promise((resolve) => setTimeout(resolve, savedTimeReply ? 5 : crashRegression ? 50 : isDemoProposal ? 180 : 1800));
-        for (let i = 0; i < raw.length; i += 8) {
-          if (res.destroyed) return;
-          res.write(
-            `data: ${JSON.stringify({ type: "chunk", text: raw.slice(i, i + 8) })}\n\n`,
-          );
-          await new Promise((resolve) => setTimeout(resolve, savedTimeReply || crashRegression ? 5 : isDemoProposal ? 20 : 300));
-        }
-        if (msgText.includes("fail")) {
-          res.end(
-            `data: ${JSON.stringify({ type: "error", error: "Preview: connection interrupted. Your message is ready to retry." })}\n\n`,
-          );
-          return;
-        }
-        const userId = crypto.randomUUID(),
-          id = crypto.randomUUID();
-        data.messages.push(
-          {
-            id: userId,
-            role: "user",
-            content: msgText,
-            proposal: null,
-            applied: 0,
-            created_at: now.toISOString(),
-          },
-          {
-            id,
-            role: "assistant",
-            content: reply,
-            proposal: actions,
-            applied: 0,
-            created_at: now.toISOString(),
-          },
-        );
-        res.end(
-          `data: ${JSON.stringify({ type: "done", result: { id, userId, reply, actions } })}\n\n`,
-        );
-        return;
-      }
-      if (url.pathname === "/api/assistant/apply" && req.method === "POST") {
-        const msg = data.messages.find((m) => m.id === payload.messageId);
-        if (!msg) { res.statusCode = 404; return send({ error: "Plan not found." }); }
-        if (msg.applied) return send({ ok: true, alreadyApplied: true });
-        const actions = Array.isArray(msg.proposal) ? msg.proposal : [];
-        const indices = Array.isArray(payload.selectedIndices)
-          ? payload.selectedIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < actions.length)
-          : actions.map((_, i) => i);
-        if (actions.length && !indices.length) {
-          res.statusCode = 400;
-          return send({ error: "Select at least one change to apply." });
-        }
-        const createdMetrics = new Map();
-        for (const i of indices) {
-          const a = actions[i];
-          if (!a) continue;
-          if (a.type === "task") {
-            data.tasks.unshift({
-              id: crypto.randomUUID(),
-              title: a.title,
-              notes: a.notes || "",
-              tag: a.tag || "",
-              kind: a.kind === "event" ? "event" : "task",
-              priority: a.priority || "normal",
-              due_at: a.due_at ?? null,
-              done: 0,
-              completed_at: null,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            });
-          } else if (a.type === "task_update") {
-            const t = data.tasks.find((x) => x.id === a.id);
-            if (t) Object.assign(t, a, { done: a.done === undefined ? t.done : a.done ? 1 : 0 });
-          } else if (a.type === "task_delete") {
-            data.tasks = data.tasks.filter((x) => x.id !== a.id);
-          } else if (a.type === "metric") {
-            const id = crypto.randomUUID();
-            createdMetrics.set(i, id);
-            data.metrics.push({ ...a, type: a.metric_type || "quantity", id, pinned: a.pinned ? 1 : 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
-          } else if (a.type === "metric_update") {
-            const m = data.metrics.find((x) => x.id === a.id);
-            if (m) {
-              if (a.icon !== undefined) m.icon = a.icon;
-              if (a.pinned !== undefined) m.pinned = a.pinned ? 1 : 0;
-              if (a.goal !== undefined) m.goal = a.goal;
-              if (a.title !== undefined) m.title = a.title;
-            }
-          } else if (a.type === "metric_entry") {
-            const mid = a.metric_ref !== undefined ? createdMetrics.get(a.metric_ref) : a.metric_id;
-            if (mid) data.metricEntries.push({ id: crypto.randomUUID(), metric_id: mid, value: a.value, recorded_at: a.recorded_at, end_at: a.end_at ?? null, notes: a.notes || "", tags: a.tags || "" });
-          }
-        }
-        if (indices.length < actions.length) {
-          const remap = new Map();
-          msg.proposal = indices.map((origIdx, newIdx) => {
-            const copy = { ...actions[origIdx] };
-            if (copy.type === "metric_entry" && copy.metric_ref !== undefined && remap.has(copy.metric_ref)) {
-              copy.metric_ref = remap.get(copy.metric_ref);
-            }
-            remap.set(origIdx, newIdx);
-            return copy;
-          });
-        }
-        msg.applied = 1;
-        return send({ ok: true, count: indices.length });
-      }
-      if (url.pathname === "/api/assistant" && req.method === "DELETE") {
-        data.messages = [];
-        return send({ ok: true });
-      }
-      res.statusCode = 404;
-      return send({ error: "QA endpoint not implemented" });
+      return handleApiRequest(url, req, res, send);
     }
-    try {
-      const relative =
-        decodeURIComponent(url.pathname).replace(/^\/+/, "") || "index.html";
-      const target = path.resolve(root, relative);
-      if (!target.startsWith(root + path.sep)) throw Error("Invalid path");
-      const file = await fs.readFile(target);
-      const type =
-        {
-          ".html": "text/html",
-          ".js": "text/javascript",
-          ".css": "text/css",
-          ".woff2": "font/woff2",
-          ".svg": "image/svg+xml",
-        }[path.extname(target)] || "application/octet-stream";
-      res.setHeader("Content-Type", type);
-      res.end(file);
-    } catch {
-      res.statusCode = 404;
-      res.end("Not found");
-    }
+    return serveStaticAsset(url, res);
   })
   .listen(4173, "127.0.0.1", () =>
     console.log("UI QA: http://127.0.0.1:4173/mobile"),

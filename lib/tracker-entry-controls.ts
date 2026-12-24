@@ -71,105 +71,57 @@ function buildCenteredRuler(
   };
 }
 
-function quantityControl(
-  metric: Pick<Metric, "unit" | "goal" | "aggregation">,
-  anchorValue: number | null,
+function scaledQuantityControl(
+  goal: number | null,
+  anchor: number | null,
+  isLatest: boolean,
+  cfg: {
+    floor: number;
+    goalMult: number;
+    roundStep: number;
+    maxStepThreshold?: number;
+    defaultStep: number;
+    majorEvery: number;
+    defaultValue: number;
+    useAnchorDefault?: boolean;
+    roundMax?: boolean;
+    nudgeChips: number[];
+    addChips: number[];
+  },
 ): EntryControlSchema {
-  const u = metric.unit.trim().toLowerCase();
-  const isLatest = metric.aggregation === "latest";
-  const goal = metric.goal !== null && Number.isFinite(metric.goal) && metric.goal > 0 ? metric.goal : null;
-  const anchor = anchorValue !== null && Number.isFinite(anchorValue) ? anchorValue : null;
+  const baseMax = Math.max(
+    cfg.floor,
+    goal ? ceilToMultiple(goal * cfg.goalMult, cfg.roundStep) : 0,
+    anchor ? ceilToMultiple(anchor, cfg.roundStep) : 0,
+  );
+  const step =
+    cfg.maxStepThreshold !== undefined
+      ? baseMax > cfg.maxStepThreshold
+        ? fitStep(baseMax, 120)
+        : cfg.defaultStep
+      : fitStep(baseMax, 100);
+  const rawMax = ceilToMultiple(baseMax, step);
+  return {
+    kind: "ruler",
+    ruler: {
+      min: 0,
+      max: cfg.roundMax ? roundClean(rawMax) : rawMax,
+      step,
+      majorEvery: cfg.majorEvery,
+      defaultValue: cfg.useAnchorDefault && anchor !== null && isLatest ? anchor : cfg.defaultValue,
+      allowNegative: true,
+    },
+    chips: isLatest
+      ? { mode: "nudge", values: cfg.nudgeChips }
+      : { mode: "add", values: cfg.addChips },
+  };
+}
 
-  if (VOLUME_ML.has(u)) {
-    const baseMax = Math.max(2500, goal ? ceilToMultiple(goal * 1.25, 500) : 0, anchor ? ceilToMultiple(anchor, 500) : 0);
-    const step = baseMax > 6000 ? fitStep(baseMax, 120) : 50;
-    return {
-      kind: "ruler",
-      ruler: {
-        min: 0,
-        max: ceilToMultiple(baseMax, step),
-        step,
-        majorEvery: 5,
-        defaultValue: anchor !== null && isLatest ? anchor : 250,
-        allowNegative: true,
-      },
-      chips: isLatest
-        ? { mode: "nudge", values: [-250, -50, 50, 250] }
-        : { mode: "add", values: [100, 250, 500] },
-    };
-  }
-
-  if (VOLUME_L.has(u)) {
-    const baseMax = Math.max(4, goal ? ceilToMultiple(goal * 1.5, 1) : 0, anchor ? ceilToMultiple(anchor, 1) : 0);
-    const step = baseMax > 12 ? fitStep(baseMax, 120) : 0.1;
-    return {
-      kind: "ruler",
-      ruler: {
-        min: 0,
-        max: roundClean(ceilToMultiple(baseMax, step)),
-        step,
-        majorEvery: 5,
-        defaultValue: anchor !== null && isLatest ? anchor : 0.5,
-        allowNegative: true,
-      },
-      chips: isLatest
-        ? { mode: "nudge", values: [-0.5, -0.1, 0.1, 0.5] }
-        : { mode: "add", values: [0.25, 0.5, 1] },
-    };
-  }
-
-  if (MASS_KG_LB.has(u)) {
-    const isLb = u === "lb" || u === "lbs" || u === "pound" || u === "pounds";
-    const base = anchor ?? goal ?? (isLb ? 150 : 70);
-    return {
-      kind: "ruler",
-      ruler: buildCenteredRuler(base, 0.1, 80, 5, false),
-      chips: { mode: "nudge", values: [-0.5, -0.1, 0.1, 0.5] },
-    };
-  }
-
-  if (MASS_G.has(u)) {
-    if (isLatest) {
-      const base = anchor ?? goal ?? 500;
-      return {
-        kind: "ruler",
-        ruler: buildCenteredRuler(base, 10, 50, 5, false),
-        chips: { mode: "nudge", values: [-50, -10, 10, 50] },
-      };
-    }
-    const baseMax = Math.max(1000, goal ? ceilToMultiple(goal * 1.25, 100) : 0, anchor ? ceilToMultiple(anchor, 100) : 0);
-    const step = fitStep(baseMax, 100);
-    return {
-      kind: "ruler",
-      ruler: { min: 0, max: ceilToMultiple(baseMax, step), step, majorEvery: 5, defaultValue: 100, allowNegative: true },
-      chips: { mode: "add", values: [25, 50, 100, 250] },
-    };
-  }
-
-  if (LENGTH_KM_MI.has(u)) {
-    const baseMax = Math.max(20, goal ? ceilToMultiple(goal * 1.5, 5) : 0, anchor ? ceilToMultiple(anchor, 5) : 0);
-    const step = baseMax > 60 ? fitStep(baseMax, 120) : 0.5;
-    return {
-      kind: "ruler",
-      ruler: { min: 0, max: ceilToMultiple(baseMax, step), step, majorEvery: 4, defaultValue: 2, allowNegative: true },
-      chips: isLatest
-        ? { mode: "nudge", values: [-1, -0.5, 0.5, 1] }
-        : { mode: "add", values: [0.5, 1, 2, 5] },
-    };
-  }
-
-  if (LENGTH_M.has(u)) {
-    const baseMax = Math.max(5000, goal ? ceilToMultiple(goal * 1.25, 500) : 0, anchor ? ceilToMultiple(anchor, 500) : 0);
-    const step = fitStep(baseMax, 100);
-    return {
-      kind: "ruler",
-      ruler: { min: 0, max: ceilToMultiple(baseMax, step), step, majorEvery: 5, defaultValue: 500, allowNegative: true },
-      chips: isLatest
-        ? { mode: "nudge", values: [-500, -100, 100, 500] }
-        : { mode: "add", values: [100, 250, 500, 1000] },
-    };
-  }
-
+function defaultQuantityControl(
+  goal: number | null,
+  anchor: number | null,
+  isLatest: boolean,
+): EntryControlSchema {
   if (isLatest) {
     const base = anchor ?? goal ?? 50;
     const absBase = Math.abs(base);
@@ -183,8 +135,11 @@ function quantityControl(
       },
     };
   }
-
-  const targetSpan = Math.max(100, goal ? Math.ceil(goal * 1.2) : 0, anchor ? Math.ceil(anchor * 1.2) : 0);
+  const targetSpan = Math.max(
+    100,
+    goal ? Math.ceil(goal * 1.2) : 0,
+    anchor ? Math.ceil(anchor * 1.2) : 0,
+  );
   const step = fitStep(targetSpan, 100);
   const max = ceilToMultiple(targetSpan, step * 5);
   const defaultValue = roundClean(Math.min(max, Math.max(step, step * 5)));
@@ -196,6 +151,69 @@ function quantityControl(
     ruler: { min: 0, max, step, majorEvery: 5, defaultValue, allowNegative: true },
     chips: { mode: "add", values: chipBase },
   };
+}
+
+function quantityControl(
+  metric: Pick<Metric, "unit" | "goal" | "aggregation">,
+  anchorValue: number | null,
+): EntryControlSchema {
+  const u = metric.unit.trim().toLowerCase();
+  const isLatest = metric.aggregation === "latest";
+  const goal = metric.goal !== null && Number.isFinite(metric.goal) && metric.goal > 0 ? metric.goal : null;
+  const anchor = anchorValue !== null && Number.isFinite(anchorValue) ? anchorValue : null;
+
+  if (VOLUME_ML.has(u)) {
+    return scaledQuantityControl(goal, anchor, isLatest, {
+      floor: 2500, goalMult: 1.25, roundStep: 500, maxStepThreshold: 6000, defaultStep: 50,
+      majorEvery: 5, defaultValue: 250, useAnchorDefault: true,
+      nudgeChips: [-250, -50, 50, 250], addChips: [100, 250, 500],
+    });
+  }
+  if (VOLUME_L.has(u)) {
+    return scaledQuantityControl(goal, anchor, isLatest, {
+      floor: 4, goalMult: 1.5, roundStep: 1, maxStepThreshold: 12, defaultStep: 0.1,
+      majorEvery: 5, defaultValue: 0.5, useAnchorDefault: true, roundMax: true,
+      nudgeChips: [-0.5, -0.1, 0.1, 0.5], addChips: [0.25, 0.5, 1],
+    });
+  }
+  if (MASS_KG_LB.has(u)) {
+    const isLb = u === "lb" || u === "lbs" || u === "pound" || u === "pounds";
+    const base = anchor ?? goal ?? (isLb ? 150 : 70);
+    return {
+      kind: "ruler",
+      ruler: buildCenteredRuler(base, 0.1, 80, 5, false),
+      chips: { mode: "nudge", values: [-0.5, -0.1, 0.1, 0.5] },
+    };
+  }
+  if (MASS_G.has(u)) {
+    if (isLatest) {
+      return {
+        kind: "ruler",
+        ruler: buildCenteredRuler(anchor ?? goal ?? 500, 10, 50, 5, false),
+        chips: { mode: "nudge", values: [-50, -10, 10, 50] },
+      };
+    }
+    return scaledQuantityControl(goal, anchor, false, {
+      floor: 1000, goalMult: 1.25, roundStep: 100, defaultStep: 10,
+      majorEvery: 5, defaultValue: 100,
+      nudgeChips: [-50, -10, 10, 50], addChips: [25, 50, 100, 250],
+    });
+  }
+  if (LENGTH_KM_MI.has(u)) {
+    return scaledQuantityControl(goal, anchor, isLatest, {
+      floor: 20, goalMult: 1.5, roundStep: 5, maxStepThreshold: 60, defaultStep: 0.5,
+      majorEvery: 4, defaultValue: 2,
+      nudgeChips: [-1, -0.5, 0.5, 1], addChips: [0.5, 1, 2, 5],
+    });
+  }
+  if (LENGTH_M.has(u)) {
+    return scaledQuantityControl(goal, anchor, isLatest, {
+      floor: 5000, goalMult: 1.25, roundStep: 500, defaultStep: 50,
+      majorEvery: 5, defaultValue: 500,
+      nudgeChips: [-500, -100, 100, 500], addChips: [100, 250, 500, 1000],
+    });
+  }
+  return defaultQuantityControl(goal, anchor, isLatest);
 }
 
 function durationControl(

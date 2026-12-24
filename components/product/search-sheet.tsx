@@ -76,6 +76,280 @@ function saveRecentSearches(items: string[]) {
   }
 }
 
+function normalizeRemoteTasks(tasks: RemoteFtsPayload["tasks"]) {
+  if (!Array.isArray(tasks)) return tasks;
+  return tasks.map((raw) => {
+    if (!raw || typeof raw !== "object") return raw;
+    const t = raw as Record<string, unknown>;
+    const isDone =
+      t.done === true ||
+      t.done === 1 ||
+      (typeof t.done === "string" && (t.done === "1" || t.done.toLowerCase() === "true"));
+    return { ...t, done: isDone };
+  });
+}
+
+function SearchCalmState({
+  recentSearches,
+  tagItems,
+  upNextTasks,
+  tags,
+  taskScheduleById,
+  activeIndex,
+  onPickRecent,
+  onClearRecent,
+  onPickTag,
+  onSelectTask,
+}: {
+  recentSearches: string[];
+  tagItems: SearchTagItem[];
+  upNextTasks: Task[];
+  tags: string[];
+  taskScheduleById: Map<string, string>;
+  activeIndex: number;
+  onPickRecent: (term: string) => void;
+  onClearRecent: () => void;
+  onPickTag: (name: string) => void;
+  onSelectTask: (task: Task) => void;
+}) {
+  return (
+    <div className="ss-calm">
+      {recentSearches.length > 0 && (
+        <div className="ss-group">
+          <div className="ss-recent-head">
+            <p className="ss-section-label">Recent</p>
+            <button type="button" className="ss-recent-clear" onClick={onClearRecent}>
+              Clear
+            </button>
+          </div>
+          <div className="ss-quick-tags">
+            {recentSearches.map((term) => (
+              <button
+                key={term}
+                type="button"
+                className="ss-quick-tag-chip"
+                onClick={() => onPickRecent(term)}
+              >
+                <span>{term}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tagItems.length > 0 && (
+        <div className="ss-group">
+          <p className="ss-section-label">Categories</p>
+          <div className="ss-quick-tags">
+            {tagItems.map((t) => {
+              const colors = tagColors(t.name, tags);
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="ss-quick-tag-chip"
+                  onClick={() => onPickTag(t.name)}
+                >
+                  <span
+                    className="ss-tag-swatch"
+                    style={{ background: colors["--tag-color"] }}
+                    aria-hidden="true"
+                  />
+                  <span>{t.name}</span>
+                  <span className="ss-chip-count">{t.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {upNextTasks.length > 0 && (
+        <div className="ss-group">
+          <p className="ss-section-label">Up next</p>
+          <div className="ss-result-list">
+            {upNextTasks.map((task, idx) => {
+              const colors = task.tag
+                ? (tagColors(task.tag, tags) as CSSProperties)
+                : undefined;
+              const schedule = taskScheduleById.get(task.id) || "";
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  data-ss-item
+                  className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  style={{ ...colors, ...staggerStyle(idx) }}
+                  onClick={() => onSelectTask(task)}
+                >
+                  <span className="ss-check-visual" aria-hidden="true" />
+                  <div className="ss-task-main">
+                    <p className="ss-task-title">{task.title}</p>
+                    <div className="ss-task-meta">{schedule}</div>
+                  </div>
+                  <div className="ss-task-right">
+                    {task.tag && <span className="ss-cat-tag">{task.tag}</span>}
+                    <span
+                      className={`ss-prio-dot is-${task.priority}`}
+                      title={`${priorityLabel(task.priority)} priority`}
+                    />
+                    <ChevronRight size={15} className="ss-chevron" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SearchResultsList({
+  results,
+  tags,
+  trimmedQuery,
+  activeIndex,
+  onTrigger,
+}: {
+  results: ReturnType<typeof mergeSearchResults>;
+  tags: string[];
+  trimmedQuery: string;
+  activeIndex: number;
+  onTrigger: (action: ResultAction) => void;
+}) {
+  const tagOffset = 0;
+  const taskOffset = results.tags.length;
+  const noteOffset = taskOffset + results.tasks.length;
+  return (
+    <>
+      {results.tags.length > 0 && (
+        <div className="ss-group">
+          <p className="ss-section-label">Categories</p>
+          <div className="ss-quick-tags">
+            {results.tags.map(({ tag: g }, i) => {
+              const idx = tagOffset + i;
+              const colors = tagColors(g.name, tags);
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  data-ss-item
+                  className={`ss-quick-tag-chip ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  onClick={() => onTrigger({ kind: "tag", tag: g.name })}
+                >
+                  <span
+                    className="ss-tag-swatch"
+                    style={{ background: colors["--tag-color"] }}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    <HighlightedText text={g.name} query={trimmedQuery} />
+                  </span>
+                  <span className="ss-chip-count">{g.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {results.tasks.length > 0 && (
+        <div className="ss-group">
+          <p className="ss-section-label">Tasks ({results.tasks.length})</p>
+          <div className="ss-result-list">
+            {results.tasks.map(({ task, schedule }, i) => {
+              const idx = taskOffset + i;
+              const colors = task.tag
+                ? (tagColors(task.tag, tags) as CSSProperties)
+                : undefined;
+              const isDone = Boolean(task.done);
+              return (
+                <button
+                  key={task.id}
+                  type="button"
+                  data-ss-item
+                  className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${isDone ? "is-done" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  style={{ ...colors, ...staggerStyle(idx) }}
+                  onClick={() => onTrigger({ kind: "task", task })}
+                >
+                  <span className="ss-check-visual" aria-hidden="true">
+                    {isDone && <Check size={13} strokeWidth={3} />}
+                  </span>
+                  <div className="ss-task-main">
+                    <p className="ss-task-title">
+                      <HighlightedText text={task.title} query={trimmedQuery} />
+                    </p>
+                    <div className="ss-task-meta">
+                      <HighlightedText text={schedule} query={trimmedQuery} />
+                    </div>
+                  </div>
+                  <div className="ss-task-right">
+                    {task.tag && (
+                      <span className="ss-cat-tag">
+                        <HighlightedText text={task.tag} query={trimmedQuery} />
+                      </span>
+                    )}
+                    <span
+                      className={`ss-prio-dot is-${task.priority}`}
+                      title={`${priorityLabel(task.priority)} priority`}
+                    />
+                    <ChevronRight size={15} className="ss-chevron" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {results.notes.length > 0 && (
+        <div className="ss-group">
+          <p className="ss-section-label">Notes ({results.notes.length})</p>
+          <div className="ss-result-list">
+            {results.notes.map(({ note, snippet }, i) => {
+              const idx = noteOffset + i;
+              return (
+                <button
+                  key={note.id}
+                  type="button"
+                  data-ss-item
+                  className={`ss-result-row ss-stagger-item ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  style={staggerStyle(idx)}
+                  onClick={() => onTrigger({ kind: "note", note })}
+                >
+                  <span className="ss-row-icon" aria-hidden="true">
+                    <FileText size={15} />
+                  </span>
+                  <div className="ss-row-main">
+                    <p className="ss-row-title">
+                      <HighlightedText
+                        text={note.summary || note.body.slice(0, 60) || "Journal entry"}
+                        query={trimmedQuery}
+                      />
+                    </p>
+                    <p className="ss-row-snippet">
+                      <HighlightedText text={snippet} query={trimmedQuery} />
+                    </p>
+                  </div>
+                  <ChevronRight size={15} className="ss-chevron" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+const SCOPE_OPTIONS = [
+  ["all", "All"],
+  ["task", "Tasks"],
+  ["note", "Notes"],
+  ["tag", "Tags"],
+] as const;
+
 export function SearchSheet({
   open,
   initialScope = "all",
@@ -150,8 +424,7 @@ export function SearchSheet({
   const normalizedQuery = query.trim();
   const selectionKey = `${scope}:${query}`;
   const ftsKey = `${scope}:${normalizedQuery}`;
-  const isNative =
-    typeof window !== "undefined" && Boolean(window.AndroidBridge);
+  const isNative = typeof window !== "undefined" && Boolean(window.AndroidBridge);
   const shouldQueryFts = open && isNative && Boolean(normalizedQuery) && scope !== "tag";
   const activeFtsPayload = shouldQueryFts && ftsState.key === ftsKey ? ftsState.payload : null;
   const ftsPending = shouldQueryFts && ftsDoneKey !== ftsKey;
@@ -175,9 +448,7 @@ export function SearchSheet({
   );
 
   useEffect(() => {
-    if (!shouldQueryFts) {
-      return;
-    }
+    if (!shouldQueryFts) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       const ftsScope = scope === "task" || scope === "note" ? scope : "all";
@@ -186,19 +457,10 @@ export function SearchSheet({
       )
         .then((res) => {
           if (!cancelled && res && typeof res === "object") {
-            const normalizedTasks = Array.isArray(res.tasks)
-              ? res.tasks.map((raw) => {
-                  if (!raw || typeof raw !== "object") return raw;
-                  const t = raw as Record<string, unknown>;
-                  const isDone =
-                    t.done === true ||
-                    t.done === 1 ||
-                    (typeof t.done === "string" &&
-                      (t.done === "1" || t.done.toLowerCase() === "true"));
-                  return { ...t, done: isDone };
-                })
-              : res.tasks;
-            setFtsState({ key: ftsKey, payload: { ...res, tasks: normalizedTasks } });
+            setFtsState({
+              key: ftsKey,
+              payload: { ...res, tasks: normalizeRemoteTasks(res.tasks) },
+            });
           }
         })
         .catch(() => {
@@ -214,8 +476,7 @@ export function SearchSheet({
     };
   }, [shouldQueryFts, ftsKey, scope, normalizedQuery]);
 
-  const showCalmState = !query.trim() && scope === "all";
-
+  const showCalmState = !normalizedQuery && scope === "all";
   const upNextTasks = useMemo(
     () =>
       tasks
@@ -226,9 +487,7 @@ export function SearchSheet({
   );
 
   const flatActions = useMemo<ResultAction[]>(() => {
-    if (showCalmState) {
-      return upNextTasks.map((task) => ({ kind: "task", task }));
-    }
+    if (showCalmState) return upNextTasks.map((task) => ({ kind: "task", task }));
     return [
       ...results.tags.map((r) => ({ kind: "tag" as const, tag: r.tag.name })),
       ...results.tasks.map((r) => ({ kind: "task" as const, task: r.task })),
@@ -253,8 +512,7 @@ export function SearchSheet({
 
   useEffect(() => {
     if (activeIndex < 0 || !bodyRef.current) return;
-    const nodes =
-      bodyRef.current.querySelectorAll<HTMLElement>("[data-ss-item]");
+    const nodes = bodyRef.current.querySelectorAll<HTMLElement>("[data-ss-item]");
     nodes[activeIndex]?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [activeIndex]);
 
@@ -273,18 +531,9 @@ export function SearchSheet({
     });
   }
 
-  function clearRecentSearches() {
-    setRecentSearches([]);
-    saveRecentSearches([]);
-    inputRef.current?.focus();
-  }
-
   function triggerAction(action: ResultAction) {
-    if (query.trim()) {
-      recordRecentSearch(query);
-    } else if (action.kind === "tag") {
-      recordRecentSearch(action.tag);
-    }
+    if (normalizedQuery) recordRecentSearch(query);
+    else if (action.kind === "tag") recordRecentSearch(action.tag);
     requestClose();
     if (action.kind === "task") onSelectTask(action.task);
     else if (action.kind === "note") onSelectNote(action.note);
@@ -292,21 +541,17 @@ export function SearchSheet({
   }
 
   function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === "ArrowDown") {
-      if (!flatActions.length) return;
+    if (e.key === "ArrowDown" && flatActions.length) {
       e.preventDefault();
       setActiveIndex((idx) => (idx + 1) % flatActions.length);
-    } else if (e.key === "ArrowUp") {
-      if (!flatActions.length) return;
+    } else if (e.key === "ArrowUp" && flatActions.length) {
       e.preventDefault();
-      setActiveIndex((idx) =>
-        idx <= 0 ? flatActions.length - 1 : idx - 1,
-      );
+      setActiveIndex((idx) => (idx <= 0 ? flatActions.length - 1 : idx - 1));
     } else if (e.key === "Enter") {
       if (activeIndex >= 0 && flatActions[activeIndex]) {
         e.preventDefault();
         triggerAction(flatActions[activeIndex]);
-      } else if (query.trim()) {
+      } else if (normalizedQuery) {
         recordRecentSearch(query);
       }
     } else if (e.key === "Escape") {
@@ -319,9 +564,6 @@ export function SearchSheet({
       }
     }
   }
-
-  const trimmedQuery = query.trim();
-  let cursorIdx = 0;
 
   return (
     <div
@@ -336,12 +578,7 @@ export function SearchSheet({
       onKeyDown={handleKeyDown}
     >
       <section ref={sheetRef} className={`ss-panel ${closing ? "is-closing" : ""}`}>
-        <div
-          className="ss-handle"
-          aria-hidden="true"
-          onClick={requestClose}
-          {...handleProps}
-        />
+        <div className="ss-handle" aria-hidden="true" onClick={requestClose} {...handleProps} />
         <header className="ss-header" {...handleProps}>
           <div className="ss-bar-row">
             <button
@@ -392,19 +629,8 @@ export function SearchSheet({
           </div>
 
           <div className="ss-scope-row">
-            <div
-              className="ss-scope-pills"
-              role="group"
-              aria-label="Filter search results by type"
-            >
-              {(
-                [
-                  ["all", "All"],
-                  ["task", "Tasks"],
-                  ["note", "Notes"],
-                  ["tag", "Tags"],
-                ] as const
-              ).map(([value, label]) => (
+            <div className="ss-scope-pills" role="group" aria-label="Filter search results by type">
+              {SCOPE_OPTIONS.map(([value, label]) => (
                 <button
                   key={value}
                   type="button"
@@ -420,11 +646,7 @@ export function SearchSheet({
               ))}
             </div>
             {!showCalmState && (
-              <span
-                key={results.total}
-                className="ss-summary ss-count-pop"
-                aria-live="polite"
-              >
+              <span key={results.total} className="ss-summary ss-count-pop" aria-live="polite">
                 {results.total}
               </span>
             )}
@@ -433,118 +655,35 @@ export function SearchSheet({
 
         <div className="ss-body" ref={bodyRef} tabIndex={-1}>
           {showCalmState ? (
-            <div className="ss-calm">
-              {recentSearches.length > 0 && (
-                <div className="ss-group">
-                  <div className="ss-recent-head">
-                    <p className="ss-section-label">Recent</p>
-                    <button
-                      type="button"
-                      className="ss-recent-clear"
-                      onClick={clearRecentSearches}
-                    >
-                      Clear
-                    </button>
-                  </div>
-                  <div className="ss-quick-tags">
-                    {recentSearches.map((term) => (
-                      <button
-                        key={term}
-                        type="button"
-                        className="ss-quick-tag-chip"
-                        onClick={() => {
-                          setQuery(term);
-                          recordRecentSearch(term);
-                          inputRef.current?.focus();
-                        }}
-                      >
-                        <span>{term}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {tagItems.length > 0 && (
-                <div className="ss-group">
-                  <p className="ss-section-label">Categories</p>
-                  <div className="ss-quick-tags">
-                    {tagItems.map((t) => {
-                      const colors = tagColors(t.name, tags);
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          className="ss-quick-tag-chip"
-                          onClick={() => {
-                            setQuery(t.name);
-                            inputRef.current?.focus();
-                          }}
-                        >
-                          <span
-                            className="ss-tag-swatch"
-                            style={{ background: colors["--tag-color"] }}
-                            aria-hidden="true"
-                          />
-                          <span>{t.name}</span>
-                          <span className="ss-chip-count">{t.count}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {upNextTasks.length > 0 && (
-                <div className="ss-group">
-                  <p className="ss-section-label">Up next</p>
-                  <div className="ss-result-list">
-                    {upNextTasks.map((task) => {
-                      const idx = cursorIdx++;
-                      const colors = task.tag
-                        ? (tagColors(task.tag, tags) as CSSProperties)
-                        : undefined;
-                      const schedule =
-                        index.taskScheduleById.get(task.id) || "";
-                      return (
-                        <button
-                          key={task.id}
-                          type="button"
-                          data-ss-item
-                          className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
-                          style={{ ...colors, ...staggerStyle(idx) }}
-                          onClick={() => triggerAction({ kind: "task", task })}
-                        >
-                          <span className="ss-check-visual" aria-hidden="true" />
-                          <div className="ss-task-main">
-                            <p className="ss-task-title">{task.title}</p>
-                            <div className="ss-task-meta">{schedule}</div>
-                          </div>
-                          <div className="ss-task-right">
-                            {task.tag && (
-                              <span className="ss-cat-tag">{task.tag}</span>
-                            )}
-                            <span
-                              className={`ss-prio-dot is-${task.priority}`}
-                              title={`${priorityLabel(task.priority)} priority`}
-                            />
-                            <ChevronRight size={15} className="ss-chevron" />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
+            <SearchCalmState
+              recentSearches={recentSearches}
+              tagItems={tagItems}
+              upNextTasks={upNextTasks}
+              tags={tags}
+              taskScheduleById={index.taskScheduleById}
+              activeIndex={activeIndex}
+              onPickRecent={(term) => {
+                setQuery(term);
+                recordRecentSearch(term);
+                inputRef.current?.focus();
+              }}
+              onClearRecent={() => {
+                setRecentSearches([]);
+                saveRecentSearches([]);
+                inputRef.current?.focus();
+              }}
+              onPickTag={(name) => {
+                setQuery(name);
+                inputRef.current?.focus();
+              }}
+              onSelectTask={(task) => triggerAction({ kind: "task", task })}
+            />
           ) : results.total === 0 && !ftsPending ? (
             <div className="ss-empty">
               <div className="ss-empty-icon" aria-hidden="true">
                 <Search size={18} />
               </div>
-              <p className="ss-empty-title">
-                No matches for “{trimmedQuery || scope}”
-              </p>
+              <p className="ss-empty-title">No matches for “{normalizedQuery || scope}”</p>
               <button
                 type="button"
                 className="ss-reset-btn"
@@ -558,149 +697,13 @@ export function SearchSheet({
               </button>
             </div>
           ) : (
-            <>
-              {results.tags.length > 0 && (
-                <div className="ss-group">
-                  <p className="ss-section-label">Categories</p>
-                  <div className="ss-quick-tags">
-                    {results.tags.map(({ tag: g }) => {
-                      const idx = cursorIdx++;
-                      const colors = tagColors(g.name, tags);
-                      return (
-                        <button
-                          key={g.id}
-                          type="button"
-                          data-ss-item
-                          className={`ss-quick-tag-chip ${idx === activeIndex ? "is-highlighted" : ""}`}
-                          onClick={() =>
-                            triggerAction({ kind: "tag", tag: g.name })
-                          }
-                        >
-                          <span
-                            className="ss-tag-swatch"
-                            style={{ background: colors["--tag-color"] }}
-                            aria-hidden="true"
-                          />
-                          <span>
-                            <HighlightedText
-                              text={g.name}
-                              query={trimmedQuery}
-                            />
-                          </span>
-                          <span className="ss-chip-count">{g.count}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {results.tasks.length > 0 && (
-                <div className="ss-group">
-                  <p className="ss-section-label">
-                    Tasks ({results.tasks.length})
-                  </p>
-                  <div className="ss-result-list">
-                    {results.tasks.map(({ task, schedule }) => {
-                      const idx = cursorIdx++;
-                      const colors = task.tag
-                        ? (tagColors(task.tag, tags) as CSSProperties)
-                        : undefined;
-                      const isDone = Boolean(task.done);
-                      return (
-                        <button
-                          key={task.id}
-                          type="button"
-                          data-ss-item
-                          className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${isDone ? "is-done" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
-                          style={{ ...colors, ...staggerStyle(idx) }}
-                          onClick={() => triggerAction({ kind: "task", task })}
-                        >
-                          <span className="ss-check-visual" aria-hidden="true">
-                            {isDone && <Check size={13} strokeWidth={3} />}
-                          </span>
-                          <div className="ss-task-main">
-                            <p className="ss-task-title">
-                              <HighlightedText
-                                text={task.title}
-                                query={trimmedQuery}
-                              />
-                            </p>
-                            <div className="ss-task-meta">
-                              <HighlightedText
-                                text={schedule}
-                                query={trimmedQuery}
-                              />
-                            </div>
-                          </div>
-                          <div className="ss-task-right">
-                            {task.tag && (
-                              <span className="ss-cat-tag">
-                                <HighlightedText
-                                  text={task.tag}
-                                  query={trimmedQuery}
-                                />
-                              </span>
-                            )}
-                            <span
-                              className={`ss-prio-dot is-${task.priority}`}
-                              title={`${priorityLabel(task.priority)} priority`}
-                            />
-                            <ChevronRight size={15} className="ss-chevron" />
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {results.notes.length > 0 && (
-                <div className="ss-group">
-                  <p className="ss-section-label">
-                    Notes ({results.notes.length})
-                  </p>
-                  <div className="ss-result-list">
-                    {results.notes.map(({ note, snippet }) => {
-                      const idx = cursorIdx++;
-                      return (
-                        <button
-                          key={note.id}
-                          type="button"
-                          data-ss-item
-                          className={`ss-result-row ss-stagger-item ${idx === activeIndex ? "is-highlighted" : ""}`}
-                          style={staggerStyle(idx)}
-                          onClick={() => triggerAction({ kind: "note", note })}
-                        >
-                          <span className="ss-row-icon" aria-hidden="true">
-                            <FileText size={15} />
-                          </span>
-                          <div className="ss-row-main">
-                            <p className="ss-row-title">
-                              <HighlightedText
-                                text={
-                                  note.summary ||
-                                  note.body.slice(0, 60) ||
-                                  "Journal entry"
-                                }
-                                query={trimmedQuery}
-                              />
-                            </p>
-                            <p className="ss-row-snippet">
-                              <HighlightedText
-                                text={snippet}
-                                query={trimmedQuery}
-                              />
-                            </p>
-                          </div>
-                          <ChevronRight size={15} className="ss-chevron" />
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </>
+            <SearchResultsList
+              results={results}
+              tags={tags}
+              trimmedQuery={normalizedQuery}
+              activeIndex={activeIndex}
+              onTrigger={triggerAction}
+            />
           )}
         </div>
       </section>

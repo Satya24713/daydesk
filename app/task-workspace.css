@@ -1284,10 +1284,14 @@
   min-height: 100dvh;
   flex: 1;
   min-width: 0;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 #upcomingView .up-shell {
-  max-width: 1060px;
+  max-width: 720px;
   margin: 0 auto;
   padding: 28px 24px 64px;
 }
@@ -1557,14 +1561,15 @@
 
 #upcomingView .up-day-list .task-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
-  padding: 12px 14px 12px 10px;
+  padding: 11px 10px 11px 12px;
   margin: 0;
   border: 0;
   border-radius: 0;
-  border-bottom: 1px solid rgba(24, 24, 27, 0.06);
-  background: transparent;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  background: var(--bg-surface);
+  transition: background 140ms ease, filter 140ms ease;
 }
 
 #upcomingView .up-day-list .task-row:last-child {
@@ -1573,7 +1578,7 @@
 
 #upcomingView .up-day-list .task-row:hover {
   background: var(--up-surface-subtle);
-  filter: none;
+  filter: brightness(0.98);
 }
 
 #upcomingView .up-context-rail {
@@ -1591,6 +1596,7 @@
   background: rgba(24, 24, 27, 0.06);
   border-radius: var(--up-radius-md);
   gap: 2px;
+  margin-bottom: 10px;
 }
 
 #upcomingView .up-seg-btn {
@@ -2443,7 +2449,6 @@ textarea,
   }
   #upcomingView .up-shell {
     padding: calc(16px + env(safe-area-inset-top)) 14px calc(92px + env(safe-area-inset-bottom));
-    max-width: 100%;
     overflow-x: hidden;
   }
   #upcomingView .up-top-bar {
@@ -2652,7 +2657,6 @@ textarea,
   }
 }
 
-
 /* Upgraded Today (catogery.html) */
 .date-title {
   margin: 0;
@@ -2751,7 +2755,7 @@ textarea,
   overflow-y: hidden;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 2px;
+  padding: 2px;
   min-width: 0;
   width: 100%;
 }
@@ -3062,13 +3066,6 @@ textarea,
 }
 
 /* Upgraded Upcoming (upcoming.html) */
-#upcomingView .up-shell {
-  max-width: 720px;
-}
-
-#upcomingView .up-segmented {
-  margin-bottom: 10px;
-}
 
 .up-utility-row {
   display: flex;
@@ -3228,7 +3225,6 @@ textarea,
   flex-direction: column;
 }
 
-
 /* Unified TaskRow styling across Today & Upcoming */
 .task-row .task-meta .tag::before {
   content: none !important;
@@ -3236,6 +3232,9 @@ textarea,
 
 .task-row {
   transition: opacity var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+  contain: layout style;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 
 .task-row .task-title {
@@ -3294,19 +3293,6 @@ textarea,
   flex-shrink: 0;
 }
 
-#upcomingView .up-day-list .task-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 10px 11px 12px;
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
-  background: var(--bg-surface);
-  transition: background 140ms ease, filter 140ms ease;
-}
-
 #upcomingView .up-day-list .task-row.tagged-task {
   background: var(--tag-bg, var(--bg-subtle));
   border-left: 4px solid var(--tag-color, var(--accent));
@@ -3317,14 +3303,6 @@ textarea,
   background: #fef7f6;
   border-left: 4px solid var(--high);
   padding-left: 10px;
-}
-
-#upcomingView .up-day-list .task-row:last-child {
-  border-bottom: none;
-}
-
-#upcomingView .up-day-list .task-row:hover {
-  filter: brightness(0.98);
 }
 
 #upcomingView .up-day-list .check-target {
@@ -3410,7 +3388,6 @@ textarea,
   border: 0;
   background: transparent;
 }
-
 
 /* AI Companion Formatting & Proposal Cards */
 .ai-drawer .message-time {
@@ -3619,7 +3596,6 @@ textarea,
   background: #ecfdf5;
   color: var(--success);
 }
-
 
 /* Anchored Glass-Backdrop Search Sheet (.ss-*) */
 .ss-backdrop {
@@ -4139,7 +4115,6 @@ textarea,
   flex-shrink: 0;
   cursor: pointer;
 }
-
 
 /* Workspace & Memories Sheet (.st-*) — native design tokens */
 .st-backdrop {
@@ -5100,13 +5075,6 @@ button.st-select {
   gap: 16px;
 }
 
-#upcomingView {
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
 #upcomingView .up-shell.up-shell--locked {
   flex: 1;
   min-height: 0;
@@ -5969,11 +5937,6 @@ button.st-select {
 }
 
 /* 120Hz scroll containment */
-.task-row {
-  contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
-}
 
 .is-dragging {
   will-change: transform;

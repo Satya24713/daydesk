@@ -243,6 +243,36 @@ export type ChatImagePayload = {
   data: string;
 };
 
+async function consumeAssistantSseStream(
+  body: ReadableStream<Uint8Array>,
+  handlers: {
+    onChunk: (chunk: string) => void;
+    onProgress?: () => void;
+    onThinking?: (text: string) => void;
+    onResetStream: () => void;
+  },
+): Promise<AssistantResult> {
+  for await (const event of readSSE(body)) {
+    const trimmed = event.trim();
+    if (!trimmed || trimmed === "[DONE]") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (!isBridgeEvent(parsed)) continue;
+    if (parsed.type === "progress") handlers.onProgress?.();
+    else if (parsed.type === "reset_stream") handlers.onResetStream();
+    else if (parsed.type === "thinking") handlers.onThinking?.(parsed.text);
+    else if (parsed.type === "chunk") handlers.onChunk(parsed.text);
+    else if (parsed.type === "error") {
+      throw new Error(parsed.error || "Could not complete the reply. Please try again.");
+    } else if (parsed.type === "done") return safeAssistantResult(parsed.result);
+  }
+  throw new Error("The reply was interrupted. Please try again.");
+}
+
 export async function streamAssistant(
   message: string,
   onText: (text: string) => void,
@@ -274,7 +304,7 @@ export async function streamAssistant(
     const text = replyParser.push(chunk);
     if (text) onText(text);
   };
-  if (typeof window !== "undefined" && window.AndroidBridge?.handleApiAsync)
+  if (typeof window !== "undefined" && window.AndroidBridge?.handleApiAsync) {
     return safeAssistantResult(
       await nativeRequest<unknown>(
         "assistant",
@@ -287,8 +317,10 @@ export async function streamAssistant(
         onResetStream,
       ),
     );
-  if (typeof window !== "undefined" && window.AndroidBridge)
+  }
+  if (typeof window !== "undefined" && window.AndroidBridge) {
     throw new Error("Install the updated app to use live chat.");
+  }
   const timeoutSignal = AbortSignal.timeout(300000);
   const fetchSignal =
     signal && typeof AbortSignal.any === "function"
@@ -296,41 +328,47 @@ export async function streamAssistant(
       : signal || timeoutSignal;
   const response = await fetch("/api/assistant", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
-    },
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify(payload),
     signal: fetchSignal,
   });
   if (!response.ok) {
-    const result = (await response.json().catch(() => ({}))) as {
-      error?: string;
-    };
-    throw new Error(
-      result.error || "Could not send your message. Please try again.",
-    );
+    const result = (await response.json().catch(() => ({}))) as { error?: string };
+    throw new Error(result.error || "Could not send your message. Please try again.");
   }
   if (!response.body) throw new Error("The reply stream could not be opened.");
-  for await (const event of readSSE(response.body)) {
-    const trimmed = event.trim();
-    if (!trimmed || trimmed === "[DONE]") continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-    if (!isBridgeEvent(parsed)) continue;
-    if (parsed.type === "progress") onProgress?.();
-    else if (parsed.type === "reset_stream") onResetStream();
-    else if (parsed.type === "thinking") onThinking?.(parsed.text);
-    else if (parsed.type === "chunk") onChunk(parsed.text);
-    else if (parsed.type === "error") {
-      throw new Error(parsed.error || "Could not complete the reply. Please try again.");
-    } else if (parsed.type === "done") return safeAssistantResult(parsed.result);
+  return consumeAssistantSseStream(response.body, {
+    onChunk,
+    onProgress,
+    onThinking,
+    onResetStream,
+  });
+}
+
+async function invokeAndroidApi<T>(
+  path: string,
+  normalizedMethod: string,
+  body: unknown,
+  isWorkspaceGet: boolean,
+): Promise<T> {
+  const bridge = window.AndroidBridge!;
+  if (bridge.handleApiAsync) {
+    const result = await nativeRequest<unknown>(path, normalizedMethod, body);
+    return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
   }
-  throw new Error("The reply was interrupted. Please try again.");
+  try {
+    const responseStr = await Promise.resolve(
+      bridge.handleApi(path, normalizedMethod, body !== undefined ? JSON.stringify(body) : ""),
+    );
+    const result = JSON.parse(responseStr);
+    if (result && typeof result === "object" && "error" in result && result.error != null) {
+      throw new Error(String(result.error) || "Could not save. Please try again.");
+    }
+    return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
+  } catch (e) {
+    if (e instanceof Error) throw e;
+    throw new Error("Could not reach your workspace. Please try again.", { cause: e });
+  }
 }
 
 export async function api<T = unknown>(
@@ -342,33 +380,12 @@ export async function api<T = unknown>(
   const normalizedPath = path.replace(/^\/+/, "").split("?")[0];
   const isWorkspaceGet = normalizedPath === "workspace" && normalizedMethod === "GET";
   if (typeof window !== "undefined" && window.AndroidBridge) {
-    if (window.AndroidBridge.handleApiAsync) {
-      const result = await nativeRequest<unknown>(path, normalizedMethod, body);
-      return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
-    }
-    try {
-      const responseStr = await Promise.resolve(
-        window.AndroidBridge.handleApi(
-          path,
-          normalizedMethod,
-          body !== undefined ? JSON.stringify(body) : "",
-        ),
-      );
-      const result = JSON.parse(responseStr);
-      if (result && typeof result === "object" && "error" in result && result.error != null) {
-        throw new Error(String(result.error) || "Could not save. Please try again.");
-      }
-      return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
-    } catch (e) {
-      if (e instanceof Error) throw e;
-      throw new Error("Could not reach your workspace. Please try again.");
-    }
+    return invokeAndroidApi<T>(path, normalizedMethod, body, isWorkspaceGet);
   }
 
   const response = await fetch(`/api/${path}`, {
     method: normalizedMethod,
-    headers:
-      body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(30000),
   });
@@ -378,11 +395,11 @@ export async function api<T = unknown>(
   } catch {
     throw new Error("Could not reach your workspace. Please try again.");
   }
-  if (!response.ok)
+  if (!response.ok) {
     throw new Error(
-      (result as { error?: string } | null)?.error ||
-        "Could not save. Please try again.",
+      (result as { error?: string } | null)?.error || "Could not save. Please try again.",
     );
+  }
   return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
 }
 

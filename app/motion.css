@@ -1717,8 +1717,6 @@
 
 /* ---------- Tracker, Detail & Entry sheets (enter + slide-back exit) ---------- */
 
-[data-sonner-toast] {
-}
 
 [data-sonner-toast][data-swiping="false"][data-mounted="true"][data-swipe-out="false"] {
   transition:

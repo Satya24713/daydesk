@@ -169,60 +169,7 @@ public class MainActivity extends AppCompatActivity {
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (fileCallback != null) fileCallback.onReceiveValue(null);
-                fileCallback = callback;
-                boolean wantsImages = false;
-                boolean allowMultiple = params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
-                if (params != null && params.getAcceptTypes() != null) {
-                    for (String type : params.getAcceptTypes()) {
-                        if (type != null && type.trim().toLowerCase(java.util.Locale.US).startsWith("image/")) {
-                            wantsImages = true;
-                            break;
-                        }
-                    }
-                }
-                Intent picker;
-                if (wantsImages) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        picker = new Intent(MediaStore.ACTION_PICK_IMAGES);
-                        picker.setType("image/*");
-                        if (allowMultiple) {
-                            picker.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 4);
-                        }
-                    } else {
-                        picker = new Intent(Intent.ACTION_GET_CONTENT);
-                        picker.addCategory(Intent.CATEGORY_OPENABLE);
-                        picker.setType("image/*");
-                        if (allowMultiple) {
-                            picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                        }
-                    }
-                } else {
-                    picker = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    picker.addCategory(Intent.CATEGORY_OPENABLE);
-                    picker.setType("*/*");
-                    if (allowMultiple) {
-                        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                    }
-                }
-                try {
-                    startActivityForResult(picker, PICK_MEMORY);
-                } catch (Exception e) {
-                    if (wantsImages) {
-                        // Fallback if system Photo Picker is unavailable on device
-                        Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
-                        fallback.setType("image/*");
-                        if (allowMultiple) fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                        try {
-                            startActivityForResult(fallback, PICK_MEMORY);
-                            return true;
-                        } catch (Exception ignored) { }
-                    }
-                    fileCallback.onReceiveValue(null);
-                    fileCallback = null;
-                }
-                return true;
+                return openWebFileChooser(callback, params);
             }
         });
 
@@ -633,151 +580,142 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void extractDbFromBackupZip(Uri sourceUri, String dbName, File tempDb) throws IOException {
+        boolean foundDb = false;
+        try (InputStream rawIn = getContentResolver().openInputStream(sourceUri)) {
+            if (rawIn == null) throw new IOException("No input stream");
+            try (ZipInputStream zis = new ZipInputStream(rawIn)) {
+                ZipEntry entry;
+                final long maxBackupBytes = 256L * 1024L * 1024L;
+                while ((entry = zis.getNextEntry()) != null) {
+                    if (entry.getName().equals(dbName)) {
+                        try (FileOutputStream fos = new FileOutputStream(tempDb)) {
+                            byte[] buffer = new byte[8192];
+                            long totalRead = 0L;
+                            int read;
+                            while ((read = zis.read(buffer)) != -1) {
+                                totalRead += read;
+                                if (totalRead > maxBackupBytes) {
+                                    throw new IOException("Backup database exceeds maximum safe size");
+                                }
+                                fos.write(buffer, 0, read);
+                            }
+                        }
+                        foundDb = true;
+                        break;
+                    }
+                    zis.closeEntry();
+                }
+            }
+        }
+        if (!foundDb || tempDb.length() < 16) {
+            throw new IOException("Backup zip does not contain " + dbName);
+        }
+    }
+
+    private static void validateRestoredSqlite(File tempDb) throws IOException {
+        byte[] header = new byte[16];
+        try (FileInputStream check = new FileInputStream(tempDb)) {
+            if (check.read(header) != 16) throw new IOException("Invalid SQLite file");
+        }
+        if (!"SQLite format 3\0".equals(new String(header, StandardCharsets.US_ASCII))) {
+            throw new IOException("Invalid SQLite header");
+        }
+        SQLiteDatabase checkDb = SQLiteDatabase.openDatabase(
+                tempDb.getPath(), null, SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+        try {
+            int backupVersion = checkDb.getVersion();
+            if (backupVersion > DatabaseHelper.DATABASE_VERSION) {
+                throw new IOException("Backup is from a newer app version");
+            }
+            try (Cursor c = checkDb.rawQuery("PRAGMA quick_check", null)) {
+                if (!c.moveToFirst() || !"ok".equalsIgnoreCase(c.getString(0))) {
+                    throw new IOException("Backup integrity check failed");
+                }
+            }
+            String[] requiredTables = backupVersion >= 9
+                    ? new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations", "task_tracker_links"}
+                    : backupVersion >= 7
+                        ? new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"}
+                        : new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories"};
+            for (String table : requiredTables) {
+                try (Cursor tc = checkDb.rawQuery(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+                        new String[]{table})) {
+                    if (!tc.moveToFirst()) {
+                        throw new IOException("Backup is missing required table: " + table);
+                    }
+                }
+            }
+            try (Cursor c = checkDb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                c.moveToFirst();
+            }
+        } finally {
+            checkDb.close();
+        }
+    }
+
+    private static void moveOrCopy(File src, File dst) throws IOException {
+        if (!src.renameTo(dst)) {
+            copyFile(src, dst);
+            src.delete();
+        }
+    }
+
+    private void swapDatabaseFiles(File dbFile, File stagedDb, File backupOld) throws Exception {
+        synchronized (dbHelper) {
+            try (Cursor c = dbHelper.getWritableDatabase().rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                c.moveToFirst();
+            }
+            dbHelper.close();
+            if (backupOld.exists()) backupOld.delete();
+            new File(dbFile.getPath() + "-wal").delete();
+            new File(dbFile.getPath() + "-shm").delete();
+            boolean movedOld = false;
+            if (dbFile.exists()) {
+                moveOrCopy(dbFile, backupOld);
+                movedOld = true;
+            }
+            try {
+                moveOrCopy(stagedDb, dbFile);
+                dbHelper.getWritableDatabase();
+                if (backupOld.exists()) backupOld.delete();
+            } catch (Exception e) {
+                dbHelper.close();
+                new File(dbFile.getPath() + "-wal").delete();
+                new File(dbFile.getPath() + "-shm").delete();
+                if (dbFile.exists()) dbFile.delete();
+                if (movedOld && backupOld.exists()) moveOrCopy(backupOld, dbFile);
+                throw e;
+            } finally {
+                if (stagedDb.exists()) stagedDb.delete();
+            }
+        }
+    }
+
     private void restoreBackupZip(Uri sourceUri) throws Exception {
         String dbName = dbHelper.getDatabaseName();
         File tempDb = new File(getCacheDir(), "restore-" + System.currentTimeMillis() + ".db");
-        boolean foundDb = false;
         try {
-            try (InputStream rawIn = getContentResolver().openInputStream(sourceUri)) {
-                if (rawIn == null) throw new IOException("No input stream");
-                try (ZipInputStream zis = new ZipInputStream(rawIn)) {
-                    ZipEntry entry;
-                    final long maxBackupBytes = 256L * 1024L * 1024L;
-                    while ((entry = zis.getNextEntry()) != null) {
-                        if (entry.getName().equals(dbName)) {
-                            try (FileOutputStream fos = new FileOutputStream(tempDb)) {
-                                byte[] buffer = new byte[8192];
-                                long totalRead = 0L;
-                                int read;
-                                while ((read = zis.read(buffer)) != -1) {
-                                    totalRead += read;
-                                    if (totalRead > maxBackupBytes) {
-                                        throw new IOException("Backup database exceeds maximum safe size");
-                                    }
-                                    fos.write(buffer, 0, read);
-                                }
-                            }
-                            foundDb = true;
-                            break;
-                        }
-                        zis.closeEntry();
-                    }
-                }
-            }
-            if (!foundDb || tempDb.length() < 16) {
-                throw new IOException("Backup zip does not contain " + dbName);
-            }
-            byte[] header = new byte[16];
-            try (FileInputStream check = new FileInputStream(tempDb)) {
-                if (check.read(header) != 16) throw new IOException("Invalid SQLite file");
-            }
-            String magic = new String(header, StandardCharsets.US_ASCII);
-            if (!"SQLite format 3\0".equals(magic)) {
-                throw new IOException("Invalid SQLite header");
-            }
-
-            SQLiteDatabase checkDb = SQLiteDatabase.openDatabase(
-                    tempDb.getPath(), null, SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
-            try {
-                int backupVersion = checkDb.getVersion();
-                if (backupVersion > DatabaseHelper.DATABASE_VERSION) {
-                    throw new IOException("Backup is from a newer app version");
-                }
-                try (Cursor c = checkDb.rawQuery("PRAGMA quick_check", null)) {
-                    if (!c.moveToFirst() || !"ok".equalsIgnoreCase(c.getString(0))) {
-                        throw new IOException("Backup integrity check failed");
-                    }
-                }
-                String[] requiredTables;
-                if (backupVersion >= 9) {
-                    requiredTables = new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations", "task_tracker_links"};
-                } else if (backupVersion >= 7) {
-                    requiredTables = new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"};
-                } else {
-                    requiredTables = new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories"};
-                }
-                for (String table : requiredTables) {
-                    try (Cursor tc = checkDb.rawQuery(
-                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
-                            new String[]{table})) {
-                        if (!tc.moveToFirst()) {
-                            throw new IOException("Backup is missing required table: " + table);
-                        }
-                    }
-                }
-                try (Cursor c = checkDb.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
-                    c.moveToFirst();
-                }
-            } finally {
-                checkDb.close();
-            }
-
-            if (bridge != null) {
-                bridge.cancelAiRequest();
-            }
+            extractDbFromBackupZip(sourceUri, dbName, tempDb);
+            validateRestoredSqlite(tempDb);
+            if (bridge != null) bridge.cancelAiRequest();
 
             File dbFile = getDatabasePath(dbName);
             File dbDir = dbFile.getParentFile();
-            if (dbDir != null && !dbDir.exists()) {
-                dbDir.mkdirs();
-            }
-            File stagedDb = new File(dbDir != null ? dbDir : getCacheDir(), dbName + ".restore-staging");
-            File backupOld = new File(dbDir != null ? dbDir : getCacheDir(), dbName + ".pre-restore");
+            if (dbDir != null && !dbDir.exists()) dbDir.mkdirs();
+            File baseDir = dbDir != null ? dbDir : getCacheDir();
+            File stagedDb = new File(baseDir, dbName + ".restore-staging");
+            File backupOld = new File(baseDir, dbName + ".pre-restore");
             copyFile(tempDb, stagedDb);
-            AndroidBridge.ThrowingRunnable swapTask = () -> {
-                synchronized (dbHelper) {
-                    try (Cursor c = dbHelper.getWritableDatabase().rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
-                        c.moveToFirst();
-                    }
-                    dbHelper.close();
-                    if (backupOld.exists()) backupOld.delete();
-                    new File(dbFile.getPath() + "-wal").delete();
-                    new File(dbFile.getPath() + "-shm").delete();
-                    boolean movedOld = false;
-                    if (dbFile.exists()) {
-                        movedOld = dbFile.renameTo(backupOld);
-                        if (!movedOld) {
-                            copyFile(dbFile, backupOld);
-                            dbFile.delete();
-                            movedOld = true;
-                        }
-                    }
-                    try {
-                        if (!stagedDb.renameTo(dbFile)) {
-                            copyFile(stagedDb, dbFile);
-                            stagedDb.delete();
-                        }
-                        // Verify the swapped database opens cleanly before removing rollback copy
-                        dbHelper.getWritableDatabase();
-                        if (backupOld.exists()) backupOld.delete();
-                    } catch (Exception e) {
-                        dbHelper.close();
-                        new File(dbFile.getPath() + "-wal").delete();
-                        new File(dbFile.getPath() + "-shm").delete();
-                        if (dbFile.exists()) dbFile.delete();
-                        if (movedOld && backupOld.exists()) {
-                            if (!backupOld.renameTo(dbFile)) {
-                                copyFile(backupOld, dbFile);
-                                backupOld.delete();
-                            }
-                        }
-                        throw e;
-                    } finally {
-                        if (stagedDb.exists()) stagedDb.delete();
-                    }
-                }
-            };
-            if (bridge != null) {
-                bridge.runSerializedDbTask(swapTask);
-            } else {
-                swapTask.run();
-            }
+
+            AndroidBridge.ThrowingRunnable swapTask = () -> swapDatabaseFiles(dbFile, stagedDb, backupOld);
+            if (bridge != null) bridge.runSerializedDbTask(swapTask);
+            else swapTask.run();
         } finally {
             if (tempDb.exists()) tempDb.delete();
-            File tempWal = new File(tempDb.getPath() + "-wal");
-            if (tempWal.exists()) tempWal.delete();
-            File tempShm = new File(tempDb.getPath() + "-shm");
-            if (tempShm.exists()) tempShm.delete();
+            new File(tempDb.getPath() + "-wal").delete();
+            new File(tempDb.getPath() + "-shm").delete();
         }
     }
 
@@ -793,6 +731,98 @@ public class MainActivity extends AppCompatActivity {
             try {
                 out.getFD().sync();
             } catch (IOException ignored) { }
+        }
+    }
+
+    private boolean openWebFileChooser(ValueCallback<Uri[]> callback, WebChromeClient.FileChooserParams params) {
+        if (fileCallback != null) fileCallback.onReceiveValue(null);
+        fileCallback = callback;
+        boolean allowMultiple = params != null && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        boolean wantsImages = acceptsImages(params);
+        Intent picker = buildFilePickerIntent(wantsImages, allowMultiple);
+        try {
+            startActivityForResult(picker, PICK_MEMORY);
+            return true;
+        } catch (Exception e) {
+            if (wantsImages && tryFallbackImagePicker(allowMultiple)) return true;
+            fileCallback.onReceiveValue(null);
+            fileCallback = null;
+            return true;
+        }
+    }
+
+    private static boolean acceptsImages(WebChromeClient.FileChooserParams params) {
+        if (params == null || params.getAcceptTypes() == null) return false;
+        for (String type : params.getAcceptTypes()) {
+            if (type != null && type.trim().toLowerCase(java.util.Locale.US).startsWith("image/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Intent buildFilePickerIntent(boolean wantsImages, boolean allowMultiple) {
+        if (wantsImages && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent picker = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            picker.setType("image/*");
+            if (allowMultiple) picker.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, 4);
+            return picker;
+        }
+        Intent picker = new Intent(wantsImages ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT);
+        picker.addCategory(Intent.CATEGORY_OPENABLE);
+        picker.setType(wantsImages ? "image/*" : "*/*");
+        if (allowMultiple) picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        return picker;
+    }
+
+    private boolean tryFallbackImagePicker(boolean allowMultiple) {
+        Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+        fallback.setType("image/*");
+        if (allowMultiple) fallback.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(fallback, PICK_MEMORY);
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static int optArrayLen(JSONObject obj, String key) {
+        JSONArray arr = obj.optJSONArray(key);
+        return arr != null ? arr.length() : 0;
+    }
+
+    private static JSONObject buildBackupManifest(JSONObject workspace) throws Exception {
+        JSONObject manifest = new JSONObject();
+        manifest.put("app", "Daydesk");
+        manifest.put("format_version", 1);
+        SimpleDateFormat exportedFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        exportedFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        manifest.put("exported_at", exportedFmt.format(new Date()));
+        manifest.put("includes_api_key", false);
+        JSONObject counts = new JSONObject();
+        counts.put("tasks", optArrayLen(workspace, "tasks"));
+        counts.put("journal", optArrayLen(workspace, "journal"));
+        counts.put("messages", optArrayLen(workspace, "messages"));
+        counts.put("metrics", optArrayLen(workspace, "metrics"));
+        counts.put("metric_entries", optArrayLen(workspace, "metricEntries"));
+        counts.put("memories", optArrayLen(workspace, "memories"));
+        manifest.put("counts", counts);
+        return manifest;
+    }
+
+    private void collectBackupMemories(JSONObject workspace, ArrayList<String[]> memoryEntries) throws Exception {
+        JSONArray memories = workspace.optJSONArray("memories");
+        if (memories == null) return;
+        for (int i = 0; i < memories.length(); i++) {
+            JSONObject meta = memories.optJSONObject(i);
+            if (meta == null) continue;
+            String id = meta.optString("id", "");
+            String name = meta.optString("filename", id + ".md");
+            if (id.isEmpty() || name.contains("..") || name.contains("/")) continue;
+            JSONObject full = dbHelper.getMemory(id);
+            memoryEntries.add(new String[]{name, full.optString("content", "")});
         }
     }
 
@@ -813,46 +843,14 @@ public class MainActivity extends AppCompatActivity {
                     }
                     JSONObject workspace = dbHelper.getWorkspaceData(false);
                     workspaceHolder[0] = workspace;
-                    JSONArray memories = workspace.optJSONArray("memories");
-                    if (memories != null) {
-                        for (int i = 0; i < memories.length(); i++) {
-                            JSONObject meta = memories.optJSONObject(i);
-                            if (meta == null) continue;
-                            String id = meta.optString("id", "");
-                            String name = meta.optString("filename", id + ".md");
-                            if (id.isEmpty() || name.contains("..") || name.contains("/")) continue;
-                            JSONObject full = dbHelper.getMemory(id);
-                            String content = full.optString("content", "");
-                            memoryEntries.add(new String[]{name, content});
-                        }
-                    }
+                    collectBackupMemories(workspace, memoryEntries);
                     copyFile(dbFile, snapshotDb);
                 }
             };
-            if (bridge != null) {
-                bridge.runSerializedDbTask(snapshotTask);
-            } else {
-                snapshotTask.run();
-            }
+            if (bridge != null) bridge.runSerializedDbTask(snapshotTask);
+            else snapshotTask.run();
 
-            JSONObject workspace = workspaceHolder[0];
-            JSONArray memories = workspace.optJSONArray("memories");
-            JSONObject manifest = new JSONObject();
-            manifest.put("app", "Daydesk");
-            manifest.put("format_version", 1);
-            SimpleDateFormat exportedFmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
-            exportedFmt.setTimeZone(TimeZone.getTimeZone("UTC"));
-            manifest.put("exported_at", exportedFmt.format(new Date()));
-            manifest.put("includes_api_key", false);
-            JSONObject counts = new JSONObject();
-            counts.put("tasks", workspace.optJSONArray("tasks") != null ? workspace.optJSONArray("tasks").length() : 0);
-            counts.put("journal", workspace.optJSONArray("journal") != null ? workspace.optJSONArray("journal").length() : 0);
-            counts.put("messages", workspace.optJSONArray("messages") != null ? workspace.optJSONArray("messages").length() : 0);
-            counts.put("metrics", workspace.optJSONArray("metrics") != null ? workspace.optJSONArray("metrics").length() : 0);
-            counts.put("metric_entries", workspace.optJSONArray("metricEntries") != null ? workspace.optJSONArray("metricEntries").length() : 0);
-            counts.put("memories", memories != null ? memories.length() : 0);
-            manifest.put("counts", counts);
-
+            JSONObject manifest = buildBackupManifest(workspaceHolder[0]);
             try (OutputStream rawOut = getContentResolver().openOutputStream(targetUri)) {
                 if (rawOut == null) throw new IOException("No output stream");
                 try (ZipOutputStream zos = new ZipOutputStream(rawOut)) {
@@ -882,77 +880,83 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private static Uri[] extractPickedUris(int resultCode, Intent data) {
+        if (resultCode != RESULT_OK || data == null) return null;
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+            java.util.List<Uri> uris = new ArrayList<>(clip.getItemCount());
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+            return uris.isEmpty() ? null : uris.toArray(new Uri[0]);
+        }
+        return data.getData() != null ? new Uri[]{ data.getData() } : null;
+    }
+
+    private void handleExportMemoryResult(int resultCode, Intent data) {
+        String content = pendingExportContent;
+        pendingExportFilename = null;
+        pendingExportContent = null;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null || content == null) return;
+        final Uri targetUri = data.getData();
+        if (exportExecutor.isShutdown()) return;
+        exportExecutor.execute(() -> {
+            try (OutputStream output = getContentResolver().openOutputStream(targetUri)) {
+                if (output == null) throw new IOException("No output");
+                output.write(content.getBytes(StandardCharsets.UTF_8));
+                runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Memory file saved", Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not save memory file", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void handleExportBackupResult(int resultCode, Intent data) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null || exportExecutor.isShutdown()) return;
+        final Uri targetUri = data.getData();
+        exportExecutor.execute(() -> {
+            try {
+                writeBackupZip(targetUri);
+                runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Backup saved", Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                android.util.Log.e("DaydeskBackup", "Backup export failed", e);
+                runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not save backup", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void handleImportBackupResult(int resultCode, Intent data) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null || exportExecutor.isShutdown()) return;
+        final Uri sourceUri = data.getData();
+        exportExecutor.execute(() -> {
+            try {
+                restoreBackupZip(sourceUri);
+                AlarmScheduler.rescheduleAll(getApplicationContext());
+                WidgetUpdater.refreshAll(this);
+                runOnUiThread(() -> {
+                    Toast.makeText(getApplicationContext(), "Backup restored", Toast.LENGTH_SHORT).show();
+                    if (webView != null) webView.reload();
+                });
+            } catch (Exception e) {
+                android.util.Log.e("DaydeskBackup", "Backup restore failed", e);
+                runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not restore backup", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == PICK_MEMORY && fileCallback != null) {
-            Uri[] resultUris = null;
-            if (resultCode == RESULT_OK && data != null) {
-                ClipData clip = data.getClipData();
-                if (clip != null && clip.getItemCount() > 0) {
-                    int count = clip.getItemCount();
-                    java.util.List<Uri> uris = new ArrayList<>(count);
-                    for (int i = 0; i < count; i++) {
-                        Uri u = clip.getItemAt(i).getUri();
-                        if (u != null) uris.add(u);
-                    }
-                    if (!uris.isEmpty()) resultUris = uris.toArray(new Uri[0]);
-                } else if (data.getData() != null) {
-                    resultUris = new Uri[]{ data.getData() };
-                }
-            }
-            fileCallback.onReceiveValue(resultUris);
+            fileCallback.onReceiveValue(extractPickedUris(resultCode, data));
             fileCallback = null;
-        }
-        if (requestCode == EXPORT_MEMORY) {
-            String content = pendingExportContent;
-            pendingExportFilename = null;
-            pendingExportContent = null;
-            if (resultCode != RESULT_OK || data == null || data.getData() == null || content == null) return;
-            final Uri targetUri = data.getData();
-            if (exportExecutor.isShutdown()) return;
-            exportExecutor.execute(() -> {
-                try (OutputStream output = getContentResolver().openOutputStream(targetUri)) {
-                    if (output == null) throw new IOException("No output");
-                    output.write(content.getBytes(StandardCharsets.UTF_8));
-                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Memory file saved", Toast.LENGTH_SHORT).show());
-                } catch (Exception e) {
-                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not save memory file", Toast.LENGTH_SHORT).show());
-                }
-            });
-        }
-        if (requestCode == EXPORT_BACKUP) {
-            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-            final Uri targetUri = data.getData();
-            if (exportExecutor.isShutdown()) return;
-            exportExecutor.execute(() -> {
-                try {
-                    writeBackupZip(targetUri);
-                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Backup saved", Toast.LENGTH_SHORT).show());
-                } catch (Exception e) {
-                    android.util.Log.e("DaydeskBackup", "Backup export failed", e);
-                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not save backup", Toast.LENGTH_SHORT).show());
-                }
-            });
-        }
-        if (requestCode == IMPORT_BACKUP) {
-            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-            final Uri sourceUri = data.getData();
-            if (exportExecutor.isShutdown()) return;
-            exportExecutor.execute(() -> {
-                try {
-                    restoreBackupZip(sourceUri);
-                    AlarmScheduler.rescheduleAll(getApplicationContext());
-                    WidgetUpdater.refreshAll(this);
-                    runOnUiThread(() -> {
-                        Toast.makeText(getApplicationContext(), "Backup restored", Toast.LENGTH_SHORT).show();
-                        if (webView != null) webView.reload();
-                    });
-                } catch (Exception e) {
-                    android.util.Log.e("DaydeskBackup", "Backup restore failed", e);
-                    runOnUiThread(() -> Toast.makeText(getApplicationContext(), "Could not restore backup", Toast.LENGTH_SHORT).show());
-                }
-            });
+        } else if (requestCode == EXPORT_MEMORY) {
+            handleExportMemoryResult(resultCode, data);
+        } else if (requestCode == EXPORT_BACKUP) {
+            handleExportBackupResult(resultCode, data);
+        } else if (requestCode == IMPORT_BACKUP) {
+            handleImportBackupResult(resultCode, data);
         }
     }
 

@@ -91,6 +91,40 @@ export function useVoiceSession({
       setVoiceTranscript("");
     };
 
+    const commitVoiceText = (text: string) => {
+      if (!text) return;
+      voiceCommittedRef.current = voiceCommittedRef.current.trim()
+        ? `${voiceCommittedRef.current.trim()} ${text}`
+        : text;
+      syncVoiceTranscript(voiceCommittedRef.current, "");
+    };
+
+    const handleVoiceEnded = () => {
+      voiceActiveRef.current = false;
+      setVoiceState("idle");
+      lastRmsValRef.current = 0;
+      setVoiceRms(0);
+      const shouldResetIdle =
+        voiceActionRef.current === "cancel" || !voiceTranscriptRef.current.trim();
+      setVoiceMode((prev) =>
+        shouldResetIdle ? "idle" : prev === "listening" ? "processing" : prev,
+      );
+      if (shouldResetIdle) setVoiceSurface(null);
+      clearProcessingTimer();
+      if (!shouldResetIdle) {
+        processingTimerRef.current = setTimeout(() => {
+          processingTimerRef.current = null;
+          setVoiceMode((prev) => {
+            if (prev === "processing") {
+              setVoiceSurface(null);
+              return "idle";
+            }
+            return prev;
+          });
+        }, 6000);
+      }
+    };
+
     const onVoice = (event: Event) => {
       const detail = (event as CustomEvent<{ state?: string; text?: string }>).detail;
       const state = detail?.state || "";
@@ -102,35 +136,27 @@ export function useVoiceSession({
         setVoiceMode("listening");
         lastRmsValRef.current = 0;
         setVoiceRms(0);
-      } else if (state === "partial") {
+        return;
+      }
+      if (state === "partial" || state === "segment") {
         clearProcessingTimer();
         setVoiceState("listening");
         setVoiceMode("listening");
-        syncVoiceTranscript(voiceCommittedRef.current, text);
-      } else if (state === "segment") {
-        clearProcessingTimer();
-        setVoiceState("listening");
-        setVoiceMode("listening");
-        if (text) {
-          voiceCommittedRef.current = voiceCommittedRef.current.trim()
-            ? `${voiceCommittedRef.current.trim()} ${text}`
-            : text;
-          syncVoiceTranscript(voiceCommittedRef.current, "");
-        }
-      } else if (state === "final") {
+        if (state === "partial") syncVoiceTranscript(voiceCommittedRef.current, text);
+        else commitVoiceText(text);
+        return;
+      }
+      if (state === "final") {
         clearProcessingTimer();
         if (voiceActionRef.current === "cancel") {
           resetVoiceUi();
         } else {
-          if (text) {
-            voiceCommittedRef.current = voiceCommittedRef.current.trim()
-              ? `${voiceCommittedRef.current.trim()} ${text}`
-              : text;
-            syncVoiceTranscript(voiceCommittedRef.current, "");
-          }
+          commitVoiceText(text);
           setVoiceMode((prev) => (prev === "processing" ? "idle" : prev));
         }
-      } else if (state === "permission_needed") {
+        return;
+      }
+      if (state === "permission_needed") {
         resetVoiceUi();
         toast.info("Allow microphone permission to use voice input.");
       } else if (state === "error") {
@@ -139,32 +165,7 @@ export function useVoiceSession({
       } else if (state === "cancelled") {
         resetVoiceUi();
       } else if (state === "ended") {
-        voiceActiveRef.current = false;
-        setVoiceState("idle");
-        lastRmsValRef.current = 0;
-        setVoiceRms(0);
-        const shouldResetIdle =
-          voiceActionRef.current === "cancel" || !voiceTranscriptRef.current.trim();
-        setVoiceMode((prev) =>
-          shouldResetIdle ? "idle" : prev === "listening" ? "processing" : prev,
-        );
-        if (shouldResetIdle) {
-          setVoiceSurface(null);
-        }
-        clearProcessingTimer();
-        if (!shouldResetIdle) {
-          // Guard against stuck "Processing..." if Android never emits another terminal event.
-          processingTimerRef.current = setTimeout(() => {
-            processingTimerRef.current = null;
-            setVoiceMode((prev) => {
-              if (prev === "processing") {
-                setVoiceSurface(null);
-                return "idle";
-              }
-              return prev;
-            });
-          }, 6000);
-        }
+        handleVoiceEnded();
       }
     };
 

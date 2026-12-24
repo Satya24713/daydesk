@@ -373,6 +373,122 @@ const ENTRY_INPUT_RENDERERS: Record<
   time_interval: TimeIntervalInput,
 };
 
+type EntryGoalPreview = {
+  text: string;
+  badge: string;
+  basePct: number;
+  nextPct: number;
+  reached: boolean;
+};
+
+function resolveInitialEntryValue(
+  entry: MetricEntry | null,
+  schema: ReturnType<typeof entryControlForMetric>,
+  metric: Metric,
+  lastValue: number | null,
+): string {
+  if (entry) return String(entry.value);
+  if (schema.kind === "ruler") {
+    return metric.aggregation === "latest" && lastValue !== null
+      ? String(lastValue)
+      : String(schema.ruler.defaultValue);
+  }
+  if (schema.kind === "stepper" || schema.kind === "score" || schema.kind === "yes_no") {
+    return String(schema.defaultValue);
+  }
+  return "";
+}
+
+function computeLatestGoalPreview(
+  base: number,
+  nextVal: number,
+  targetValue: number,
+  unit: string,
+  lastValue: number | null,
+  parsedNum: number | null,
+): EntryGoalPreview {
+  const diff =
+    lastValue !== null && parsedNum !== null && Number.isFinite(parsedNum)
+      ? roundClean(parsedNum - lastValue)
+      : null;
+  const toGoal = roundClean(Math.abs(nextVal - targetValue));
+  const badge =
+    toGoal === 0
+      ? "Goal reached"
+      : diff !== null && diff !== 0
+        ? `${diff > 0 ? "+" : ""}${fmtNum(diff)} ${unit}`
+        : `${fmtNum(toGoal)} ${unit} from goal`;
+  const ratio =
+    nextVal > 0 ? (Math.min(base, targetValue) / Math.max(base, targetValue)) * 100 : 0;
+  return {
+    text: `${fmtNum(base)} → ${fmtNum(nextVal)} ${unit}`,
+    badge,
+    basePct: Math.min(100, Math.max(0, ratio)),
+    nextPct: toGoal === 0 ? 100 : 65,
+    reached: toGoal === 0,
+  };
+}
+
+function computeEntryGoalPreview(
+  metric: Metric,
+  currentValue: number | null,
+  targetValue: number | null,
+  lastValue: number | null,
+  parsedNum: number | null,
+  entry: MetricEntry | null,
+): EntryGoalPreview | null {
+  if (targetValue === null || targetValue <= 0) return null;
+  if (
+    metric.aggregation === "average" ||
+    metric.aggregation === "percentage" ||
+    metric.aggregation === "streak"
+  ) {
+    return null;
+  }
+  const base = currentValue ?? 0;
+  const hasNum = parsedNum !== null && Number.isFinite(parsedNum);
+  const delta = hasNum
+    ? metric.aggregation === "count"
+      ? entry ? 0 : 1
+      : parsedNum - (entry ? entry.value : 0)
+    : 0;
+  const additive = metric.aggregation === "sum" || metric.aggregation === "count";
+  const nextVal = additive ? roundClean(base + delta) : hasNum ? parsedNum : base;
+  const unit = metricUnit(metric);
+
+  if (metric.aggregation === "latest") {
+    return computeLatestGoalPreview(base, nextVal, targetValue, unit, lastValue, parsedNum);
+  }
+  const basePct = Math.min(100, Math.max(0, (base / targetValue) * 100));
+  const nextPct = Math.min(100, Math.max(0, (nextVal / targetValue) * 100));
+  const reached = nextVal >= targetValue;
+  return {
+    text: `${fmtNum(base)} → ${fmtNum(nextVal)} / ${fmtNum(targetValue)} ${unit}`,
+    badge: reached ? "Goal reached" : delta > 0 ? `+${fmtNum(delta)} ${unit}` : `${Math.round(nextPct)}%`,
+    basePct,
+    nextPct,
+    reached,
+  };
+}
+
+function EntryPreviewBanner({ preview }: { preview: EntryGoalPreview | null }) {
+  if (!preview) return null;
+  return (
+    <div className={`ts-preview ${preview.reached ? "is-reached" : ""}`}>
+      <div className="ts-preview-head">
+        <span className="tabular">{preview.text}</span>
+        <span className={`ts-preview-badge tabular ${preview.reached ? "is-reached" : ""}`}>
+          {preview.badge}
+        </span>
+      </div>
+      <div className="ts-preview-track">
+        <div className="ts-preview-base" style={{ width: `${preview.basePct}%` }} />
+        <div className="ts-preview-new" style={{ width: `${preview.nextPct}%` }} />
+      </div>
+    </div>
+  );
+}
+
 export function EntryEditor({
   metric,
   entry,
@@ -399,34 +515,20 @@ export function EntryEditor({
     () => entryControlForMetric(metric, rulerAnchor),
     [metric, rulerAnchor],
   );
-  const resetValue = useMemo(() => {
-    if (entry) return String(entry.value);
-    if (schema.kind === "ruler") {
-      return metric.aggregation === "latest" && lastValue !== null
-        ? String(lastValue)
-        : String(schema.ruler.defaultValue);
-    }
-    if (schema.kind === "stepper") return String(schema.defaultValue);
-    if (schema.kind === "score") return String(schema.defaultValue);
-    if (schema.kind === "yes_no") return String(schema.defaultValue);
-    return "";
-  }, [entry, schema, metric.aggregation, lastValue]);
+  const resetValue = useMemo(
+    () => resolveInitialEntryValue(entry, schema, metric, lastValue),
+    [entry, schema, metric, lastValue],
+  );
 
   const [value, setValue] = useState(resetValue);
   const [recordedAt, setRecordedAt] = useState(() =>
     zonedInput(entry?.recorded_at || new Date().toISOString(), timezone),
   );
-  const [endAt, setEndAt] = useState(() =>
-    zonedInput(entry?.end_at || null, timezone),
-  );
+  const [endAt, setEndAt] = useState(() => zonedInput(entry?.end_at || null, timezone));
   const [notes, setNotes] = useState(entry?.notes || "");
   const [tags, setTags] = useState(entry?.tags || "");
-  const [whenOpen, setWhenOpen] = useState(
-    Boolean(entry || metric.type === "time_interval"),
-  );
-  const [detailsOpen, setDetailsOpen] = useState(
-    Boolean(entry?.notes || entry?.tags),
-  );
+  const [whenOpen, setWhenOpen] = useState(Boolean(entry || metric.type === "time_interval"));
+  const [detailsOpen, setDetailsOpen] = useState(Boolean(entry?.notes || entry?.tags));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -474,8 +576,7 @@ export function EntryEditor({
     if (metric.type !== "time_interval" || !recordedAt || !endAt) return null;
     const startIso = fromZonedInput(recordedAt, timezone);
     const endIso = fromZonedInput(endAt, timezone);
-    if (!startIso || !endIso || Date.parse(endIso) <= Date.parse(startIso))
-      return null;
+    if (!startIso || !endIso || Date.parse(endIso) <= Date.parse(startIso)) return null;
     try {
       return durationValue(startIso, endIso, metric.unit);
     } catch {
@@ -490,103 +591,27 @@ export function EntryEditor({
         ? null
         : Number(value);
 
-  const preview = useMemo(() => {
-    if (targetValue === null || targetValue <= 0) return null;
-    if (
-      metric.aggregation === "average" ||
-      metric.aggregation === "percentage" ||
-      metric.aggregation === "streak"
-    )
-      return null;
-    const base = currentValue ?? 0;
-    const additive =
-      metric.aggregation === "sum" || metric.aggregation === "count";
-    const delta =
-      parsedNum !== null && Number.isFinite(parsedNum)
-        ? metric.aggregation === "count"
-          ? entry
-            ? 0
-            : 1
-          : parsedNum - (entry ? entry.value : 0)
-        : 0;
-    const nextVal = additive
-      ? roundClean(base + delta)
-      : parsedNum !== null && Number.isFinite(parsedNum)
-        ? parsedNum
-        : base;
-
-    const unit = metricUnit(metric);
-    if (metric.aggregation === "latest") {
-      const diff =
-        lastValue !== null && parsedNum !== null && Number.isFinite(parsedNum)
-          ? roundClean(parsedNum - lastValue)
-          : null;
-      const toGoal = roundClean(Math.abs(nextVal - targetValue));
-      return {
-        text: `${fmtNum(base)} → ${fmtNum(nextVal)} ${unit}`,
-        badge:
-          toGoal === 0
-            ? "Goal reached"
-            : diff !== null && diff !== 0
-              ? `${diff > 0 ? "+" : ""}${fmtNum(diff)} ${unit}`
-              : `${fmtNum(toGoal)} ${unit} from goal`,
-        basePct: Math.min(
-          100,
-          Math.max(
-            0,
-            nextVal > 0
-              ? (Math.min(base, targetValue) / Math.max(base, targetValue)) * 100
-              : 0,
-          ),
-        ),
-        nextPct: Math.min(100, Math.max(0, toGoal === 0 ? 100 : 65)),
-        reached: toGoal === 0,
-      };
-    }
-
-    const basePct = Math.min(100, Math.max(0, (base / targetValue) * 100));
-    const nextPct = Math.min(100, Math.max(0, (nextVal / targetValue) * 100));
-    const reached = nextVal >= targetValue;
-    return {
-      text: `${fmtNum(base)} → ${fmtNum(nextVal)} / ${fmtNum(targetValue)} ${unit}`,
-      badge: reached
-        ? "Goal reached"
-        : delta > 0
-          ? `+${fmtNum(delta)} ${unit}`
-          : `${Math.round(nextPct)}%`,
-      basePct,
-      nextPct,
-      reached,
-    };
-  }, [metric, currentValue, targetValue, lastValue, parsedNum, entry]);
+  const preview = useMemo(
+    () =>
+      computeEntryGoalPreview(metric, currentValue, targetValue, lastValue, parsedNum, entry),
+    [metric, currentValue, targetValue, lastValue, parsedNum, entry],
+  );
 
   async function save(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      if (value.trim() === "" && metric.type !== "time_interval")
-        throw new Error("Enter a value.");
+      if (value.trim() === "" && metric.type !== "time_interval") throw new Error("Enter a value.");
       const recordedIso = fromZonedInput(recordedAt, timezone);
       if (!recordedIso) throw new Error("Enter a valid date and time.");
       const endIso = endAt ? fromZonedInput(endAt, timezone) : null;
       if (endAt && !endIso) throw new Error("Enter a valid date and time.");
       const payload = parseMetricEntry(
-        {
-          metric_id: metric.id,
-          value: Number(value),
-          recorded_at: recordedIso,
-          end_at: endIso,
-          notes,
-          tags,
-        },
+        { metric_id: metric.id, value: Number(value), recorded_at: recordedIso, end_at: endIso, notes, tags },
         metric,
       );
-      await api(
-        entry ? `metric-entries/${entry.id}` : "metric-entries",
-        entry ? "PATCH" : "POST",
-        payload,
-      );
+      await api(entry ? `metric-entries/${entry.id}` : "metric-entries", entry ? "PATCH" : "POST", payload);
       await onSaved(entry ? "Entry updated" : "Entry logged");
       setJustSaved(true);
       requestClose(220);
@@ -611,8 +636,8 @@ export function EntryEditor({
   }
 
   if (typeof document === "undefined") return null;
-
   const InputComponent = ENTRY_INPUT_RENDERERS[metric.type];
+  const submitLabel = busy ? "Saving…" : entry ? "Save changes" : "Log entry";
 
   return createPortal(
     <div
@@ -627,37 +652,31 @@ export function EntryEditor({
         if (e.target === e.currentTarget && !busy) requestClose();
       }}
     >
-      <div
-        ref={sheetRef}
-        className={`ts-sheet ${closing ? "is-closing" : ""}`}
-      >
+      <div ref={sheetRef} className={`ts-sheet ${closing ? "is-closing" : ""}`}>
         <div {...handleProps}>
           <div className="ts-handle-wrap" aria-hidden="true">
             <div className="ts-handle" />
           </div>
-
           <header className="ts-header">
-          <div>
-            <h2 className="ts-title" id="ts-entry-title">
-              {entry
-                ? `Edit ${metric.title.toLowerCase()}`
-                : `Log ${metric.title.toLowerCase()}`}
-            </h2>
-            <p className="ts-subtitle">
-              {typeLabels[metric.type]}
-              {metric.unit ? ` · ${metric.unit}` : ""}
-            </p>
-          </div>
-          <button
-            type="button"
-            className="ts-close-btn"
-            aria-label="Close"
-            disabled={busy}
-            onClick={() => requestClose()}
-          >
-            <X size={16} strokeWidth={2.2} />
-          </button>
-        </header>
+            <div>
+              <h2 className="ts-title" id="ts-entry-title">
+                {entry ? `Edit ${metric.title.toLowerCase()}` : `Log ${metric.title.toLowerCase()}`}
+              </h2>
+              <p className="ts-subtitle">
+                {typeLabels[metric.type]}
+                {metric.unit ? ` · ${metric.unit}` : ""}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="ts-close-btn"
+              aria-label="Close"
+              disabled={busy}
+              onClick={() => requestClose()}
+            >
+              <X size={16} strokeWidth={2.2} />
+            </button>
+          </header>
         </div>
 
         <form ref={bodyRef} id="ts-entry-form" className="ts-body" onSubmit={save} noValidate>
@@ -676,30 +695,7 @@ export function EntryEditor({
             onExpandAnchor={setRulerAnchor}
           />
 
-          {preview && (
-            <div
-              className={`ts-preview ${preview.reached ? "is-reached" : ""}`}
-            >
-              <div className="ts-preview-head">
-                <span className="tabular">{preview.text}</span>
-                <span
-                  className={`ts-preview-badge tabular ${preview.reached ? "is-reached" : ""}`}
-                >
-                  {preview.badge}
-                </span>
-              </div>
-              <div className="ts-preview-track">
-                <div
-                  className="ts-preview-base"
-                  style={{ width: `${preview.basePct}%` }}
-                />
-                <div
-                  className="ts-preview-new"
-                  style={{ width: `${preview.nextPct}%` }}
-                />
-              </div>
-            </div>
-          )}
+          <EntryPreviewBanner preview={preview} />
 
           {metric.type !== "time_interval" && (
             <>
@@ -729,9 +725,7 @@ export function EntryEditor({
                       onChange={setRecordedAt}
                     />
                   </div>
-                  <p className="ts-tz-note">
-                    Dates use your planning timezone ({timezone}).
-                  </p>
+                  <p className="ts-tz-note">Dates use your planning timezone ({timezone}).</p>
                 </div>
               )}
             </>
@@ -790,7 +784,7 @@ export function EntryEditor({
               type="button"
               className={`ts-btn-delete ${deleting ? "is-confirm" : ""}`}
               disabled={busy}
-              onClick={() => (deleting ? remove() : setDeleting(true))}
+              onClick={() => (deleting ? void remove() : setDeleting(true))}
             >
               <Trash2 size={15} />
               <span>{deleting ? "Confirm" : "Delete"}</span>
@@ -808,12 +802,8 @@ export function EntryEditor({
                 <Check size={15} strokeWidth={2.5} className="ai-icon-pop" />
                 <span>Logged</span>
               </>
-            ) : busy ? (
-              "Saving…"
-            ) : entry ? (
-              "Save changes"
             ) : (
-              "Log entry"
+              submitLabel
             )}
           </button>
         </footer>

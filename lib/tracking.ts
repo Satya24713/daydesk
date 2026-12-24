@@ -67,6 +67,14 @@ function shortText(value: unknown, max: number, field: string) {
     throw new Error(`${field} must be text of at most ${max} characters.`);
   return value.trim();
 }
+function parseMetricGoal(rawGoal: unknown): number | null {
+  if (rawGoal === null || rawGoal === undefined || rawGoal === "") return null;
+  if (typeof rawGoal !== "number" || !Number.isFinite(rawGoal) || rawGoal <= 0) {
+    throw new Error("A goal must be greater than zero, or left blank.");
+  }
+  return rawGoal;
+}
+
 export function parseMetric(input: unknown): MetricInput {
   if (!input || typeof input !== "object")
     throw new Error("A tracker is required.");
@@ -77,23 +85,10 @@ export function parseMetric(input: unknown): MetricInput {
     throw new Error("Choose a supported measurement type.");
   if (!AGGREGATIONS.includes(b.aggregation as Metric["aggregation"]))
     throw new Error("Choose a supported aggregation.");
-  if (
-    !METRIC_FREQUENCIES.includes(
-      String(b.frequency) as Metric["frequency"],
-    )
-  )
+  if (!METRIC_FREQUENCIES.includes(String(b.frequency) as Metric["frequency"]))
     throw new Error("Choose a daily, weekly, or monthly goal.");
-  const goal =
-    b.goal === null || b.goal === undefined || b.goal === "" ? null : b.goal;
-  if (
-    goal !== null &&
-    (typeof goal !== "number" || !Number.isFinite(goal) || goal <= 0)
-  )
-    throw new Error("A goal must be greater than zero, or left blank.");
-  if (
-    b.type === "time_interval" &&
-    !isValidTimeIntervalUnit(String(b.unit ?? ""))
-  )
+  const goal = parseMetricGoal(b.goal);
+  if (b.type === "time_interval" && !isValidTimeIntervalUnit(String(b.unit ?? "")))
     throw new Error("Time intervals need a unit of min, hours, or seconds.");
   return {
     title,
@@ -105,12 +100,8 @@ export function parseMetric(input: unknown): MetricInput {
     category: shortText(b.category ?? "", METRIC_LIMITS.category, "Category"),
     tags: shortText(b.tags ?? "", METRIC_LIMITS.tags, "Tags"),
     notes: shortText(b.notes ?? "", METRIC_LIMITS.notes, "Notes"),
-    ...(b.icon !== undefined
-      ? { icon: shortText(b.icon ?? "", METRIC_LIMITS.icon, "Icon") }
-      : {}),
-    ...(b.pinned !== undefined
-      ? { pinned: b.pinned === true || b.pinned === 1 }
-      : {}),
+    ...(b.icon !== undefined ? { icon: shortText(b.icon ?? "", METRIC_LIMITS.icon, "Icon") } : {}),
+    ...(b.pinned !== undefined ? { pinned: b.pinned === true || b.pinned === 1 } : {}),
   };
 }
 function isoTimestamp(value: unknown, field: string) {
@@ -352,6 +343,54 @@ export function metricSeries(
     count: items.length,
   }));
 }
+function expandGoalRange(range: DateRange, frequency: Metric["frequency"]): DateRange {
+  if (frequency === "daily") return { ...range };
+  const span = frequency === "weekly" ? "week" : "month";
+  return {
+    start: trackingRange(span, range.start).start,
+    end: trackingRange(span, range.end).end,
+  };
+}
+
+function computeMetricStreak(
+  metric: Metric,
+  own: MetricEntry[],
+  today: string,
+  timezone: string,
+): number {
+  const byPeriod = new Map<string, MetricEntry[]>();
+  let earliestDay = "";
+  for (const e of own) {
+    const d = entryDay(e, timezone);
+    if (!d || d > today) continue;
+    if (!earliestDay || d < earliestDay) earliestDay = d;
+    const key = bucketKey(d, metric.frequency);
+    const list = byPeriod.get(key);
+    if (list) list.push(e);
+    else byPeriod.set(key, [e]);
+  }
+  if (!earliestDay || !today) return 0;
+
+  let streak = 0;
+  let key = bucketKey(today, metric.frequency);
+  const earliestKey = bucketKey(earliestDay, metric.frequency);
+  let isCurrent = true;
+  while (key >= earliestKey) {
+    const items = byPeriod.get(key);
+    const periodValue = items ? aggregateEntries(items, metric.aggregation, timezone) : null;
+    const success =
+      periodValue !== null &&
+      (metric.goal === null ? periodValue > 0 : periodValue >= metric.goal);
+    if (success) streak++;
+    else if (!isCurrent) break;
+    isCurrent = false;
+    const prev = prevPeriodKey(key, metric.frequency);
+    if (prev >= key) break;
+    key = prev;
+  }
+  return streak;
+}
+
 export function metricStats(
   metric: Metric,
   entries: MetricEntry[],
@@ -369,22 +408,11 @@ export function metricStats(
   const prior = entriesInRange(own, comparisonRange(range, elapsed), timezone);
   const value = aggregateEntries(current, metric.aggregation, timezone);
   const previous = aggregateEntries(prior, metric.aggregation, timezone);
-  // A weekly/monthly goal always considers its whole calendar period, even in Day view.
-  const goalRange =
-    metric.frequency === "daily"
-      ? elapsed
-      : {
-          start: trackingRange(
-            metric.frequency === "weekly" ? "week" : "month",
-            elapsed.start,
-          ).start,
-          end: trackingRange(
-            metric.frequency === "weekly" ? "week" : "month",
-            elapsed.end,
-          ).end,
-        };
+
+  const goalRange = expandGoalRange(elapsed, metric.frequency);
   if (goalRange.end > today) goalRange.end = today;
-  const periods = daysInRange(elapsed).length
+  const dayCount = daysInRange(elapsed).length;
+  const periods = dayCount
     ? metricSeries(metric, own, goalRange, timezone, metric.frequency)
     : [];
   const goalValue = aggregateEntries(
@@ -398,26 +426,13 @@ export function metricStats(
       p.value !== null &&
       (metric.goal === null ? p.value > 0 : p.value >= metric.goal),
   ).length;
-  const dayCount = daysInRange(elapsed).length;
-  const fullGoalRange =
-    metric.frequency === "daily"
-      ? range
-      : {
-          start: trackingRange(
-            metric.frequency === "weekly" ? "week" : "month",
-            range.start,
-          ).start,
-          end: trackingRange(
-            metric.frequency === "weekly" ? "week" : "month",
-            range.end,
-          ).end,
-        };
+
+  const fullGoalRange = expandGoalRange(range, metric.frequency);
   const totalDays = daysInRange(range).length;
   const totalPeriods = new Set(
     daysInRange(fullGoalRange).map((d) => bucketKey(d, metric.frequency)),
   ).size;
-  const additive =
-    metric.aggregation === "sum" || metric.aggregation === "count";
+  const additive = metric.aggregation === "sum" || metric.aggregation === "count";
   const target =
     metric.goal === null || !periods.length
       ? null
@@ -426,40 +441,7 @@ export function metricStats(
     metric.goal === null || !totalPeriods
       ? null
       : metric.goal * (additive ? totalPeriods : 1);
-  const isPartialPeriod = dayCount > 0 && dayCount < totalDays;
-  let streak = 0;
-  // A current incomplete goal period does not break yesterday's streak.
-  const byPeriod = new Map<string, MetricEntry[]>();
-  let earliestDay = "";
-  for (const e of own) {
-    const d = entryDay(e, timezone);
-    if (!d || d > today) continue;
-    if (!earliestDay || d < earliestDay) earliestDay = d;
-    const key = bucketKey(d, metric.frequency);
-    const list = byPeriod.get(key);
-    if (list) list.push(e);
-    else byPeriod.set(key, [e]);
-  }
-  if (earliestDay && today) {
-    let key = bucketKey(today, metric.frequency);
-    const earliestKey = bucketKey(earliestDay, metric.frequency);
-    let isCurrent = true;
-    while (key >= earliestKey) {
-      const items = byPeriod.get(key);
-      const periodValue = items
-        ? aggregateEntries(items, metric.aggregation, timezone)
-        : null;
-      const success =
-        periodValue !== null &&
-        (metric.goal === null ? periodValue > 0 : periodValue >= metric.goal);
-      if (success) streak++;
-      else if (!isCurrent) break;
-      isCurrent = false;
-      const prev = prevPeriodKey(key, metric.frequency);
-      if (prev >= key) break;
-      key = prev;
-    }
-  }
+  const streak = computeMetricStreak(metric, own, today, timezone);
   const goalCompletion = periods.length ? (achieved / periods.length) * 100 : 0;
   const isStreakAgg = metric.aggregation === "streak";
   const progress =
@@ -476,6 +458,7 @@ export function metricStats(
     (isStreakAgg
       ? achieved === periods.length
       : target !== null && target > 0 && goalValue !== null && goalValue >= target);
+
   return {
     value,
     previous,
@@ -490,16 +473,14 @@ export function metricStats(
     fullTarget,
     totalDays,
     totalPeriods,
-    isPartialPeriod,
+    isPartialPeriod: dayCount > 0 && dayCount < totalDays,
     goalValue,
     progress,
     goalMet,
     elapsedDays: dayCount,
     streak,
-    dailyAverage:
-      additive && value !== null && dayCount ? value / dayCount : null,
-    weeklyAverage:
-      additive && value !== null && dayCount ? (value / dayCount) * 7 : null,
+    dailyAverage: additive && value !== null && dayCount ? value / dayCount : null,
+    weeklyAverage: additive && value !== null && dayCount ? (value / dayCount) * 7 : null,
     periods: periods.length,
   };
 }

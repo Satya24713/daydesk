@@ -49,6 +49,139 @@ export function splitJournalEntry(rawBody: string): {
   return { mood, title, preview: previewLine, rest, content: trimmed };
 }
 
+function JournalReaderHeader({
+  editing,
+  busy,
+  canSave,
+  onCancel,
+  onSave,
+  onClose,
+  onStartEdit,
+}: {
+  editing: boolean;
+  busy: boolean;
+  canSave: boolean;
+  onCancel: () => void;
+  onSave: () => void;
+  onClose: () => void;
+  onStartEdit: () => void;
+}) {
+  return (
+    <div className="jn-reader-header-wrap">
+      <header className="jn-reader-header">
+        {editing ? (
+          <>
+            <button type="button" className="jn-nav-btn" disabled={busy} onClick={onCancel}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="jn-reader-save-btn"
+              disabled={!canSave || busy}
+              onClick={onSave}
+            >
+              {busy ? "Saving…" : "Save"}
+            </button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="jn-nav-btn" onClick={onClose}>
+              <ChevronLeft size={18} aria-hidden="true" />
+              <span>Journal</span>
+            </button>
+            <button type="button" className="jn-edit-btn" onClick={onStartEdit}>
+              Edit
+            </button>
+          </>
+        )}
+      </header>
+    </div>
+  );
+}
+
+function JournalReaderFooter({
+  editing,
+  busy,
+  wordCount,
+  confirmDelete,
+  entryBody,
+  onClose,
+  onReflect,
+  onExtractActions,
+  onDelete,
+}: {
+  editing: boolean;
+  busy: boolean;
+  wordCount: number;
+  confirmDelete: boolean;
+  entryBody: string;
+  onClose: () => void;
+  onReflect: (value: string) => void;
+  onExtractActions: (value: string) => void;
+  onDelete: () => void;
+}) {
+  return (
+    <div className="jn-reader-footer-wrap">
+      <footer className="jn-reader-footer">
+        {editing ? (
+          <>
+            <span className="jn-edit-status">
+              {wordCount} {wordCount === 1 ? "word" : "words"}
+            </span>
+            <button
+              type="button"
+              className={`jn-delete-btn ${confirmDelete ? "is-confirm" : ""}`}
+              disabled={busy}
+              onClick={onDelete}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              <span>{confirmDelete ? "Confirm delete" : "Delete"}</span>
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="jn-footer-ai-btn"
+              onClick={() => {
+                onClose();
+                onReflect(
+                  `Help me reflect on this journal entry and suggest a small next step. Do not save a duplicate entry.\n\n${entryBody.slice(0, 5000)}`,
+                );
+              }}
+            >
+              <span>Reflect</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="jn-footer-ai-btn"
+              onClick={() => {
+                onClose();
+                onExtractActions(
+                  `Extract any concrete follow-up tasks (reminders/next steps mentioned) and/or tracker log entries (matching my existing trackers) from this journal entry as reviewable Proposal Cards. Do NOT create a duplicate journal entry.\n\n${entryBody.slice(0, 5000)}`,
+                );
+              }}
+            >
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Extract actions</span>
+            </button>
+            <button
+              type="button"
+              className={`jn-delete-btn ${confirmDelete ? "is-confirm" : ""}`}
+              disabled={busy}
+              onClick={onDelete}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              <span>{confirmDelete ? "Confirm" : "Delete"}</span>
+            </button>
+          </>
+        )}
+      </footer>
+    </div>
+  );
+}
+
 export function JournalReaderOverlay({
   entry,
   tz,
@@ -93,17 +226,23 @@ export function JournalReaderOverlay({
     setError("");
   }, [entry.id, parsed.content, parsed.mood]);
 
+  const cancelEdit = () => {
+    setEditing(false);
+    setDraft(parsed.content);
+    setDraftMood(parsed.mood);
+    setError("");
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
-        if (editing) {
-          setEditing(false);
-          setDraft(parsed.content);
-          setDraftMood(parsed.mood);
-          setError("");
-        } else {
-          onClose();
-        }
+      if (e.key !== "Escape" || busy) return;
+      if (editing) {
+        setEditing(false);
+        setDraft(parsed.content);
+        setDraftMood(parsed.mood);
+        setError("");
+      } else {
+        onClose();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -154,7 +293,6 @@ export function JournalReaderOverlay({
   }
 
   const wordCount = draft.trim() ? draft.trim().split(/\s+/).length : 0;
-
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -164,52 +302,18 @@ export function JournalReaderOverlay({
       aria-modal="true"
       aria-label={editing ? "Edit thought" : parsed.title}
     >
-      <div className="jn-reader-header-wrap">
-        <header className="jn-reader-header">
-          {editing ? (
-            <>
-              <button
-                type="button"
-                className="jn-nav-btn"
-                disabled={busy}
-                onClick={() => {
-                  setEditing(false);
-                  setDraft(parsed.content);
-                  setDraftMood(parsed.mood);
-                  setError("");
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="jn-reader-save-btn"
-                disabled={!draft.trim() || busy}
-                onClick={saveChanges}
-              >
-                {busy ? "Saving…" : "Save"}
-              </button>
-            </>
-          ) : (
-            <>
-              <button type="button" className="jn-nav-btn" onClick={onClose}>
-                <ChevronLeft size={18} aria-hidden="true" />
-                <span>Journal</span>
-              </button>
-              <button
-                type="button"
-                className="jn-edit-btn"
-                onClick={() => {
-                  setEditing(true);
-                  setConfirmDelete(false);
-                }}
-              >
-                Edit
-              </button>
-            </>
-          )}
-        </header>
-      </div>
+      <JournalReaderHeader
+        editing={editing}
+        busy={busy}
+        canSave={Boolean(draft.trim())}
+        onCancel={cancelEdit}
+        onSave={() => void saveChanges()}
+        onClose={onClose}
+        onStartEdit={() => {
+          setEditing(true);
+          setConfirmDelete(false);
+        }}
+      />
 
       <div className="jn-reader-scroll">
         {editing ? (
@@ -228,9 +332,7 @@ export function JournalReaderOverlay({
                     type="button"
                     aria-pressed={active}
                     className="jn-tag-pill"
-                    onClick={() =>
-                      setDraftMood((cur) => (cur === mood ? null : mood))
-                    }
+                    onClick={() => setDraftMood((cur) => (cur === mood ? null : mood))}
                   >
                     {active && <span className="jn-tag-dot" aria-hidden="true" />}
                     <span>{mood}</span>
@@ -283,64 +385,17 @@ export function JournalReaderOverlay({
         )}
       </div>
 
-      <div className="jn-reader-footer-wrap">
-        <footer className="jn-reader-footer">
-          {editing ? (
-            <>
-              <span className="jn-edit-status">
-                {wordCount} {wordCount === 1 ? "word" : "words"}
-              </span>
-              <button
-                type="button"
-                className={`jn-delete-btn ${confirmDelete ? "is-confirm" : ""}`}
-                disabled={busy}
-                onClick={deleteEntry}
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                <span>{confirmDelete ? "Confirm delete" : "Delete"}</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="jn-footer-ai-btn"
-                onClick={() => {
-                  onClose();
-                  onReflect(
-                    `Help me reflect on this journal entry and suggest a small next step. Do not save a duplicate entry.\n\n${entry.body.slice(0, 5000)}`,
-                  );
-                }}
-              >
-                <span>Reflect</span>
-                <ArrowUpRight size={14} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="jn-footer-ai-btn"
-                onClick={() => {
-                  onClose();
-                  onExtractActions(
-                    `Extract any concrete follow-up tasks (reminders/next steps mentioned) and/or tracker log entries (matching my existing trackers) from this journal entry as reviewable Proposal Cards. Do NOT create a duplicate journal entry.\n\n${entry.body.slice(0, 5000)}`,
-                  );
-                }}
-              >
-                <Sparkles size={14} aria-hidden="true" />
-                <span>Extract actions</span>
-              </button>
-              <button
-                type="button"
-                className={`jn-delete-btn ${confirmDelete ? "is-confirm" : ""}`}
-                disabled={busy}
-                onClick={deleteEntry}
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                <span>{confirmDelete ? "Confirm" : "Delete"}</span>
-              </button>
-            </>
-          )}
-        </footer>
-      </div>
+      <JournalReaderFooter
+        editing={editing}
+        busy={busy}
+        wordCount={wordCount}
+        confirmDelete={confirmDelete}
+        entryBody={entry.body}
+        onClose={onClose}
+        onReflect={onReflect}
+        onExtractActions={onExtractActions}
+        onDelete={() => void deleteEntry()}
+      />
     </div>,
     document.body,
   );

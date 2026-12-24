@@ -419,81 +419,113 @@ public class AndroidBridge {
         final int requestGen = bridgeGeneration.get();
         final int initialAssistantGen = assistantGeneration.get();
         final boolean chat = "assistant".equals(path) && "POST".equalsIgnoreCase(method);
-        final boolean aiConnect = ("settings/ai".equals(path) || "settings/gemini".equals(path))
-                && ("PUT".equalsIgnoreCase(method) || "POST".equalsIgnoreCase(method));
-        final boolean listModelsReq = "assistant/models".equals(path) && "GET".equalsIgnoreCase(method);
-        ExecutorService targetExecutor = (chat || aiConnect || listModelsReq) ? networkExecutor : dbExecutor;
+        ExecutorService targetExecutor = isNetworkBoundRoute(path, method, chat) ? networkExecutor : dbExecutor;
         try {
-            targetExecutor.execute(() -> {
-                if (closed || requestGen != bridgeGeneration.get()) return;
-                boolean acquired = false;
-                try {
-                    if (chat) {
-                        if (assistantGeneration.get() != initialAssistantGen) return;
-                        acquired = acquireAssistantBusy(requestGen, initialAssistantGen);
-                        if (!acquired) {
-                            if (closed || requestGen != bridgeGeneration.get()) return;
-                            throw new Exception("A reply is already being generated.");
-                        }
-                        JSONObject result = assistant(new JSONObject(bodyJson), new ChunkListener() {
-                            private long lastProgress;
-                            public void accept(String text) {
-                                if (assistantGeneration.get() != initialAssistantGen) return;
-                                emitChunk(requestId, text, requestGen, initialAssistantGen);
-                            }
-                            public void thinking(String text) {
-                                if (assistantGeneration.get() != initialAssistantGen) return;
-                                emitThinking(requestId, text, requestGen, initialAssistantGen);
-                            }
-                            public void resetStream() {
-                                if (assistantGeneration.get() != initialAssistantGen) return;
-                                try { emit(requestId, new JSONObject().put("type", "reset_stream"), requestGen, initialAssistantGen, true); }
-                                catch (Exception ignored) { }
-                            }
-                            public void progress() {
-                                if (assistantGeneration.get() != initialAssistantGen) return;
-                                long now = android.os.SystemClock.elapsedRealtime();
-                                if (now - lastProgress < 2000) return;
-                                lastProgress = now;
-                                try { emit(requestId, new JSONObject().put("type", "progress"), requestGen, initialAssistantGen, true); }
-                                catch (Exception ignored) { }
-                            }
-                        }, requestGen, initialAssistantGen);
-                        if (assistantGeneration.get() != initialAssistantGen) return;
-                        if (result.has("error")) throw new Exception(result.getString("error"));
-                        emit(requestId, new JSONObject().put("type", "done").put("result", result), requestGen, initialAssistantGen, true);
-                        if (!MainActivity.isAppInForeground && NotificationHelper.isAiNotificationsEnabled(context)) {
-                            NotificationHelper.showAiNotification(context, "Daydesk AI", result.optString("reply", ""));
-                        }
-                    } else {
-                        String raw = handleApiInternal(path, method, bodyJson, requestGen);
-                        if (closed || requestGen != bridgeGeneration.get()) return;
-                        Object parsed = new JSONTokener(raw).nextValue();
-                        if (parsed instanceof JSONObject && ((JSONObject) parsed).has("error")) {
-                            throw new Exception(((JSONObject) parsed).getString("error"));
-                        }
-                        emit(requestId, new JSONObject().put("type", "done").put("result", parsed), requestGen);
-                    }
-                } catch (CancelledByReloadException ignored) {
-                    // Page reloaded or bridge closed; never emit to the new WebView page.
-                } catch (Exception error) {
-                    if (!closed && requestGen == bridgeGeneration.get()
-                            && (!chat || assistantGeneration.get() == initialAssistantGen)) {
-                        try {
-                            emit(requestId, new JSONObject()
-                                    .put("type", "error")
-                                    .put("error", sanitizeErrorMessage(error)), requestGen, initialAssistantGen, chat);
-                        } catch (Exception ignored) { }
-                    }
-                } finally {
-                    if (acquired && assistantGeneration.get() == initialAssistantGen) {
-                        releaseAssistantBusy(requestGen, initialAssistantGen);
-                    }
-                }
-            });
+            targetExecutor.execute(() -> executeAsyncApiTask(requestId, path, method, bodyJson, requestGen, initialAssistantGen, chat));
         } catch (RejectedExecutionException ignored) {
             // Bridge is shutting down.
         }
+    }
+
+    private static boolean isNetworkBoundRoute(String path, String method, boolean chat) {
+        if (chat) return true;
+        boolean aiConnect = ("settings/ai".equals(path) || "settings/gemini".equals(path))
+                && ("PUT".equalsIgnoreCase(method) || "POST".equalsIgnoreCase(method));
+        boolean listModelsReq = "assistant/models".equals(path) && "GET".equalsIgnoreCase(method);
+        return aiConnect || listModelsReq;
+    }
+
+    private void executeAsyncApiTask(
+            String requestId,
+            String path,
+            String method,
+            String bodyJson,
+            int requestGen,
+            int initialAssistantGen,
+            boolean chat) {
+        if (closed || requestGen != bridgeGeneration.get()) return;
+        boolean acquired = false;
+        try {
+            if (chat) {
+                if (assistantGeneration.get() != initialAssistantGen) return;
+                acquired = acquireAssistantBusy(requestGen, initialAssistantGen);
+                if (!acquired) {
+                    if (closed || requestGen != bridgeGeneration.get()) return;
+                    throw new Exception("A reply is already being generated.");
+                }
+                handleAsyncChatRequest(requestId, bodyJson, requestGen, initialAssistantGen);
+            } else {
+                handleAsyncStandardRequest(requestId, path, method, bodyJson, requestGen);
+            }
+        } catch (CancelledByReloadException ignored) {
+            // Page reloaded or bridge closed; never emit to the new WebView page.
+        } catch (Exception error) {
+            emitAsyncError(requestId, error, requestGen, initialAssistantGen, chat);
+        } finally {
+            if (acquired && assistantGeneration.get() == initialAssistantGen) {
+                releaseAssistantBusy(requestGen, initialAssistantGen);
+            }
+        }
+    }
+
+    private void handleAsyncChatRequest(String requestId, String bodyJson, int requestGen, int initialAssistantGen) throws Exception {
+        ChunkListener listener = createAsyncChunkListener(requestId, requestGen, initialAssistantGen);
+        JSONObject result = assistant(new JSONObject(bodyJson), listener, requestGen, initialAssistantGen);
+        if (assistantGeneration.get() != initialAssistantGen) return;
+        if (result.has("error")) throw new Exception(result.getString("error"));
+        emit(requestId, new JSONObject().put("type", "done").put("result", result), requestGen, initialAssistantGen, true);
+        if (!MainActivity.isAppInForeground && NotificationHelper.isAiNotificationsEnabled(context)) {
+            NotificationHelper.showAiNotification(context, "Daydesk AI", result.optString("reply", ""));
+        }
+    }
+
+    private ChunkListener createAsyncChunkListener(String requestId, int requestGen, int initialAssistantGen) {
+        return new ChunkListener() {
+            private long lastProgress;
+            public void accept(String text) {
+                if (assistantGeneration.get() != initialAssistantGen) return;
+                emitChunk(requestId, text, requestGen, initialAssistantGen);
+            }
+            public void thinking(String text) {
+                if (assistantGeneration.get() != initialAssistantGen) return;
+                emitThinking(requestId, text, requestGen, initialAssistantGen);
+            }
+            public void resetStream() {
+                if (assistantGeneration.get() != initialAssistantGen) return;
+                try {
+                    emit(requestId, new JSONObject().put("type", "reset_stream"), requestGen, initialAssistantGen, true);
+                } catch (Exception ignored) { }
+            }
+            public void progress() {
+                if (assistantGeneration.get() != initialAssistantGen) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (now - lastProgress < 2000) return;
+                lastProgress = now;
+                try {
+                    emit(requestId, new JSONObject().put("type", "progress"), requestGen, initialAssistantGen, true);
+                } catch (Exception ignored) { }
+            }
+        };
+    }
+
+    private void handleAsyncStandardRequest(String requestId, String path, String method, String bodyJson, int requestGen) throws Exception {
+        String raw = handleApiInternal(path, method, bodyJson, requestGen);
+        if (closed || requestGen != bridgeGeneration.get()) return;
+        Object parsed = new JSONTokener(raw).nextValue();
+        if (parsed instanceof JSONObject && ((JSONObject) parsed).has("error")) {
+            throw new Exception(((JSONObject) parsed).getString("error"));
+        }
+        emit(requestId, new JSONObject().put("type", "done").put("result", parsed), requestGen);
+    }
+
+    private void emitAsyncError(String requestId, Exception error, int requestGen, int initialAssistantGen, boolean chat) {
+        if (closed || requestGen != bridgeGeneration.get()) return;
+        if (chat && assistantGeneration.get() != initialAssistantGen) return;
+        try {
+            emit(requestId, new JSONObject()
+                    .put("type", "error")
+                    .put("error", sanitizeErrorMessage(error)), requestGen, initialAssistantGen, chat);
+        } catch (Exception ignored) { }
     }
 
     private void emitChunk(String requestId, String text, int expectedGen, int expectedAssistantGen) {
@@ -699,79 +731,146 @@ public class AndroidBridge {
         if (message.isEmpty() || message.length() > 6000) throw new Exception("Use a message between 1 and 6000 characters.");
         JSONObject contextObj = dbHelper.getAiContext();
         String sentAt = DatabaseHelper.validTimestamp(body.optString("sent_at", contextObj.getString("now")));
+        String resolvedZone = resolveAssistantTimezone(contextObj, body);
         contextObj.put("message_sent_at", sentAt);
-        JSONObject profile = contextObj.optJSONObject("profile");
-        String profileZone = profile != null ? profile.optString("timezone", "").trim() : "";
-        String resolvedZone = AssistantValidation.timezone(profileZone.isEmpty()
-                ? body.optString("timezone", TimeZone.getDefault().getID())
-                : profileZone);
         contextObj.put("timezone", resolvedZone);
         JSONObject uiContext = sanitizeUiContext(body.optJSONObject("ui_context"));
         if (uiContext != null) contextObj.put("ui_context", uiContext);
 
         if ("/t".equalsIgnoreCase(message)) {
-            String nowUtc = DatabaseHelper.validTimestamp(contextObj.getString("now"));
-            String localIso = AssistantTime.localDateTime(nowUtc, resolvedZone);
-            SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            parser.setTimeZone(TimeZone.getTimeZone("UTC"));
-            Date nowDate = parser.parse(nowUtc);
-            TimeZone zone = TimeZone.getTimeZone(resolvedZone);
-            SimpleDateFormat dayFmt = new SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US);
-            SimpleDateFormat clockFmt = new SimpleDateFormat("h:mm a", Locale.US);
-            dayFmt.setTimeZone(zone);
-            clockFmt.setTimeZone(zone);
-            String reply = dayFmt.format(nowDate) + " at " + clockFmt.format(nowDate) + " (" + resolvedZone + " · " + localIso + ").";
-            JSONArray actions = new JSONArray();
-            listener.accept(new JSONObject().put("reply", reply).put("actions", actions).put("recall", new JSONArray()).toString());
-            if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
-            return dbHelper.saveConversation(message, reply, actions, sentAt);
+            return handleTimeSlashCommand(message, contextObj, resolvedZone, sentAt, listener, expectedGen, expectedAssistantGen);
         }
 
         JSONArray attached = body.optJSONArray("attached_memory_ids");
         JSONArray images = sanitizeImages(body.optJSONArray("images"));
         boolean thinkingEnabled = body.optBoolean("thinking", false);
-        String requestedModel = body.optString("model", "auto").trim();
-        if (requestedModel.isEmpty() || requestedModel.length() > 120) requestedModel = "auto";
-        if ((attached == null || attached.length() == 0) && images.length() == 0 && AssistantTime.isTaskTimeQuestion(message)) {
-            String lookup = AssistantTime.taskTimeReply(message, dbHelper.pendingTaskTimes(), resolvedZone);
-            if (lookup != null) {
-                JSONArray actions = new JSONArray();
-                listener.accept(new JSONObject().put("reply", lookup).put("actions", actions).put("recall", new JSONArray()).toString());
-                if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
-                return dbHelper.saveConversation(message, lookup, actions, sentAt);
-            }
-        }
+        String requestedModel = normalizeRequestedModel(body.optString("model", "auto"));
+
+        JSONObject fastTaskReply = tryTaskTimeLookup(message, attached, images, resolvedZone, sentAt, listener, expectedGen, expectedAssistantGen);
+        if (fastTaskReply != null) return fastTaskReply;
+
         String geminiKey = getGeminiKey();
         String openAiKey = getAiKey();
         String baseUrl = getAiBaseUrl();
-        boolean hasGemini = geminiKey != null && !geminiKey.isEmpty();
-        boolean hasOpenAi = openAiKey != null && !openAiKey.isEmpty();
-        if (!hasGemini && !hasOpenAi) throw new Exception("Connect Gemini or an OpenAI-compatible model in Settings to start a conversation.");
-        if (images.length() > 0 && !"auto".equalsIgnoreCase(requestedModel) && !modelSupportsImagesCached(requestedModel)) {
-            throw new Exception("The selected model does not support images. Remove attached photos or switch models.");
-        }
-        boolean useGemini = shouldUseGemini(requestedModel, hasGemini, hasOpenAi);
-        JSONArray memoryContent = new JSONArray();
+        boolean useGemini = resolveProviderAndValidate(requestedModel, images, geminiKey, openAiKey);
+
         java.util.HashSet<String> recalled = new java.util.HashSet<>();
-        if (attached != null) {
-            if (attached.length() > 20) throw new Exception("Attach up to 20 memory files at a time.");
-            for (int i = 0; i < attached.length(); i++) {
-                String id = attached.optString(i, "").trim();
-                if (id.isEmpty() || recalled.contains(id)) continue;
-                try {
-                    memoryContent.put(dbHelper.getMemory(id));
-                    recalled.add(id);
-                } catch (Exception ignored) { }
-            }
-        }
+        JSONArray memoryContent = loadAttachedMemories(attached, recalled);
         contextObj.put("recalled_memories", memoryContent);
         JSONArray memoryCatalog = contextObj.optJSONArray("memoryCatalog");
         int catalogSize = memoryCatalog != null ? memoryCatalog.length() : 0;
-        boolean mayRecall = catalogSize > recalled.size();
-        contextObj.put("recall_complete", !mayRecall);
+        contextObj.put("recall_complete", catalogSize <= recalled.size());
+
         long deadlineAt = android.os.SystemClock.elapsedRealtime() + AI_STREAM_CEILING_MS;
         final StringBuilder thinkingBuffer = new StringBuilder();
-        ChunkListener activeListener = new ChunkListener() {
+        ChunkListener activeListener = createThinkingCaptureListener(listener, thinkingBuffer, thinkingEnabled);
+
+        JSONObject result = callModelWithRepair(useGemini, geminiKey, baseUrl, openAiKey, message, contextObj, activeListener, thinkingBuffer, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled);
+        result = runRecallRounds(result, memoryContent, recalled, useGemini, geminiKey, baseUrl, openAiKey, message, contextObj, activeListener, thinkingBuffer, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled);
+
+        assertAssistantActive(expectedGen, expectedAssistantGen);
+        String reply = result.getString("reply");
+        JSONArray actions = result.getJSONArray("actions");
+        JSONArray pendingRecall = result.optJSONArray("recall");
+        if (pendingRecall != null && pendingRecall.length() > 0) throw new Exception("The model could not finish recalling memory. Please try again.");
+        if (reply.trim().isEmpty() || actions.length() > 12) throw new Exception("The model returned an incomplete plan. Try again.");
+        assertAssistantActive(expectedGen, expectedAssistantGen);
+        return dbHelper.saveConversation(message, reply, actions, sentAt, thinkingBuffer.toString());
+    }
+
+    private void assertAssistantActive(int expectedGen, int expectedAssistantGen) throws CancelledByReloadException {
+        if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) {
+            throw new CancelledByReloadException();
+        }
+    }
+
+    private static String resolveAssistantTimezone(JSONObject contextObj, JSONObject body) throws Exception {
+        JSONObject profile = contextObj.optJSONObject("profile");
+        String profileZone = profile != null ? profile.optString("timezone", "").trim() : "";
+        return AssistantValidation.timezone(profileZone.isEmpty()
+                ? body.optString("timezone", TimeZone.getDefault().getID())
+                : profileZone);
+    }
+
+    private static String normalizeRequestedModel(String raw) {
+        String model = raw == null ? "auto" : raw.trim();
+        return (model.isEmpty() || model.length() > 120) ? "auto" : model;
+    }
+
+    private JSONObject handleTimeSlashCommand(
+            String message,
+            JSONObject contextObj,
+            String resolvedZone,
+            String sentAt,
+            ChunkListener listener,
+            int expectedGen,
+            int expectedAssistantGen) throws Exception {
+        String nowUtc = DatabaseHelper.validTimestamp(contextObj.getString("now"));
+        String localIso = AssistantTime.localDateTime(nowUtc, resolvedZone);
+        SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+        parser.setTimeZone(TimeZone.getTimeZone("UTC"));
+        Date nowDate = parser.parse(nowUtc);
+        TimeZone zone = TimeZone.getTimeZone(resolvedZone);
+        SimpleDateFormat dayFmt = new SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US);
+        SimpleDateFormat clockFmt = new SimpleDateFormat("h:mm a", Locale.US);
+        dayFmt.setTimeZone(zone);
+        clockFmt.setTimeZone(zone);
+        String reply = dayFmt.format(nowDate) + " at " + clockFmt.format(nowDate) + " (" + resolvedZone + " · " + localIso + ").";
+        JSONArray actions = new JSONArray();
+        listener.accept(new JSONObject().put("reply", reply).put("actions", actions).put("recall", new JSONArray()).toString());
+        assertAssistantActive(expectedGen, expectedAssistantGen);
+        return dbHelper.saveConversation(message, reply, actions, sentAt);
+    }
+
+    private JSONObject tryTaskTimeLookup(
+            String message,
+            JSONArray attached,
+            JSONArray images,
+            String resolvedZone,
+            String sentAt,
+            ChunkListener listener,
+            int expectedGen,
+            int expectedAssistantGen) throws Exception {
+        if ((attached != null && attached.length() > 0) || images.length() > 0 || !AssistantTime.isTaskTimeQuestion(message)) {
+            return null;
+        }
+        String lookup = AssistantTime.taskTimeReply(message, dbHelper.pendingTaskTimes(), resolvedZone);
+        if (lookup == null) return null;
+        JSONArray actions = new JSONArray();
+        listener.accept(new JSONObject().put("reply", lookup).put("actions", actions).put("recall", new JSONArray()).toString());
+        assertAssistantActive(expectedGen, expectedAssistantGen);
+        return dbHelper.saveConversation(message, lookup, actions, sentAt);
+    }
+
+    private boolean resolveProviderAndValidate(String requestedModel, JSONArray images, String geminiKey, String openAiKey) throws Exception {
+        boolean hasGemini = geminiKey != null && !geminiKey.isEmpty();
+        boolean hasOpenAi = openAiKey != null && !openAiKey.isEmpty();
+        if (!hasGemini && !hasOpenAi) {
+            throw new Exception("Connect Gemini or an OpenAI-compatible model in Settings to start a conversation.");
+        }
+        if (images.length() > 0 && !"auto".equalsIgnoreCase(requestedModel) && !modelSupportsImagesCached(requestedModel)) {
+            throw new Exception("The selected model does not support images. Remove attached photos or switch models.");
+        }
+        return shouldUseGemini(requestedModel, hasGemini, hasOpenAi);
+    }
+
+    private JSONArray loadAttachedMemories(JSONArray attached, java.util.HashSet<String> recalled) throws Exception {
+        JSONArray memoryContent = new JSONArray();
+        if (attached == null) return memoryContent;
+        if (attached.length() > 20) throw new Exception("Attach up to 20 memory files at a time.");
+        for (int i = 0; i < attached.length(); i++) {
+            String id = attached.optString(i, "").trim();
+            if (id.isEmpty() || recalled.contains(id)) continue;
+            try {
+                memoryContent.put(dbHelper.getMemory(id));
+                recalled.add(id);
+            } catch (Exception ignored) { }
+        }
+        return memoryContent;
+    }
+
+    private static ChunkListener createThinkingCaptureListener(ChunkListener listener, StringBuilder thinkingBuffer, boolean thinkingEnabled) {
+        return new ChunkListener() {
             public void accept(String text) { listener.accept(text); }
             public void progress() { listener.progress(); }
             public void resetStream() { listener.resetStream(); }
@@ -781,31 +880,34 @@ public class AndroidBridge {
                 listener.thinking(text);
             }
         };
-        // Call model with a 1-shot self-correction retry on schema or missing-ID validation errors.
-        JSONObject result = callModelWithRepair(useGemini, geminiKey, baseUrl, openAiKey, message, contextObj, activeListener, thinkingBuffer, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled);
+    }
+
+    private JSONObject runRecallRounds(
+            JSONObject initialResult,
+            JSONArray memoryContent,
+            java.util.HashSet<String> recalled,
+            boolean useGemini,
+            String geminiKey,
+            String baseUrl,
+            String openAiKey,
+            String message,
+            JSONObject contextObj,
+            ChunkListener activeListener,
+            StringBuilder thinkingBuffer,
+            long deadlineAt,
+            int expectedGen,
+            int expectedAssistantGen,
+            String requestedModel,
+            JSONArray images,
+            boolean thinkingEnabled) throws Exception {
+        JSONObject result = initialResult;
         for (int round = 0; round < 2; round++) {
             JSONArray recall = result.optJSONArray("recall");
             if (recall == null || recall.length() == 0) break;
-            if (contextObj.optBoolean("recall_complete", false)) throw new Exception("The model requested memory after recall completed. Please try again.");
-            boolean loaded = false;
-            java.util.ArrayList<String> missingIds = new java.util.ArrayList<>();
-            for (int i = 0; i < Math.min(recall.length(), 10); i++) {
-                String id = recall.optString(i, "").trim();
-                if (!id.isEmpty() && !recalled.contains(id)) {
-                    try {
-                        memoryContent.put(dbHelper.getMemory(id));
-                        recalled.add(id);
-                        loaded = true;
-                    } catch (Exception missing) {
-                        missingIds.add(id);
-                    }
-                }
+            if (contextObj.optBoolean("recall_complete", false)) {
+                throw new Exception("The model requested memory after recall completed. Please try again.");
             }
-            if (!missingIds.isEmpty()) {
-                contextObj.put("recall_error", "Unknown memory IDs: " + missingIds + ". Use exact IDs from memoryCatalog.");
-            } else {
-                contextObj.remove("recall_error");
-            }
+            boolean loaded = loadRecallBatch(recall, memoryContent, recalled, contextObj);
             contextObj.put("recalled_memories", memoryContent);
             contextObj.put("recall_complete", round == 1 || !loaded);
             activeListener.resetStream();
@@ -814,14 +916,29 @@ public class AndroidBridge {
             }
             result = callModelWithRepair(useGemini, geminiKey, baseUrl, openAiKey, message, contextObj, activeListener, thinkingBuffer, deadlineAt, expectedGen, expectedAssistantGen, requestedModel, images, thinkingEnabled);
         }
-        if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
-        String reply = result.getString("reply");
-        JSONArray actions = result.getJSONArray("actions");
-        JSONArray pendingRecall = result.optJSONArray("recall");
-        if (pendingRecall != null && pendingRecall.length() > 0) throw new Exception("The model could not finish recalling memory. Please try again.");
-        if (reply.trim().isEmpty() || actions.length() > 12) throw new Exception("The model returned an incomplete plan. Try again.");
-        if (closed || expectedGen != bridgeGeneration.get() || expectedAssistantGen != assistantGeneration.get()) throw new CancelledByReloadException();
-        return dbHelper.saveConversation(message, reply, actions, sentAt, thinkingBuffer.toString());
+        return result;
+    }
+
+    private boolean loadRecallBatch(JSONArray recall, JSONArray memoryContent, java.util.HashSet<String> recalled, JSONObject contextObj) throws Exception {
+        boolean loaded = false;
+        java.util.ArrayList<String> missingIds = new java.util.ArrayList<>();
+        for (int i = 0; i < Math.min(recall.length(), 10); i++) {
+            String id = recall.optString(i, "").trim();
+            if (id.isEmpty() || recalled.contains(id)) continue;
+            try {
+                memoryContent.put(dbHelper.getMemory(id));
+                recalled.add(id);
+                loaded = true;
+            } catch (Exception missing) {
+                missingIds.add(id);
+            }
+        }
+        if (!missingIds.isEmpty()) {
+            contextObj.put("recall_error", "Unknown memory IDs: " + missingIds + ". Use exact IDs from memoryCatalog.");
+        } else {
+            contextObj.remove("recall_error");
+        }
+        return loaded;
     }
 
     private JSONObject callModelWithRepair(
@@ -1007,34 +1124,39 @@ public class AndroidBridge {
 
     private static String normalizeBaseUrl(String raw) {
         if (raw == null) return null;
-        String url = raw.trim();
-        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        String url = stripTrailingSlashes(raw.trim());
         if (url.endsWith("/chat/completions")) {
-            url = url.substring(0, url.length() - "/chat/completions".length());
-            while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+            url = stripTrailingSlashes(url.substring(0, url.length() - "/chat/completions".length()));
         } else if (url.endsWith("/models")) {
-            url = url.substring(0, url.length() - "/models".length());
-            while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+            url = stripTrailingSlashes(url.substring(0, url.length() - "/models".length()));
         }
-        if (url.isEmpty() || url.length() > 300) return null;
-        if (!url.matches("^https://\\S+$")) return null;
+        if (url.isEmpty() || url.length() > 300 || !url.matches("^https://\\S+$")) return null;
+        return isAllowedExternalBaseUrl(url) ? url : null;
+    }
+
+    private static String stripTrailingSlashes(String value) {
+        String out = value;
+        while (out.endsWith("/")) out = out.substring(0, out.length() - 1);
+        return out;
+    }
+
+    private static boolean isAllowedExternalBaseUrl(String url) {
         try {
-            java.net.URI parsed = new java.net.URI(url);
-            String host = parsed.getHost();
-            if (host == null || host.trim().isEmpty()) return null;
+            String host = new java.net.URI(url).getHost();
+            if (host == null || host.trim().isEmpty()) return false;
             String lower = host.toLowerCase(Locale.US);
             String unbracketed = (lower.startsWith("[") && lower.endsWith("]"))
                     ? lower.substring(1, lower.length() - 1)
                     : lower;
-            if ("localhost".equals(unbracketed) || "0.0.0.0".equals(unbracketed)
-                    || unbracketed.startsWith("127.") || "::1".equals(unbracketed)
-                    || "0:0:0:0:0:0:0:1".equals(unbracketed) || unbracketed.startsWith("169.254.")) {
-                return null;
-            }
+            return !"localhost".equals(unbracketed)
+                    && !"0.0.0.0".equals(unbracketed)
+                    && !unbracketed.startsWith("127.")
+                    && !"::1".equals(unbracketed)
+                    && !"0:0:0:0:0:0:0:1".equals(unbracketed)
+                    && !unbracketed.startsWith("169.254.");
         } catch (Exception ignored) {
-            return null;
+            return false;
         }
-        return url;
     }
 
     private boolean hasAiKey() {
@@ -1056,390 +1178,33 @@ public class AndroidBridge {
 
     private String handleApiInternal(String path, String method, String bodyJson, int requestGen) {
         try {
-            if (path == null) path = "";
-            if (method == null) method = "GET";
-            method = method.toUpperCase(Locale.US);
-            String cleanPath = path.startsWith("/") ? path.substring(1) : path;
+            String safePath = path == null ? "" : path;
+            String normalizedMethod = (method == null ? "GET" : method).toUpperCase(Locale.US);
+            String cleanPath = safePath.startsWith("/") ? safePath.substring(1) : safePath;
             Uri uri = Uri.parse("http://local/" + cleanPath);
             String rawRoute = uri.getPath();
             String route = rawRoute == null ? "" : (rawRoute.startsWith("/") ? rawRoute.substring(1) : rawRoute);
             JSONObject body = (bodyJson != null && !bodyJson.trim().isEmpty() && !bodyJson.equals("null"))
                     ? new JSONObject(bodyJson) : new JSONObject();
 
-            if ("workspace".equals(route) && "GET".equals(method)) {
-                return dbHelper.getWorkspaceData(hasGeminiKey(), hasAiKey(), getAiBaseUrl()).toString();
-            }
+            String response = handleCoreDataRoute(route, normalizedMethod, uri, body);
+            if (response != null) return response;
 
-            if ("search".equals(route) && "GET".equals(method)) {
-                String q = uri.getQueryParameter("q");
-                String scope = uri.getQueryParameter("scope");
-                int limit = parseQueryInt(uri.getQueryParameter("limit"), 40);
-                return dbHelper.searchWorkspaceFts(q, scope, limit).toString();
-            }
-
-            if ("tasks/archive".equals(route) && "GET".equals(method)) {
-                String before = uri.getQueryParameter("before");
-                int limit = parseQueryInt(uri.getQueryParameter("limit"), 50);
-                return dbHelper.listArchivedTasks(before, limit).toString();
-            }
-
-            if ("tasks".equals(route) && "POST".equals(method)) {
-                JSONObject created = dbHelper.createTask(body);
-                syncTaskAlarm(created.optString("id", ""));
-                WidgetUpdater.refreshAll(context);
-                return created.toString();
-            }
-
-            if (route.startsWith("tasks/")) {
-                String id = route.substring("tasks/".length());
-                if ("PATCH".equals(method)) {
-                    String res = dbHelper.updateTask(id, body).toString();
-                    syncTaskAlarm(id);
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                } else if ("DELETE".equals(method)) {
-                    String res = dbHelper.deleteTask(id).toString();
-                    AlarmScheduler.cancelTaskReminder(context, id);
-                    NotificationHelper.cancelTaskNotification(context, id);
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                }
-            }
-
-            if ("journal/page".equals(route) && "GET".equals(method)) {
-                String before = uri.getQueryParameter("before");
-                String beforeId = uri.getQueryParameter("beforeId");
-                int limit = parseQueryInt(uri.getQueryParameter("limit"), 30);
-                return dbHelper.listJournalPage(before, beforeId, limit).toString();
-            }
-
-            if ("journal".equals(route) && "POST".equals(method)) {
-                return dbHelper.createJournal(body).toString();
-            }
-
-            if (route.startsWith("journal/")) {
-                String id = route.substring("journal/".length());
-                if ("PATCH".equals(method)) {
-                    return dbHelper.updateJournal(id, body).toString();
-                } else if ("DELETE".equals(method)) {
-                    return dbHelper.deleteJournal(id).toString();
-                }
-            }
-
-            if ("profile".equals(route) && ("POST".equals(method) || "PATCH".equals(method))) {
-                String res = dbHelper.updateProfile(body).toString();
-                if (body.has("timezone")) {
-                    dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
-                    WidgetUpdater.refreshAll(context);
-                }
-                return res;
-            }
-
-            if ("metrics".equals(route)) {
-                if ("GET".equals(method)) return dbHelper.listMetrics().toString();
-                if ("POST".equals(method)) {
-                    String res = dbHelper.createMetric(body).toString();
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                }
-            }
-            if (route.startsWith("metrics/")) {
-                String id = route.substring("metrics/".length());
-                if ("PATCH".equals(method)) {
-                    String res = dbHelper.updateMetric(id, body).toString();
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                }
-                if ("DELETE".equals(method)) {
-                    String res = dbHelper.deleteMetric(id).toString();
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                }
-            }
-            if ("metric-entries".equals(route)) {
-                if ("GET".equals(method)) {
-                    String metricId = uri.getQueryParameter("metricId");
-                    String daysParam = uri.getQueryParameter("days");
-                    if (metricId != null || daysParam != null) {
-                        int days = parseQueryInt(daysParam, 0);
-                        return dbHelper.listMetricEntriesWindow(metricId, days).toString();
-                    }
-                    return dbHelper.listMetricEntries().toString();
-                }
-                if ("POST".equals(method)) {
-                    String res = dbHelper.createMetricEntry(body).toString();
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                }
-            }
-            if (route.startsWith("metric-entries/")) {
-                String id = route.substring("metric-entries/".length());
-                if ("PATCH".equals(method)) {
-                    String res = dbHelper.updateMetricEntry(id, body).toString();
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                }
-                if ("DELETE".equals(method)) {
-                    String res = dbHelper.deleteMetricEntry(id).toString();
-                    WidgetUpdater.refreshAll(context);
-                    return res;
-                }
-            }
-            if ("memories".equals(route)) {
-                if ("GET".equals(method)) return dbHelper.listMemories(false).toString();
-                if ("POST".equals(method)) return dbHelper.createMemory(body).toString();
-            }
-            if (route.startsWith("memories/")) {
-                String id = route.substring("memories/".length());
-                if ("GET".equals(method)) return dbHelper.getMemory(id).toString();
-                if ("PATCH".equals(method)) return dbHelper.updateMemory(id, body).toString();
-                if ("DELETE".equals(method)) return dbHelper.deleteMemory(id).toString();
-            }
+            response = handleMetricsAndMemoriesRoute(route, normalizedMethod, uri, body);
+            if (response != null) return response;
 
             if ("settings/gemini".equals(route)) {
-                if ("DELETE".equals(method) || body.optBoolean("disconnect", false)) {
-                    synchronized (keyLock) {
-                        keyGeneration++;
-                        prefs.edit()
-                                .remove(PREF_GEMINI_KEY_ENC)
-                                .remove(PREF_GEMINI_KEY)
-                                .apply();
-                        cachedGeminiModels = null;
-                        cachedGeminiModelsAt = 0L;
-                    }
-                    JSONObject res = new JSONObject();
-                    res.put("ok", true);
-                    res.put("connected", false);
-                    return res.toString();
-                }
-
-                if ("PUT".equals(method) || "POST".equals(method)) {
-                    String key = body.optString("key", "").trim();
-                    if (!isValidGeminiKey(key)) {
-                        return errorJson(key.length() < 20
-                                ? "Please enter your full Gemini API key."
-                                : "Please enter a valid Gemini API key.");
-                    }
-
-                    final long expectedKeyGen;
-                    synchronized (keyLock) {
-                        expectedKeyGen = keyGeneration;
-                    }
-
-                    String valErr = testGeminiKey(key);
-                    if (valErr != null) {
-                        return errorJson(valErr);
-                    }
-
-                    synchronized (keyLock) {
-                        if (keyGeneration != expectedKeyGen) {
-                            return errorJson("Gemini disconnect completed while checking the key.");
-                        }
-                        try {
-                            String encrypted = encryptKey(key);
-                            prefs.edit()
-                                    .putString(PREF_GEMINI_KEY_ENC, encrypted)
-                                    .remove(PREF_GEMINI_KEY)
-                                    .apply();
-                            cachedGeminiModels = null;
-                            cachedGeminiModelsAt = 0L;
-                        } catch (Exception keystoreError) {
-                            return errorJson("Could not securely store your Gemini API key on this device.");
-                        }
-                    }
-                    JSONObject res = new JSONObject();
-                    res.put("ok", true);
-                    res.put("connected", true);
-                    return res.toString();
-                }
-
-                return errorJson("Method " + method + " not supported for settings/gemini");
+                return handleGeminiSettingsRoute(normalizedMethod, body);
             }
-
             if ("settings/ai".equals(route)) {
-                if ("DELETE".equals(method) || body.optBoolean("disconnect", false)) {
-                    synchronized (keyLock) {
-                        keyGeneration++;
-                        prefs.edit()
-                                .remove(PREF_AI_KEY_ENC)
-                                .remove(PREF_AI_BASE_URL)
-                                .apply();
-                        cachedModels = null;
-                        cachedModelsAt = 0L;
-                        cachedModelsBaseUrl = "";
-                    }
-                    JSONObject res = new JSONObject();
-                    res.put("ok", true);
-                    res.put("connected", false);
-                    return res.toString();
-                }
-
-                if ("PUT".equals(method) || "POST".equals(method)) {
-                    String baseUrl = normalizeBaseUrl(body.optString("baseUrl", ""));
-                    if (baseUrl == null) {
-                        return errorJson("Enter a valid https:// base URL.");
-                    }
-                    String incomingKey = body.optString("key", "").trim();
-                    String key;
-                    if (incomingKey.isEmpty()) {
-                        String storedUrl = prefs.getString(PREF_AI_BASE_URL, "");
-                        if (!sameOrigin(baseUrl, storedUrl)) {
-                            return errorJson("Re-enter your API key when changing the endpoint host.");
-                        }
-                        key = getAiKey();
-                    } else {
-                        key = incomingKey;
-                    }
-                    if (key == null || !isValidApiKey(key)) {
-                        return errorJson("Enter a valid API key.");
-                    }
-
-                    final long expectedKeyGen;
-                    synchronized (keyLock) {
-                        expectedKeyGen = keyGeneration;
-                    }
-
-                    String valErr = testOpenAiEndpoint(baseUrl, key);
-                    if (valErr != null) {
-                        return errorJson(valErr);
-                    }
-
-                    synchronized (keyLock) {
-                        if (keyGeneration != expectedKeyGen) {
-                            return errorJson("Model disconnect completed while checking the key.");
-                        }
-                        try {
-                            String encrypted = encryptKey(key);
-                            prefs.edit()
-                                    .putString(PREF_AI_KEY_ENC, encrypted)
-                                    .putString(PREF_AI_BASE_URL, baseUrl)
-                                    .apply();
-                            cachedModels = null;
-                            cachedModelsAt = 0L;
-                            cachedModelsBaseUrl = "";
-                        } catch (Exception keystoreError) {
-                            return errorJson("Could not securely store your API key on this device.");
-                        }
-                    }
-                    JSONObject res = new JSONObject();
-                    res.put("ok", true);
-                    res.put("connected", true);
-                    res.put("baseUrl", baseUrl);
-                    return res.toString();
-                }
-
-                return errorJson("Method " + method + " not supported for settings/ai");
+                return handleAiSettingsRoute(normalizedMethod, body);
             }
 
-            if ("assistant/models".equals(route) && "GET".equals(method)) {
-                return listModels().toString();
-            }
+            response = handleAssistantRoute(route, normalizedMethod, body, requestGen);
+            if (response != null) return response;
 
-            if ("assistant".equals(route) && "POST".equals(method)) {
-                final int syncAssistantGen = assistantGeneration.get();
-                if (!acquireAssistantBusy(requestGen, syncAssistantGen)) {
-                    if (closed || requestGen != bridgeGeneration.get()) {
-                        return errorJson("Request cancelled.");
-                    }
-                    return errorJson("A reply is already being generated.");
-                }
-                try {
-                    return assistant(body, text -> {}, requestGen, syncAssistantGen).toString();
-                } finally {
-                    releaseAssistantBusy(requestGen, syncAssistantGen);
-                }
-            }
-
-            if ("assistant/apply".equals(route) && "POST".equals(method)) {
-                String messageId = body.optString("messageId", "").trim();
-                if (messageId.isEmpty()) throw new Exception("Choose a plan to apply.");
-                JSONObject applyResult = dbHelper.applyProposal(messageId, body.optJSONArray("selectedIndices"));
-                JSONArray affectedTasks = applyResult.optJSONArray("affectedTaskIds");
-                if (affectedTasks != null) {
-                    for (int i = 0; i < affectedTasks.length(); i++) {
-                        syncTaskAlarm(affectedTasks.optString(i, ""));
-                    }
-                    applyResult.remove("affectedTaskIds");
-                }
-                dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
-                WidgetUpdater.refreshAll(context);
-                return applyResult.toString();
-            }
-
-            if (("assistant".equals(route) && "DELETE".equals(method)) ||
-                ("assistant/clear".equals(route) && ("POST".equals(method) || "DELETE".equals(method)))) {
-                return dbHelper.clearMessages().toString();
-            }
-
-            if ("automations".equals(route)) {
-                if ("GET".equals(method)) {
-                    return dbHelper.listAutomations().toString();
-                }
-                if ("POST".equals(method)) {
-                    JSONObject saved = dbHelper.saveAutomation(body);
-                    AlarmScheduler.AutomationRecord rec = AlarmScheduler.AutomationRecord.fromJson(saved);
-                    if (rec != null) {
-                        if (rec.enabled) {
-                            AlarmScheduler.scheduleAutomation(context, rec);
-                        } else {
-                            AlarmScheduler.cancelAutomation(context, rec.id);
-                        }
-                    }
-                    return saved.toString();
-                }
-            }
-            if (route.startsWith("automations/")) {
-                if (route.endsWith("/run") && "POST".equals(method)) {
-                    String id = route.substring("automations/".length(), route.length() - "/run".length()).trim();
-                    if (id.isEmpty()) return errorJson("Choose an automation to run.");
-                    AutomationReceiver.runNow(context, id);
-                    return new JSONObject().put("ok", true).toString();
-                }
-                String id = route.substring("automations/".length()).trim();
-                if ("DELETE".equals(method)) {
-                    if (id.isEmpty()) return errorJson("Choose an automation to delete.");
-                    AlarmScheduler.cancelAutomation(context, id);
-                    return dbHelper.deleteAutomation(id).toString();
-                }
-            }
-            if ("notifications/settings".equals(route)) {
-                if ("GET".equals(method)) {
-                    return NotificationHelper.getSettingsJson(context).toString();
-                }
-                if ("PATCH".equals(method) || "PUT".equals(method) || "POST".equals(method)) {
-                    boolean wasTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
-                    JSONObject updated = NotificationHelper.saveSettingsJson(context, body);
-                    boolean nowTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
-                    if (wasTaskEnabled != nowTaskEnabled) {
-                        dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
-                    }
-                    return updated.toString();
-                }
-            }
-
-            if ("task-tracker-links".equals(route) && "GET".equals(method)) {
-                return dbHelper.getTaskTrackerLinks().toString();
-            }
-            if ("task-tracker-links/replace".equals(route) && "POST".equals(method)) {
-                dbHelper.replaceTaskTrackerLinks(body.optJSONObject("links"));
-                return dbHelper.getTaskTrackerLinks().toString();
-            }
-            if ("task-tracker-links/merge".equals(route) && "POST".equals(method)) {
-                return dbHelper.mergeTaskTrackerLinks(body.optJSONObject("links")).toString();
-            }
-            if (route.startsWith("task-tracker-links/") && "PUT".equals(method)) {
-                String taskId = route.substring("task-tracker-links/".length()).trim();
-                if (taskId.isEmpty()) return errorJson("Choose a task.");
-                String metricId = body.isNull("metricId") ? "" : body.optString("metricId", "");
-                dbHelper.setTaskTrackerLink(taskId, metricId);
-                return dbHelper.getTaskTrackerLinks().toString();
-            }
-
-            if ("assistant/truncate".equals(route) && "POST".equals(method)) {
-                String messageId = body.optString("messageId", "").trim();
-                if (messageId.isEmpty()) throw new Exception("Choose a message to retry.");
-                return dbHelper.truncateMessagesFrom(messageId).toString();
-            }
+            response = handleAutomationsAndLinksRoute(route, normalizedMethod, body);
+            if (response != null) return response;
 
             return errorJson("Endpoint not found: " + route);
         } catch (CancelledByReloadException cancelled) {
@@ -1447,6 +1212,384 @@ public class AndroidBridge {
         } catch (Exception e) {
             return errorJson(sanitizeErrorMessage(e));
         }
+    }
+
+    private String handleCoreDataRoute(String route, String method, Uri uri, JSONObject body) throws Exception {
+        if ("workspace".equals(route) && "GET".equals(method)) {
+            return dbHelper.getWorkspaceData(hasGeminiKey(), hasAiKey(), getAiBaseUrl()).toString();
+        }
+        if ("search".equals(route) && "GET".equals(method)) {
+            String q = uri.getQueryParameter("q");
+            String scope = uri.getQueryParameter("scope");
+            int limit = parseQueryInt(uri.getQueryParameter("limit"), 40);
+            return dbHelper.searchWorkspaceFts(q, scope, limit).toString();
+        }
+        if ("tasks/archive".equals(route) && "GET".equals(method)) {
+            String before = uri.getQueryParameter("before");
+            int limit = parseQueryInt(uri.getQueryParameter("limit"), 50);
+            return dbHelper.listArchivedTasks(before, limit).toString();
+        }
+        if ("tasks".equals(route) && "POST".equals(method)) {
+            JSONObject created = dbHelper.createTask(body);
+            syncTaskAlarm(created.optString("id", ""));
+            WidgetUpdater.refreshAll(context);
+            return created.toString();
+        }
+        if (route.startsWith("tasks/")) {
+            return handleTaskItemRoute(route.substring("tasks/".length()), method, body);
+        }
+        if ("journal/page".equals(route) && "GET".equals(method)) {
+            String before = uri.getQueryParameter("before");
+            String beforeId = uri.getQueryParameter("beforeId");
+            int limit = parseQueryInt(uri.getQueryParameter("limit"), 30);
+            return dbHelper.listJournalPage(before, beforeId, limit).toString();
+        }
+        if ("journal".equals(route) && "POST".equals(method)) {
+            return dbHelper.createJournal(body).toString();
+        }
+        if (route.startsWith("journal/")) {
+            String id = route.substring("journal/".length());
+            if ("PATCH".equals(method)) return dbHelper.updateJournal(id, body).toString();
+            if ("DELETE".equals(method)) return dbHelper.deleteJournal(id).toString();
+        }
+        if ("profile".equals(route) && ("POST".equals(method) || "PATCH".equals(method))) {
+            String res = dbHelper.updateProfile(body).toString();
+            if (body.has("timezone")) {
+                dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
+                WidgetUpdater.refreshAll(context);
+            }
+            return res;
+        }
+        return null;
+    }
+
+    private String handleTaskItemRoute(String id, String method, JSONObject body) throws Exception {
+        if ("PATCH".equals(method)) {
+            String res = dbHelper.updateTask(id, body).toString();
+            syncTaskAlarm(id);
+            WidgetUpdater.refreshAll(context);
+            return res;
+        }
+        if ("DELETE".equals(method)) {
+            String res = dbHelper.deleteTask(id).toString();
+            AlarmScheduler.cancelTaskReminder(context, id);
+            NotificationHelper.cancelTaskNotification(context, id);
+            WidgetUpdater.refreshAll(context);
+            return res;
+        }
+        return null;
+    }
+
+    private String handleMetricsAndMemoriesRoute(String route, String method, Uri uri, JSONObject body) throws Exception {
+        if ("metrics".equals(route)) {
+            if ("GET".equals(method)) return dbHelper.listMetrics().toString();
+            if ("POST".equals(method)) {
+                String res = dbHelper.createMetric(body).toString();
+                WidgetUpdater.refreshAll(context);
+                return res;
+            }
+        }
+        if (route.startsWith("metrics/")) {
+            return handleMetricItemRoute(route.substring("metrics/".length()), method, body);
+        }
+        if ("metric-entries".equals(route)) {
+            return handleMetricEntriesCollectionRoute(method, uri, body);
+        }
+        if (route.startsWith("metric-entries/")) {
+            return handleMetricEntryItemRoute(route.substring("metric-entries/".length()), method, body);
+        }
+        if ("memories".equals(route)) {
+            if ("GET".equals(method)) return dbHelper.listMemories(false).toString();
+            if ("POST".equals(method)) return dbHelper.createMemory(body).toString();
+        }
+        if (route.startsWith("memories/")) {
+            String id = route.substring("memories/".length());
+            if ("GET".equals(method)) return dbHelper.getMemory(id).toString();
+            if ("PATCH".equals(method)) return dbHelper.updateMemory(id, body).toString();
+            if ("DELETE".equals(method)) return dbHelper.deleteMemory(id).toString();
+        }
+        return null;
+    }
+
+    private String handleMetricItemRoute(String id, String method, JSONObject body) throws Exception {
+        if ("PATCH".equals(method)) {
+            String res = dbHelper.updateMetric(id, body).toString();
+            WidgetUpdater.refreshAll(context);
+            return res;
+        }
+        if ("DELETE".equals(method)) {
+            String res = dbHelper.deleteMetric(id).toString();
+            WidgetUpdater.refreshAll(context);
+            return res;
+        }
+        return null;
+    }
+
+    private String handleMetricEntriesCollectionRoute(String method, Uri uri, JSONObject body) throws Exception {
+        if ("GET".equals(method)) {
+            String metricId = uri.getQueryParameter("metricId");
+            String daysParam = uri.getQueryParameter("days");
+            if (metricId != null || daysParam != null) {
+                int days = parseQueryInt(daysParam, 0);
+                return dbHelper.listMetricEntriesWindow(metricId, days).toString();
+            }
+            return dbHelper.listMetricEntries().toString();
+        }
+        if ("POST".equals(method)) {
+            String res = dbHelper.createMetricEntry(body).toString();
+            WidgetUpdater.refreshAll(context);
+            return res;
+        }
+        return null;
+    }
+
+    private String handleMetricEntryItemRoute(String id, String method, JSONObject body) throws Exception {
+        if ("PATCH".equals(method)) {
+            String res = dbHelper.updateMetricEntry(id, body).toString();
+            WidgetUpdater.refreshAll(context);
+            return res;
+        }
+        if ("DELETE".equals(method)) {
+            String res = dbHelper.deleteMetricEntry(id).toString();
+            WidgetUpdater.refreshAll(context);
+            return res;
+        }
+        return null;
+    }
+
+    private String handleGeminiSettingsRoute(String method, JSONObject body) throws Exception {
+        if ("DELETE".equals(method) || body.optBoolean("disconnect", false)) {
+            synchronized (keyLock) {
+                keyGeneration++;
+                prefs.edit()
+                        .remove(PREF_GEMINI_KEY_ENC)
+                        .remove(PREF_GEMINI_KEY)
+                        .apply();
+                cachedGeminiModels = null;
+                cachedGeminiModelsAt = 0L;
+            }
+            return new JSONObject().put("ok", true).put("connected", false).toString();
+        }
+        if (!"PUT".equals(method) && !"POST".equals(method)) {
+            return errorJson("Method " + method + " not supported for settings/gemini");
+        }
+        String key = body.optString("key", "").trim();
+        if (!isValidGeminiKey(key)) {
+            return errorJson(key.length() < 20
+                    ? "Please enter your full Gemini API key."
+                    : "Please enter a valid Gemini API key.");
+        }
+        final long expectedKeyGen;
+        synchronized (keyLock) {
+            expectedKeyGen = keyGeneration;
+        }
+        String valErr = testGeminiKey(key);
+        if (valErr != null) return errorJson(valErr);
+        synchronized (keyLock) {
+            if (keyGeneration != expectedKeyGen) {
+                return errorJson("Gemini disconnect completed while checking the key.");
+            }
+            try {
+                String encrypted = encryptKey(key);
+                prefs.edit()
+                        .putString(PREF_GEMINI_KEY_ENC, encrypted)
+                        .remove(PREF_GEMINI_KEY)
+                        .apply();
+                cachedGeminiModels = null;
+                cachedGeminiModelsAt = 0L;
+            } catch (Exception keystoreError) {
+                return errorJson("Could not securely store your Gemini API key on this device.");
+            }
+        }
+        return new JSONObject().put("ok", true).put("connected", true).toString();
+    }
+
+    private String handleAiSettingsRoute(String method, JSONObject body) throws Exception {
+        if ("DELETE".equals(method) || body.optBoolean("disconnect", false)) {
+            synchronized (keyLock) {
+                keyGeneration++;
+                prefs.edit()
+                        .remove(PREF_AI_KEY_ENC)
+                        .remove(PREF_AI_BASE_URL)
+                        .apply();
+                cachedModels = null;
+                cachedModelsAt = 0L;
+                cachedModelsBaseUrl = "";
+            }
+            return new JSONObject().put("ok", true).put("connected", false).toString();
+        }
+        if (!"PUT".equals(method) && !"POST".equals(method)) {
+            return errorJson("Method " + method + " not supported for settings/ai");
+        }
+        String baseUrl = normalizeBaseUrl(body.optString("baseUrl", ""));
+        if (baseUrl == null) return errorJson("Enter a valid https:// base URL.");
+        String key = resolveIncomingAiKey(body.optString("key", "").trim(), baseUrl);
+        if (key == null) return errorJson("Re-enter your API key when changing the endpoint host.");
+        if (!isValidApiKey(key)) return errorJson("Enter a valid API key.");
+
+        final long expectedKeyGen;
+        synchronized (keyLock) {
+            expectedKeyGen = keyGeneration;
+        }
+        String valErr = testOpenAiEndpoint(baseUrl, key);
+        if (valErr != null) return errorJson(valErr);
+
+        synchronized (keyLock) {
+            if (keyGeneration != expectedKeyGen) {
+                return errorJson("Model disconnect completed while checking the key.");
+            }
+            try {
+                String encrypted = encryptKey(key);
+                prefs.edit()
+                        .putString(PREF_AI_KEY_ENC, encrypted)
+                        .putString(PREF_AI_BASE_URL, baseUrl)
+                        .apply();
+                cachedModels = null;
+                cachedModelsAt = 0L;
+                cachedModelsBaseUrl = "";
+            } catch (Exception keystoreError) {
+                return errorJson("Could not securely store your API key on this device.");
+            }
+        }
+        return new JSONObject().put("ok", true).put("connected", true).put("baseUrl", baseUrl).toString();
+    }
+
+    private String resolveIncomingAiKey(String incomingKey, String baseUrl) {
+        if (!incomingKey.isEmpty()) return incomingKey;
+        String storedUrl = prefs.getString(PREF_AI_BASE_URL, "");
+        if (!sameOrigin(baseUrl, storedUrl)) return null;
+        String existing = getAiKey();
+        return existing == null ? "" : existing;
+    }
+
+    private String handleAssistantRoute(String route, String method, JSONObject body, int requestGen) throws Exception {
+        if ("assistant/models".equals(route) && "GET".equals(method)) {
+            return listModels().toString();
+        }
+        if ("assistant".equals(route) && "POST".equals(method)) {
+            final int syncAssistantGen = assistantGeneration.get();
+            if (!acquireAssistantBusy(requestGen, syncAssistantGen)) {
+                if (closed || requestGen != bridgeGeneration.get()) {
+                    return errorJson("Request cancelled.");
+                }
+                return errorJson("A reply is already being generated.");
+            }
+            try {
+                return assistant(body, text -> {}, requestGen, syncAssistantGen).toString();
+            } finally {
+                releaseAssistantBusy(requestGen, syncAssistantGen);
+            }
+        }
+        if ("assistant/apply".equals(route) && "POST".equals(method)) {
+            return handleAssistantApplyRoute(body);
+        }
+        if (("assistant".equals(route) && "DELETE".equals(method))
+                || ("assistant/clear".equals(route) && ("POST".equals(method) || "DELETE".equals(method)))) {
+            return dbHelper.clearMessages().toString();
+        }
+        if ("assistant/truncate".equals(route) && "POST".equals(method)) {
+            String messageId = body.optString("messageId", "").trim();
+            if (messageId.isEmpty()) throw new Exception("Choose a message to retry.");
+            return dbHelper.truncateMessagesFrom(messageId).toString();
+        }
+        return null;
+    }
+
+    private String handleAssistantApplyRoute(JSONObject body) throws Exception {
+        String messageId = body.optString("messageId", "").trim();
+        if (messageId.isEmpty()) throw new Exception("Choose a plan to apply.");
+        JSONObject applyResult = dbHelper.applyProposal(messageId, body.optJSONArray("selectedIndices"));
+        JSONArray affectedTasks = applyResult.optJSONArray("affectedTaskIds");
+        if (affectedTasks != null) {
+            for (int i = 0; i < affectedTasks.length(); i++) {
+                syncTaskAlarm(affectedTasks.optString(i, ""));
+            }
+            applyResult.remove("affectedTaskIds");
+        }
+        dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
+        WidgetUpdater.refreshAll(context);
+        return applyResult.toString();
+    }
+
+    private String handleAutomationsAndLinksRoute(String route, String method, JSONObject body) throws Exception {
+        if ("automations".equals(route)) {
+            if ("GET".equals(method)) return dbHelper.listAutomations().toString();
+            if ("POST".equals(method)) {
+                JSONObject saved = dbHelper.saveAutomation(body);
+                AlarmScheduler.AutomationRecord rec = AlarmScheduler.AutomationRecord.fromJson(saved);
+                if (rec != null) {
+                    if (rec.enabled) {
+                        AlarmScheduler.scheduleAutomation(context, rec);
+                    } else {
+                        AlarmScheduler.cancelAutomation(context, rec.id);
+                    }
+                }
+                return saved.toString();
+            }
+        }
+        if (route.startsWith("automations/")) {
+            return handleAutomationItemRoute(route, method);
+        }
+        if ("notifications/settings".equals(route)) {
+            return handleNotificationSettingsRoute(method, body);
+        }
+        if (route.startsWith("task-tracker-links")) {
+            return handleTaskTrackerLinksRoute(route, method, body);
+        }
+        return null;
+    }
+
+    private String handleAutomationItemRoute(String route, String method) throws Exception {
+        if (route.endsWith("/run") && "POST".equals(method)) {
+            String id = route.substring("automations/".length(), route.length() - "/run".length()).trim();
+            if (id.isEmpty()) return errorJson("Choose an automation to run.");
+            AutomationReceiver.runNow(context, id);
+            return new JSONObject().put("ok", true).toString();
+        }
+        String id = route.substring("automations/".length()).trim();
+        if ("DELETE".equals(method)) {
+            if (id.isEmpty()) return errorJson("Choose an automation to delete.");
+            AlarmScheduler.cancelAutomation(context, id);
+            return dbHelper.deleteAutomation(id).toString();
+        }
+        return null;
+    }
+
+    private String handleNotificationSettingsRoute(String method, JSONObject body) {
+        if ("GET".equals(method)) {
+            return NotificationHelper.getSettingsJson(context).toString();
+        }
+        if ("PATCH".equals(method) || "PUT".equals(method) || "POST".equals(method)) {
+            boolean wasTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
+            JSONObject updated = NotificationHelper.saveSettingsJson(context, body);
+            boolean nowTaskEnabled = NotificationHelper.isTaskRemindersEnabled(context);
+            if (wasTaskEnabled != nowTaskEnabled) {
+                dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
+            }
+            return updated.toString();
+        }
+        return null;
+    }
+
+    private String handleTaskTrackerLinksRoute(String route, String method, JSONObject body) throws Exception {
+        if ("task-tracker-links".equals(route) && "GET".equals(method)) {
+            return dbHelper.getTaskTrackerLinks().toString();
+        }
+        if ("task-tracker-links/replace".equals(route) && "POST".equals(method)) {
+            dbHelper.replaceTaskTrackerLinks(body.optJSONObject("links"));
+            return dbHelper.getTaskTrackerLinks().toString();
+        }
+        if ("task-tracker-links/merge".equals(route) && "POST".equals(method)) {
+            return dbHelper.mergeTaskTrackerLinks(body.optJSONObject("links")).toString();
+        }
+        if (route.startsWith("task-tracker-links/") && "PUT".equals(method)) {
+            String taskId = route.substring("task-tracker-links/".length()).trim();
+            if (taskId.isEmpty()) return errorJson("Choose a task.");
+            String metricId = body.isNull("metricId") ? "" : body.optString("metricId", "");
+            dbHelper.setTaskTrackerLink(taskId, metricId);
+            return dbHelper.getTaskTrackerLinks().toString();
+        }
+        return null;
     }
 
     private static int parseQueryInt(String value, int fallback) {
@@ -1772,40 +1915,7 @@ public class AndroidBridge {
             conn.setReadTimeout(10000);
             if (conn.getResponseCode() == 200) {
                 String bodyText = readBoundedBody(conn.getInputStream(), 2 * 1024 * 1024);
-                JSONArray rawModels = new JSONObject(bodyText).optJSONArray("models");
-                JSONArray filtered = new JSONArray();
-                if (rawModels != null) {
-                    for (int i = 0; i < rawModels.length(); i++) {
-                        JSONObject m = rawModels.optJSONObject(i);
-                        if (m == null) continue;
-                        String fullName = m.optString("name", "");
-                        String id = fullName.startsWith("models/") ? fullName.substring(7) : fullName;
-                        String lower = id.toLowerCase(Locale.US);
-                        String displayName = m.optString("displayName", "").trim();
-                        String description = m.optString("description", "").trim();
-                        if (!lower.startsWith("gemini-") && !lower.startsWith("gemma-")) continue;
-                        if (isExcludedGeminiModel(id, displayName, description)) continue;
-                        JSONArray methods = m.optJSONArray("supportedGenerationMethods");
-                        boolean supportsGenerate = false;
-                        boolean isSpecial = false;
-                        if (methods != null) {
-                            for (int j = 0; j < methods.length(); j++) {
-                                String methodName = methods.optString(j);
-                                if ("generateContent".equals(methodName)) supportsGenerate = true;
-                                if ("embedContent".equals(methodName) || "predict".equals(methodName)) isSpecial = true;
-                            }
-                        }
-                        if (!supportsGenerate || isSpecial) continue;
-                        filtered.put(new JSONObject()
-                            .put("id", id)
-                            .put("name", displayName.isEmpty() ? friendlyGeminiName(id) : displayName)
-                            .put("supportsImages", modelSupportsImages(id, description, null))
-                            .put("supportsThinking", modelSupportsThinking(id, description, null))
-                            .put("family", lower.startsWith("gemma-") ? "gemma" : "gemini")
-                            .put("provider", "gemini")
-                            .put("isDefault", CANDIDATE_MODELS[0].equals(id)));
-                    }
-                }
+                JSONArray filtered = parseGeminiModelList(new JSONObject(bodyText).optJSONArray("models"));
                 if (filtered.length() > 0) {
                     cachedGeminiModels = filtered;
                     cachedGeminiModelsAt = nowMs;
@@ -1817,6 +1927,49 @@ public class AndroidBridge {
             if (conn != null) conn.disconnect();
         }
         return fallbackGeminiModels();
+    }
+
+    private static JSONArray parseGeminiModelList(JSONArray rawModels) throws Exception {
+        JSONArray filtered = new JSONArray();
+        if (rawModels == null) return filtered;
+        for (int i = 0; i < rawModels.length(); i++) {
+            JSONObject entry = toGeminiModelEntry(rawModels.optJSONObject(i));
+            if (entry != null) filtered.put(entry);
+        }
+        return filtered;
+    }
+
+    private static JSONObject toGeminiModelEntry(JSONObject m) throws Exception {
+        if (m == null) return null;
+        String fullName = m.optString("name", "");
+        String id = fullName.startsWith("models/") ? fullName.substring(7) : fullName;
+        String lower = id.toLowerCase(Locale.US);
+        String displayName = m.optString("displayName", "").trim();
+        String description = m.optString("description", "").trim();
+        if ((!lower.startsWith("gemini-") && !lower.startsWith("gemma-"))
+                || isExcludedGeminiModel(id, displayName, description)
+                || !supportsGeminiChatGeneration(m.optJSONArray("supportedGenerationMethods"))) {
+            return null;
+        }
+        return new JSONObject()
+                .put("id", id)
+                .put("name", displayName.isEmpty() ? friendlyGeminiName(id) : displayName)
+                .put("supportsImages", modelSupportsImages(id, description, null))
+                .put("supportsThinking", modelSupportsThinking(id, description, null))
+                .put("family", lower.startsWith("gemma-") ? "gemma" : "gemini")
+                .put("provider", "gemini")
+                .put("isDefault", CANDIDATE_MODELS[0].equals(id));
+    }
+
+    private static boolean supportsGeminiChatGeneration(JSONArray methods) {
+        if (methods == null) return false;
+        boolean supportsGenerate = false;
+        for (int j = 0; j < methods.length(); j++) {
+            String methodName = methods.optString(j);
+            if ("embedContent".equals(methodName) || "predict".equals(methodName)) return false;
+            if ("generateContent".equals(methodName)) supportsGenerate = true;
+        }
+        return supportsGenerate;
     }
 
     private static JSONArray listOpenAiModels(String baseUrl, String key, StringBuilder errOut) throws Exception {
@@ -1835,41 +1988,7 @@ public class AndroidBridge {
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
                 String rawBody = readBoundedBody(conn.getInputStream(), 2 * 1024 * 1024).trim();
-                JSONArray rawModels = null;
-                if (rawBody.startsWith("[")) {
-                    rawModels = new JSONArray(rawBody);
-                } else if (rawBody.startsWith("{")) {
-                    JSONObject root = new JSONObject(rawBody);
-                    rawModels = root.optJSONArray("data");
-                    if (rawModels == null) rawModels = root.optJSONArray("models");
-                }
-                JSONArray filtered = new JSONArray();
-                if (rawModels != null) {
-                    for (int i = 0; i < rawModels.length(); i++) {
-                        JSONObject m = rawModels.optJSONObject(i);
-                        String id;
-                        String displayName = "";
-                        String description = "";
-                        if (m != null) {
-                            id = m.optString("id", "").trim();
-                            if (id.isEmpty()) id = m.optString("model", "").trim();
-                            displayName = m.optString("name", "").trim();
-                            description = m.optString("description", "").trim();
-                        } else {
-                            id = rawModels.optString(i, "").trim();
-                        }
-                        if (id.isEmpty()) continue;
-                        if (isExcludedNonChatModel(id, displayName, description)) continue;
-                        filtered.put(new JSONObject()
-                            .put("id", id)
-                            .put("name", displayName.isEmpty() ? id : displayName)
-                            .put("supportsImages", modelSupportsImages(id, description, m))
-                            .put("supportsThinking", modelSupportsThinking(id, description, m))
-                            .put("family", modelFamily(id))
-                            .put("provider", "openai")
-                            .put("isDefault", false));
-                    }
-                }
+                JSONArray filtered = parseOpenAiModelList(extractRawModelArray(rawBody));
                 if (filtered.length() > 0) {
                     cachedModels = filtered;
                     cachedModelsAt = nowMs;
@@ -1884,6 +2003,41 @@ public class AndroidBridge {
             if (conn != null) conn.disconnect();
         }
         return new JSONArray();
+    }
+
+    private static JSONArray extractRawModelArray(String rawBody) throws Exception {
+        if (rawBody.startsWith("[")) return new JSONArray(rawBody);
+        if (!rawBody.startsWith("{")) return null;
+        JSONObject root = new JSONObject(rawBody);
+        JSONArray rawModels = root.optJSONArray("data");
+        return rawModels != null ? rawModels : root.optJSONArray("models");
+    }
+
+    private static JSONArray parseOpenAiModelList(JSONArray rawModels) throws Exception {
+        JSONArray filtered = new JSONArray();
+        if (rawModels == null) return filtered;
+        for (int i = 0; i < rawModels.length(); i++) {
+            JSONObject entry = toOpenAiModelEntry(rawModels, i);
+            if (entry != null) filtered.put(entry);
+        }
+        return filtered;
+    }
+
+    private static JSONObject toOpenAiModelEntry(JSONArray rawModels, int index) throws Exception {
+        JSONObject m = rawModels.optJSONObject(index);
+        String id = m != null ? m.optString("id", "").trim() : rawModels.optString(index, "").trim();
+        if (m != null && id.isEmpty()) id = m.optString("model", "").trim();
+        String displayName = m != null ? m.optString("name", "").trim() : "";
+        String description = m != null ? m.optString("description", "").trim() : "";
+        if (id.isEmpty() || isExcludedNonChatModel(id, displayName, description)) return null;
+        return new JSONObject()
+                .put("id", id)
+                .put("name", displayName.isEmpty() ? id : displayName)
+                .put("supportsImages", modelSupportsImages(id, description, m))
+                .put("supportsThinking", modelSupportsThinking(id, description, m))
+                .put("family", modelFamily(id))
+                .put("provider", "openai")
+                .put("isDefault", false);
     }
 
     private static boolean shouldUseGemini(String requestedModel, boolean hasGemini, boolean hasOpenAi) {
@@ -2007,76 +2161,85 @@ public class AndroidBridge {
         compact.remove("history");
         compact.remove("open_tasks");
         compact.remove("metricEntryTotals");
-        // Deduplicate tasks vs task_buckets: keep compact recent_done + open task notes instead of duplicating all 100 tasks.
-        if (compact.has("task_buckets") && compact.has("tasks")) {
-            JSONArray tasks = compact.optJSONArray("tasks");
-            JSONArray recentDone = new JSONArray();
-            JSONObject taskNotes = new JSONObject();
-            if (tasks != null) {
-                for (int i = 0; i < tasks.length(); i++) {
-                    JSONObject t = tasks.optJSONObject(i);
-                    if (t == null) continue;
-                    boolean done = t.optBoolean("done", false) || t.optInt("done", 0) != 0;
-                    if (done) {
-                        if (recentDone.length() < 10) {
-                            JSONObject d = new JSONObject()
+        compactTasksIntoContext(compact);
+        compactMetricsIntoContext(compact);
+        trimMetricEntriesForPrompt(compact);
+        return compact;
+    }
+
+    private static void compactTasksIntoContext(JSONObject compact) throws Exception {
+        if (!compact.has("task_buckets") || !compact.has("tasks")) return;
+        JSONArray tasks = compact.optJSONArray("tasks");
+        JSONArray recentDone = new JSONArray();
+        JSONObject taskNotes = new JSONObject();
+        if (tasks != null) {
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject t = tasks.optJSONObject(i);
+                if (t == null) continue;
+                boolean done = t.optBoolean("done", false) || t.optInt("done", 0) != 0;
+                if (done) {
+                    if (recentDone.length() < 10) {
+                        recentDone.put(new JSONObject()
                                 .put("id", t.optString("id", ""))
                                 .put("title", t.optString("title", ""))
-                                .put("completed_date_local", t.isNull("completed_date_local") ? JSONObject.NULL : t.opt("completed_date_local"));
-                            recentDone.put(d);
-                        }
-                    } else {
-                        String notes = t.optString("notes", "").trim();
-                        String id = t.optString("id", "");
-                        if (!notes.isEmpty() && !id.isEmpty()) taskNotes.put(id, notes);
+                                .put("completed_date_local", t.isNull("completed_date_local") ? JSONObject.NULL : t.opt("completed_date_local")));
                     }
+                } else {
+                    String notes = t.optString("notes", "").trim();
+                    String id = t.optString("id", "");
+                    if (!notes.isEmpty() && !id.isEmpty()) taskNotes.put(id, notes);
                 }
             }
-            compact.remove("tasks");
-            if (recentDone.length() > 0) compact.put("recent_done", recentDone);
-            if (taskNotes.length() > 0) compact.put("open_task_notes", taskNotes);
         }
-        // Deduplicate metrics vs tracker_summaries: keep only extra fields (category/tags/notes) if present.
-        if (compact.has("tracker_summaries") && compact.has("metrics")) {
-            JSONArray metrics = compact.optJSONArray("metrics");
-            JSONObject extraMeta = new JSONObject();
-            if (metrics != null) {
-                for (int i = 0; i < metrics.length(); i++) {
-                    JSONObject m = metrics.optJSONObject(i);
-                    if (m == null) continue;
-                    String id = m.optString("id", "");
-                    String cat = m.optString("category", "").trim();
-                    String tags = m.optString("tags", "").trim();
-                    String notes = m.optString("notes", "").trim();
-                    if (!id.isEmpty() && (!cat.isEmpty() || !tags.isEmpty() || !notes.isEmpty())) {
-                        JSONObject extra = new JSONObject();
-                        if (!cat.isEmpty()) extra.put("category", cat);
-                        if (!tags.isEmpty()) extra.put("tags", tags);
-                        if (!notes.isEmpty()) extra.put("notes", notes);
-                        extraMeta.put(id, extra);
-                    }
-                }
+        compact.remove("tasks");
+        if (recentDone.length() > 0) compact.put("recent_done", recentDone);
+        if (taskNotes.length() > 0) compact.put("open_task_notes", taskNotes);
+    }
+
+    private static void compactMetricsIntoContext(JSONObject compact) throws Exception {
+        if (!compact.has("tracker_summaries") || !compact.has("metrics")) return;
+        JSONArray metrics = compact.optJSONArray("metrics");
+        JSONObject extraMeta = new JSONObject();
+        if (metrics != null) {
+            for (int i = 0; i < metrics.length(); i++) {
+                JSONObject m = metrics.optJSONObject(i);
+                if (m == null) continue;
+                String id = m.optString("id", "");
+                if (id.isEmpty()) continue;
+                JSONObject extra = buildTrackerExtraMetadata(m);
+                if (extra.length() > 0) extraMeta.put(id, extra);
             }
-            compact.remove("metrics");
-            if (extraMeta.length() > 0) compact.put("tracker_metadata", extraMeta);
         }
-        // Cap raw metricEntries sent to the model (newest 8 per metric, 60 total) since tracker_summaries already has exact sums.
+        compact.remove("metrics");
+        if (extraMeta.length() > 0) compact.put("tracker_metadata", extraMeta);
+    }
+
+    private static JSONObject buildTrackerExtraMetadata(JSONObject m) throws Exception {
+        JSONObject extra = new JSONObject();
+        String cat = m.optString("category", "").trim();
+        String tags = m.optString("tags", "").trim();
+        String notes = m.optString("notes", "").trim();
+        if (!cat.isEmpty()) extra.put("category", cat);
+        if (!tags.isEmpty()) extra.put("tags", tags);
+        if (!notes.isEmpty()) extra.put("notes", notes);
+        return extra;
+    }
+
+    private static void trimMetricEntriesForPrompt(JSONObject compact) throws Exception {
         JSONArray entries = compact.optJSONArray("metricEntries");
-        if (entries != null && entries.length() > 60) {
-            JSONArray trimmed = new JSONArray();
-            java.util.HashMap<String, Integer> perMetric = new java.util.HashMap<>();
-            for (int i = 0; i < entries.length() && trimmed.length() < 60; i++) {
-                JSONObject e = entries.optJSONObject(i);
-                if (e == null) continue;
-                String mid = e.optString("metric_id", "");
-                int count = perMetric.containsKey(mid) ? perMetric.get(mid) : 0;
-                if (count >= 8) continue;
-                perMetric.put(mid, count + 1);
-                trimmed.put(e);
-            }
-            compact.put("metricEntries", trimmed);
+        if (entries == null || entries.length() <= 60) return;
+        JSONArray trimmed = new JSONArray();
+        java.util.HashMap<String, Integer> perMetric = new java.util.HashMap<>();
+        for (int i = 0; i < entries.length() && trimmed.length() < 60; i++) {
+            JSONObject e = entries.optJSONObject(i);
+            if (e == null) continue;
+            String mid = e.optString("metric_id", "");
+            int count = perMetric.containsKey(mid) ? perMetric.get(mid) : 0;
+            if (count >= 8) continue;
+            perMetric.put(mid, count + 1);
+            trimmed.put(e);
         }
-        return compact;
+        compact.put("metricEntries", trimmed);
     }
 
     private static String formatHistoryTurn(JSONObject h, boolean isAssistant, String timezone) {
@@ -2179,60 +2342,73 @@ public class AndroidBridge {
 
         JSONArray messages = new JSONArray();
         messages.put(new JSONObject().put("role", "system").put("content", STATIC_SYSTEM_PROMPT));
+        String lastRole = appendOpenAiHistory(messages, history, timezone);
+        String finalUserTurn = buildUserTurnWithContext(userPrompt, promptContext);
+        appendOpenAiUserTurn(messages, lastRole, finalUserTurn, images);
+
+        JSONObject payload = new JSONObject()
+                .put("model", model)
+                .put("messages", messages)
+                .put("temperature", 0.35)
+                .put("max_tokens", thinkingEnabled ? 12000 : 6144)
+                .put("stream", true);
+        applyOpenAiThinkingConfig(payload, baseUrl, model, thinkingEnabled);
+        return payload;
+    }
+
+    private static String appendOpenAiHistory(JSONArray messages, JSONArray history, String timezone) throws Exception {
         String lastRole = null;
-        if (history != null) {
-            for (int i = 0; i < history.length(); i++) {
-                JSONObject h = history.optJSONObject(i);
-                if (h == null) continue;
-                boolean isAssistant = "assistant".equals(h.optString("role"));
-                String role = isAssistant ? "assistant" : "user";
-                String text = formatHistoryTurn(h, isAssistant, timezone);
-                if (text.isEmpty()) continue;
-                if ("user".equals(lastRole) && "user".equals(role) || "assistant".equals(lastRole) && "assistant".equals(role)) {
-                    JSONObject prev = messages.getJSONObject(messages.length() - 1);
-                    prev.put("content", prev.getString("content") + "\n\n" + text);
-                } else {
-                    messages.put(new JSONObject().put("role", role).put("content", text));
-                    lastRole = role;
-                }
+        if (history == null) return null;
+        for (int i = 0; i < history.length(); i++) {
+            JSONObject h = history.optJSONObject(i);
+            if (h == null) continue;
+            boolean isAssistant = "assistant".equals(h.optString("role"));
+            String role = isAssistant ? "assistant" : "user";
+            String text = formatHistoryTurn(h, isAssistant, timezone);
+            if (text.isEmpty()) continue;
+            if (role.equals(lastRole)) {
+                JSONObject prev = messages.getJSONObject(messages.length() - 1);
+                prev.put("content", prev.getString("content") + "\n\n" + text);
+            } else {
+                messages.put(new JSONObject().put("role", role).put("content", text));
+                lastRole = role;
             }
         }
-        String finalUserTurn = buildUserTurnWithContext(userPrompt, promptContext);
+        return lastRole;
+    }
+
+    private static void appendOpenAiUserTurn(JSONArray messages, String lastRole, String finalUserTurn, JSONArray images) throws Exception {
+        boolean mergePrevUser = "user".equals(lastRole) && messages.length() > 0;
         if (images != null && images.length() > 0) {
-            String combinedText = finalUserTurn;
-            boolean mergePrevUser = "user".equals(lastRole) && messages.length() > 0;
-            if (mergePrevUser) {
-                JSONObject prev = messages.getJSONObject(messages.length() - 1);
-                combinedText = prev.getString("content") + "\n\n" + finalUserTurn;
-            }
-            JSONArray parts = new JSONArray();
-            parts.put(new JSONObject().put("type", "text").put("text", combinedText));
-            for (int i = 0; i < images.length(); i++) {
-                JSONObject img = images.getJSONObject(i);
-                String dataUrl = "data:" + img.getString("mimeType") + ";base64," + img.getString("data");
-                parts.put(new JSONObject().put("type", "image_url")
-                    .put("image_url", new JSONObject().put("url", dataUrl)));
-            }
+            String combinedText = mergePrevUser
+                    ? messages.getJSONObject(messages.length() - 1).getString("content") + "\n\n" + finalUserTurn
+                    : finalUserTurn;
+            JSONArray parts = buildOpenAiImageParts(combinedText, images);
             if (mergePrevUser) {
                 messages.getJSONObject(messages.length() - 1).put("content", parts);
             } else {
                 messages.put(new JSONObject().put("role", "user").put("content", parts));
             }
-        } else if ("user".equals(lastRole)) {
+            return;
+        }
+        if (mergePrevUser) {
             JSONObject prev = messages.getJSONObject(messages.length() - 1);
             prev.put("content", prev.getString("content") + "\n\n" + finalUserTurn);
         } else {
             messages.put(new JSONObject().put("role", "user").put("content", finalUserTurn));
         }
+    }
 
-        JSONObject payload = new JSONObject()
-            .put("model", model)
-            .put("messages", messages)
-            .put("temperature", 0.35)
-            .put("max_tokens", thinkingEnabled ? 12000 : 6144)
-            .put("stream", true);
-        applyOpenAiThinkingConfig(payload, baseUrl, model, thinkingEnabled);
-        return payload;
+    private static JSONArray buildOpenAiImageParts(String combinedText, JSONArray images) throws Exception {
+        JSONArray parts = new JSONArray();
+        parts.put(new JSONObject().put("type", "text").put("text", combinedText));
+        for (int i = 0; i < images.length(); i++) {
+            JSONObject img = images.getJSONObject(i);
+            String dataUrl = "data:" + img.getString("mimeType") + ";base64," + img.getString("data");
+            parts.put(new JSONObject().put("type", "image_url")
+                    .put("image_url", new JSONObject().put("url", dataUrl)));
+        }
+        return parts;
     }
 
     // Provider-aware OpenAI-compatible thinking parameters so strict endpoints (api.openai.com, OpenRouter)
@@ -2361,84 +2537,25 @@ public class AndroidBridge {
             AtomicReference<HttpURLConnection> activeConnRef,
             CancelCheck cancelCheck) throws Exception {
         JSONObject baseRoot = assistantRequest(userPrompt, contextObj);
-        if (images != null && images.length() > 0) {
-            JSONArray contents = baseRoot.getJSONArray("contents");
-            JSONObject lastMsg = contents.getJSONObject(contents.length() - 1);
-            JSONArray parts = lastMsg.getJSONArray("parts");
-            for (int i = 0; i < images.length(); i++) {
-                JSONObject img = images.getJSONObject(i);
-                parts.put(new JSONObject().put("inlineData", new JSONObject()
-                    .put("mimeType", img.getString("mimeType"))
-                    .put("data", img.getString("data"))));
-            }
-        }
+        attachGeminiImages(baseRoot, images);
 
         boolean isAuto = requestedModel == null || requestedModel.isEmpty() || "auto".equalsIgnoreCase(requestedModel);
-        String[] modelsToTry;
-        if (isAuto) {
-            modelsToTry = CANDIDATE_MODELS;
-        } else {
-            java.util.LinkedHashSet<String> dedup = new java.util.LinkedHashSet<>();
-            dedup.add(requestedModel);
-            for (String candidate : CANDIDATE_MODELS) {
-                dedup.add(candidate);
-            }
-            modelsToTry = dedup.toArray(new String[0]);
-        }
-        int start = isAuto ? preferredModelIndex : 0;
-        if (start < 0 || start >= modelsToTry.length) start = 0;
+        String[] modelsToTry = resolveGeminiModelsToTry(requestedModel, isAuto);
+        int start = (isAuto && preferredModelIndex >= 0 && preferredModelIndex < modelsToTry.length) ? preferredModelIndex : 0;
         String lastError = null;
         String responseTimezone = contextObj.optString("timezone", TimeZone.getDefault().getID());
 
         for (int offset = 0; offset < modelsToTry.length; offset++) {
             int modelIdx = (start + offset) % modelsToTry.length;
             String model = modelsToTry[modelIdx];
-            JSONObject requestRoot = new JSONObject(baseRoot.toString());
-            if (model.toLowerCase(Locale.US).startsWith("gemma-")) {
-                JSONObject sys = requestRoot.optJSONObject("systemInstruction");
-                String sysText = sys != null ? sys.getJSONArray("parts").getJSONObject(0).optString("text", "") : "";
-                requestRoot.remove("systemInstruction");
-                JSONArray contents = requestRoot.getJSONArray("contents");
-                if (contents.length() > 0 && !sysText.isEmpty()) {
-                    JSONObject first = contents.getJSONObject(0);
-                    JSONArray firstParts = first.getJSONArray("parts");
-                    String existing = firstParts.getJSONObject(0).optString("text", "");
-                    firstParts.getJSONObject(0).put("text", sysText + "\n\nUSER MESSAGE:\n" + existing);
-                }
-                JSONObject gc = requestRoot.optJSONObject("generationConfig");
-                if (gc != null) gc.remove("responseMimeType");
-            } else if (model.toLowerCase(Locale.US).startsWith("gemini-")) {
-                JSONObject gc = requestRoot.optJSONObject("generationConfig");
-                if (gc != null) {
-                    gc.put("thinkingConfig", geminiThinkingConfig(model, thinkingEnabled));
-                }
-            }
-            byte[] postBytes = requestRoot.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] postBytes = prepareGeminiModelRequest(baseRoot, model, thinkingEnabled).toString().getBytes(StandardCharsets.UTF_8);
             HttpURLConnection conn = null;
             StreamWatchdog watchdog = null;
             try {
-                if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
-                long remainingMs = deadlineAt - android.os.SystemClock.elapsedRealtime();
-                if (remainingMs <= 0) throw new java.net.SocketTimeoutException();
-                int initialWait = (int) Math.min(Math.min(remainingMs, AI_STALL_TIMEOUT_MS), Integer.MAX_VALUE);
-
-                if (model == null || !model.matches("^[a-zA-Z0-9._-]{1,100}$")) {
-                    throw new IllegalArgumentException("Invalid Gemini model identifier.");
-                }
-                URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + android.net.Uri.encode(model) + ":streamGenerateContent?alt=sse");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(false);
-                if (activeConnRef != null) activeConnRef.set(conn);
-                if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
+                int initialWait = computeInitialWaitMs(deadlineAt, cancelCheck);
+                conn = openGeminiStreamConnection(model, key, initialWait, activeConnRef, cancelCheck);
                 watchdog = new StreamWatchdog(scheduler, conn, deadlineAt);
                 watchdog.start();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("Accept", "text/event-stream");
-                conn.setRequestProperty("x-goog-api-key", key);
-                conn.setConnectTimeout(Math.min(15000, initialWait));
-                conn.setReadTimeout(initialWait);
-                conn.setDoOutput(true);
                 try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
                 int statusCode = conn.getResponseCode();
                 if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
@@ -2451,12 +2568,7 @@ public class AndroidBridge {
                     throw new Exception(lastError);
                 }
                 if (statusCode != 200) throw new Exception(model + " -> " + GeminiFailure.read(statusCode, conn.getErrorStream(), key).message);
-                final StreamWatchdog activeWatchdog = watchdog;
-                ChunkListener watchedListener = new ChunkListener() {
-                    public void accept(String text) { activeWatchdog.markData(); listener.accept(text); }
-                    public void thinking(String text) { activeWatchdog.markData(); listener.thinking(text); }
-                    public void progress() { activeWatchdog.touch(); listener.progress(); }
-                };
+                ChunkListener watchedListener = wrapWatchedListener(watchdog, listener);
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     JSONObject result = readGeminiReply(reader, watchedListener, responseTimezone, cancelCheck);
                     if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
@@ -2467,35 +2579,138 @@ public class AndroidBridge {
             } catch (CancelledByReloadException cancelled) {
                 throw cancelled;
             } catch (IOException networkError) {
-                if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
-                boolean timedOut = networkError instanceof java.net.SocketTimeoutException
-                        || (watchdog != null && watchdog.didTimeout())
-                        || android.os.SystemClock.elapsedRealtime() >= deadlineAt;
-                if (timedOut) {
-                    boolean canFailover = (watchdog == null || !watchdog.hasSeenData())
-                            && offset < modelsToTry.length - 1
-                            && android.os.SystemClock.elapsedRealtime() < deadlineAt;
-                    if (canFailover) {
-                        lastError = model + " -> stalled waiting for first chunk";
-                        if (isAuto) preferredModelIndex = (modelIdx + 1) % CANDIDATE_MODELS.length;
-                        continue;
-                    }
-                    if (android.os.SystemClock.elapsedRealtime() >= deadlineAt) {
-                        throw new Exception("Gemini exceeded the 5-minute active stream limit. Your message is still here and no changes were applied. Please try again.");
-                    }
-                    throw new Exception("Gemini stopped responding for 45 seconds. Your message is still here and no changes were applied. Please try again.");
+                if (handleStreamIoError("Gemini", networkError, watchdog, deadlineAt, offset < modelsToTry.length - 1, cancelCheck)) {
+                    lastError = model + " -> stalled waiting for first chunk";
+                    if (isAuto) preferredModelIndex = (modelIdx + 1) % CANDIDATE_MODELS.length;
+                    continue;
                 }
-                throw new Exception("The connection to Gemini was interrupted. Your message is still here; please try again.");
             } finally {
-                if (watchdog != null) watchdog.stop();
-                if (conn != null) {
-                    if (activeConnRef != null) activeConnRef.compareAndSet(conn, null);
-                    conn.disconnect();
-                }
+                cleanupStreamConnection(watchdog, conn, activeConnRef);
             }
         }
         preferredModelIndex = 0;
         throw new Exception(lastError != null ? lastError : "No Gemini model responded.");
+    }
+
+    private static void attachGeminiImages(JSONObject baseRoot, JSONArray images) throws Exception {
+        if (images == null || images.length() == 0) return;
+        JSONArray contents = baseRoot.getJSONArray("contents");
+        JSONArray parts = contents.getJSONObject(contents.length() - 1).getJSONArray("parts");
+        for (int i = 0; i < images.length(); i++) {
+            JSONObject img = images.getJSONObject(i);
+            parts.put(new JSONObject().put("inlineData", new JSONObject()
+                    .put("mimeType", img.getString("mimeType"))
+                    .put("data", img.getString("data"))));
+        }
+    }
+
+    private static String[] resolveGeminiModelsToTry(String requestedModel, boolean isAuto) {
+        if (isAuto) return CANDIDATE_MODELS;
+        java.util.LinkedHashSet<String> dedup = new java.util.LinkedHashSet<>();
+        dedup.add(requestedModel);
+        for (String candidate : CANDIDATE_MODELS) dedup.add(candidate);
+        return dedup.toArray(new String[0]);
+    }
+
+    private static JSONObject prepareGeminiModelRequest(JSONObject baseRoot, String model, boolean thinkingEnabled) throws Exception {
+        JSONObject requestRoot = new JSONObject(baseRoot.toString());
+        String lowerModel = model == null ? "" : model.toLowerCase(Locale.US);
+        if (lowerModel.startsWith("gemma-")) {
+            JSONObject sys = requestRoot.optJSONObject("systemInstruction");
+            String sysText = sys != null ? sys.getJSONArray("parts").getJSONObject(0).optString("text", "") : "";
+            requestRoot.remove("systemInstruction");
+            JSONArray contents = requestRoot.getJSONArray("contents");
+            if (contents.length() > 0 && !sysText.isEmpty()) {
+                JSONArray firstParts = contents.getJSONObject(0).getJSONArray("parts");
+                String existing = firstParts.getJSONObject(0).optString("text", "");
+                firstParts.getJSONObject(0).put("text", sysText + "\n\nUSER MESSAGE:\n" + existing);
+            }
+            JSONObject gc = requestRoot.optJSONObject("generationConfig");
+            if (gc != null) gc.remove("responseMimeType");
+        } else if (lowerModel.startsWith("gemini-")) {
+            JSONObject gc = requestRoot.optJSONObject("generationConfig");
+            if (gc != null) gc.put("thinkingConfig", geminiThinkingConfig(model, thinkingEnabled));
+        }
+        return requestRoot;
+    }
+
+    private static int computeInitialWaitMs(long deadlineAt, CancelCheck cancelCheck) throws Exception {
+        if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
+        long remainingMs = deadlineAt - android.os.SystemClock.elapsedRealtime();
+        if (remainingMs <= 0) throw new java.net.SocketTimeoutException();
+        return (int) Math.min(Math.min(remainingMs, AI_STALL_TIMEOUT_MS), Integer.MAX_VALUE);
+    }
+
+    private static HttpURLConnection openGeminiStreamConnection(
+            String model,
+            String key,
+            int initialWait,
+            AtomicReference<HttpURLConnection> activeConnRef,
+            CancelCheck cancelCheck) throws Exception {
+        if (model == null || !model.matches("^[a-zA-Z0-9._-]{1,100}$")) {
+            throw new IllegalArgumentException("Invalid Gemini model identifier.");
+        }
+        URL url = new URL("https://generativelanguage.googleapis.com/v1beta/models/" + android.net.Uri.encode(model) + ":streamGenerateContent?alt=sse");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setInstanceFollowRedirects(false);
+        if (activeConnRef != null) activeConnRef.set(conn);
+        if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Accept", "text/event-stream");
+        conn.setRequestProperty("x-goog-api-key", key);
+        conn.setConnectTimeout(Math.min(15000, initialWait));
+        conn.setReadTimeout(initialWait);
+        conn.setDoOutput(true);
+        return conn;
+    }
+
+    private static ChunkListener wrapWatchedListener(StreamWatchdog activeWatchdog, ChunkListener listener) {
+        return new ChunkListener() {
+            public void accept(String text) {
+                activeWatchdog.markData();
+                listener.accept(text);
+            }
+            public void thinking(String text) {
+                activeWatchdog.markData();
+                listener.thinking(text);
+            }
+            public void progress() {
+                activeWatchdog.touch();
+                listener.progress();
+            }
+        };
+    }
+
+    private static boolean handleStreamIoError(
+            String providerLabel,
+            IOException networkError,
+            StreamWatchdog watchdog,
+            long deadlineAt,
+            boolean hasMoreModels,
+            CancelCheck cancelCheck) throws Exception {
+        if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean timedOut = networkError instanceof java.net.SocketTimeoutException
+                || (watchdog != null && watchdog.didTimeout())
+                || now >= deadlineAt;
+        if (!timedOut) {
+            throw new Exception("The connection to " + providerLabel + " was interrupted. Your message is still here; please try again.");
+        }
+        boolean canFailover = (watchdog == null || !watchdog.hasSeenData()) && hasMoreModels && now < deadlineAt;
+        if (canFailover) return true;
+        if (now >= deadlineAt) {
+            throw new Exception(providerLabel + " exceeded the 5-minute active stream limit. Your message is still here and no changes were applied. Please try again.");
+        }
+        throw new Exception(providerLabel + " stopped responding for 45 seconds. Your message is still here and no changes were applied. Please try again.");
+    }
+
+    private static void cleanupStreamConnection(StreamWatchdog watchdog, HttpURLConnection conn, AtomicReference<HttpURLConnection> activeConnRef) {
+        if (watchdog != null) watchdog.stop();
+        if (conn != null) {
+            if (activeConnRef != null) activeConnRef.compareAndSet(conn, null);
+            conn.disconnect();
+        }
     }
 
     static JSONObject readGeminiReply(BufferedReader reader, ChunkListener listener) throws Exception {
@@ -2581,19 +2796,18 @@ public class AndroidBridge {
             }
             if (c == '"') {
                 inString = true;
-                out.append(c);
+            } else if (c == ',' && isTrailingCommaBeforeClosing(input, i)) {
                 continue;
-            }
-            if (c == ',') {
-                int j = i + 1;
-                while (j < input.length() && Character.isWhitespace(input.charAt(j))) j++;
-                if (j < input.length() && (input.charAt(j) == '}' || input.charAt(j) == ']')) {
-                    continue;
-                }
             }
             out.append(c);
         }
         return out.toString();
+    }
+
+    private static boolean isTrailingCommaBeforeClosing(String input, int commaIndex) {
+        int j = commaIndex + 1;
+        while (j < input.length() && Character.isWhitespace(input.charAt(j))) j++;
+        return j < input.length() && (input.charAt(j) == '}' || input.charAt(j) == ']');
     }
 
     private static JSONObject parseXmlToolCalls(String text, String timezone) throws Exception {
@@ -2609,31 +2823,8 @@ public class AndroidBridge {
         JSONArray actions = new JSONArray();
         while (m.find()) {
             String inner = m.group(1) == null ? "" : m.group(1).trim();
-            if (inner.isEmpty()) continue;
-            if (inner.startsWith("{") && inner.endsWith("}")) {
-                try {
-                    actions.put(new JSONObject(stripTrailingJsonCommas(inner)));
-                } catch (Exception invalid) {
-                    android.util.Log.w("DaydeskAI", "Malformed JSON inside <tool_call>: " + invalid.getMessage(), invalid);
-                    throw new Exception(AssistantValidation.INVALID_PLAN, invalid);
-                }
-                continue;
-            }
-            int firstArg = inner.toLowerCase(Locale.US).indexOf("<arg_key>");
-            String toolType = (firstArg >= 0 ? inner.substring(0, firstArg) : inner).trim();
-            JSONObject act = new JSONObject();
-            if (!toolType.isEmpty()) act.put("type", toolType);
-            java.util.regex.Matcher am = argPat.matcher(inner);
-            while (am.find()) {
-                String k = am.group(1) == null ? "" : am.group(1).trim();
-                String v = am.group(2) == null ? "" : am.group(2).trim();
-                if (k.isEmpty()) continue;
-                if ("null".equalsIgnoreCase(v)) act.put(k, JSONObject.NULL);
-                else if ("true".equalsIgnoreCase(v)) act.put(k, true);
-                else if ("false".equalsIgnoreCase(v)) act.put(k, false);
-                else act.put(k, v);
-            }
-            if (act.length() > 0) actions.put(act);
+            JSONObject act = parseSingleXmlToolCall(inner, argPat);
+            if (act != null) actions.put(act);
         }
         if (actions.length() == 0) return null;
         String replyText = callPat.matcher(text).replaceAll("").trim();
@@ -2642,6 +2833,36 @@ public class AndroidBridge {
                 .put("actions", actions)
                 .put("recall", new JSONArray());
         return AssistantValidation.result(obj, timezone);
+    }
+
+    private static JSONObject parseSingleXmlToolCall(String inner, java.util.regex.Pattern argPat) throws Exception {
+        if (inner.isEmpty()) return null;
+        if (inner.startsWith("{") && inner.endsWith("}")) {
+            try {
+                return new JSONObject(stripTrailingJsonCommas(inner));
+            } catch (Exception invalid) {
+                android.util.Log.w("DaydeskAI", "Malformed JSON inside <tool_call>: " + invalid.getMessage(), invalid);
+                throw new Exception(AssistantValidation.INVALID_PLAN, invalid);
+            }
+        }
+        int firstArg = inner.toLowerCase(Locale.US).indexOf("<arg_key>");
+        String toolType = (firstArg >= 0 ? inner.substring(0, firstArg) : inner).trim();
+        JSONObject act = new JSONObject();
+        if (!toolType.isEmpty()) act.put("type", toolType);
+        java.util.regex.Matcher am = argPat.matcher(inner);
+        while (am.find()) {
+            String k = am.group(1) == null ? "" : am.group(1).trim();
+            String v = am.group(2) == null ? "" : am.group(2).trim();
+            if (!k.isEmpty()) act.put(k, parseXmlArgValue(v));
+        }
+        return act.length() > 0 ? act : null;
+    }
+
+    private static Object parseXmlArgValue(String v) {
+        if ("null".equalsIgnoreCase(v)) return JSONObject.NULL;
+        if ("true".equalsIgnoreCase(v)) return true;
+        if ("false".equalsIgnoreCase(v)) return false;
+        return v;
     }
 
     private static JSONObject parseModelJson(String rawText, String timezone) throws Exception {
@@ -2766,39 +2987,18 @@ public class AndroidBridge {
         String responseTimezone = contextObj.optString("timezone", TimeZone.getDefault().getID());
         for (int idx = 0; idx < modelsToTry.length; idx++) {
             String model = modelsToTry[idx];
-            JSONObject requestRoot = openAiRequest(baseUrl, model, userPrompt, contextObj, images, thinkingEnabled);
-            byte[] postBytes = requestRoot.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] postBytes = openAiRequest(baseUrl, model, userPrompt, contextObj, images, thinkingEnabled)
+                    .toString().getBytes(StandardCharsets.UTF_8);
             HttpURLConnection conn = null;
             StreamWatchdog watchdog = null;
             try {
-                if (cancelCheck.isCancelled()) {
-                    throw new CancelledByReloadException();
-                }
-                long remainingMs = deadlineAt - android.os.SystemClock.elapsedRealtime();
-                if (remainingMs <= 0) throw new java.net.SocketTimeoutException();
-                int initialWait = (int) Math.min(Math.min(remainingMs, AI_STALL_TIMEOUT_MS), Integer.MAX_VALUE);
-
-                URL url = new URL(baseUrl + "/chat/completions");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setInstanceFollowRedirects(false);
-                if (activeConnRef != null) activeConnRef.set(conn);
-                if (cancelCheck.isCancelled()) {
-                    throw new CancelledByReloadException();
-                }
+                int initialWait = computeInitialWaitMs(deadlineAt, cancelCheck);
+                conn = openOpenAiStreamConnection(baseUrl, key, initialWait, activeConnRef, cancelCheck);
                 watchdog = new StreamWatchdog(scheduler, conn, deadlineAt);
                 watchdog.start();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("Accept", "text/event-stream");
-                conn.setRequestProperty("Authorization", "Bearer " + key);
-                conn.setConnectTimeout(Math.min(15000, initialWait));
-                conn.setReadTimeout(initialWait);
-                conn.setDoOutput(true);
                 try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
                 int statusCode = conn.getResponseCode();
-                if (cancelCheck.isCancelled()) {
-                    throw new CancelledByReloadException();
-                }
+                if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
                 if ((statusCode == 429 || statusCode == 503) && idx < modelsToTry.length - 1) {
                     GeminiFailure.read(statusCode, conn.getErrorStream(), key);
                     continue;
@@ -2806,51 +3006,45 @@ public class AndroidBridge {
                 if (statusCode != 200) {
                     throw new Exception(model + " -> " + GeminiFailure.read(statusCode, conn.getErrorStream(), key).message);
                 }
-                final StreamWatchdog activeWatchdog = watchdog;
-                ChunkListener watchedListener = new ChunkListener() {
-                    public void accept(String text) { activeWatchdog.markData(); listener.accept(text); }
-                    public void thinking(String text) { activeWatchdog.markData(); listener.thinking(text); }
-                    public void progress() { activeWatchdog.touch(); listener.progress(); }
-                };
+                ChunkListener watchedListener = wrapWatchedListener(watchdog, listener);
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
                     JSONObject result = readOpenAiReply(reader, watchedListener, responseTimezone, cancelCheck);
-                    if (cancelCheck.isCancelled()) {
-                        throw new CancelledByReloadException();
-                    }
+                    if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
                     AssistantTime.preserveRequestedTaskTime(result.getJSONArray("actions"), userPrompt, contextObj.getString("timezone"));
                     return result;
                 }
             } catch (CancelledByReloadException cancelled) {
                 throw cancelled;
             } catch (IOException networkError) {
-                if (cancelCheck.isCancelled()) {
-                    throw new CancelledByReloadException();
+                if (handleStreamIoError("The model", networkError, watchdog, deadlineAt, idx < modelsToTry.length - 1, cancelCheck)) {
+                    continue;
                 }
-                boolean timedOut = networkError instanceof java.net.SocketTimeoutException
-                        || (watchdog != null && watchdog.didTimeout())
-                        || android.os.SystemClock.elapsedRealtime() >= deadlineAt;
-                if (timedOut) {
-                    boolean canFailover = (watchdog == null || !watchdog.hasSeenData())
-                            && idx < modelsToTry.length - 1
-                            && android.os.SystemClock.elapsedRealtime() < deadlineAt;
-                    if (canFailover) {
-                        continue;
-                    }
-                    if (android.os.SystemClock.elapsedRealtime() >= deadlineAt) {
-                        throw new Exception("The model exceeded the 5-minute active stream limit. Your message is still here and no changes were applied. Please try again.");
-                    }
-                    throw new Exception("The model stopped responding for 45 seconds. Your message is still here and no changes were applied. Please try again.");
-                }
-                throw new Exception("The connection to the model was interrupted. Your message is still here; please try again.");
             } finally {
-                if (watchdog != null) watchdog.stop();
-                if (conn != null) {
-                    if (activeConnRef != null) activeConnRef.compareAndSet(conn, null);
-                    conn.disconnect();
-                }
+                cleanupStreamConnection(watchdog, conn, activeConnRef);
             }
         }
         throw new Exception("All OpenAI-compatible models failed. Please try again.");
+    }
+
+    private static HttpURLConnection openOpenAiStreamConnection(
+            String baseUrl,
+            String key,
+            int initialWait,
+            AtomicReference<HttpURLConnection> activeConnRef,
+            CancelCheck cancelCheck) throws Exception {
+        URL url = new URL(baseUrl + "/chat/completions");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setInstanceFollowRedirects(false);
+        if (activeConnRef != null) activeConnRef.set(conn);
+        if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Accept", "text/event-stream");
+        conn.setRequestProperty("Authorization", "Bearer " + key);
+        conn.setConnectTimeout(Math.min(15000, initialWait));
+        conn.setReadTimeout(initialWait);
+        conn.setDoOutput(true);
+        return conn;
     }
 
     static JSONObject readOpenAiReply(BufferedReader reader, ChunkListener listener) throws Exception {
@@ -2869,40 +3063,32 @@ public class AndroidBridge {
         void push(String text, StringBuilder raw, ChunkListener listener) throws Exception {
             if (text == null || text.isEmpty()) return;
             pending.append(text);
-            while (pending.length() > 0) {
-                String buf = pending.toString();
-                if (!inThink) {
-                    int open = buf.indexOf("<think>");
-                    if (open >= 0) {
-                        if (open > 0) emitContent(buf.substring(0, open), raw, listener);
-                        pending.delete(0, open + 7);
-                        inThink = true;
-                        continue;
-                    }
-                    int hold = partialTagSuffixLength(buf, "<think>");
-                    int safeLen = buf.length() - hold;
-                    if (safeLen > 0) {
-                        emitContent(buf.substring(0, safeLen), raw, listener);
-                        pending.delete(0, safeLen);
-                    }
-                    return;
-                } else {
-                    int close = buf.indexOf("</think>");
-                    if (close >= 0) {
-                        if (close > 0) listener.thinking(buf.substring(0, close));
-                        pending.delete(0, close + 8);
-                        inThink = false;
-                        continue;
-                    }
-                    int hold = partialTagSuffixLength(buf, "</think>");
-                    int safeLen = buf.length() - hold;
-                    if (safeLen > 0) {
-                        listener.thinking(buf.substring(0, safeLen));
-                        pending.delete(0, safeLen);
-                    }
-                    return;
-                }
+            while (pending.length() > 0 && advancePendingTag(raw, listener)) {
+                // continue consuming tags
             }
+        }
+
+        private boolean advancePendingTag(StringBuilder raw, ChunkListener listener) throws Exception {
+            String buf = pending.toString();
+            String tag = inThink ? "</think>" : "<think>";
+            int tagIdx = buf.indexOf(tag);
+            if (tagIdx >= 0) {
+                if (tagIdx > 0) emitSegment(buf.substring(0, tagIdx), raw, listener);
+                pending.delete(0, tagIdx + tag.length());
+                inThink = !inThink;
+                return true;
+            }
+            int safeLen = buf.length() - partialTagSuffixLength(buf, tag);
+            if (safeLen > 0) {
+                emitSegment(buf.substring(0, safeLen), raw, listener);
+                pending.delete(0, safeLen);
+            }
+            return false;
+        }
+
+        private void emitSegment(String segment, StringBuilder raw, ChunkListener listener) throws Exception {
+            if (inThink) listener.thinking(segment);
+            else emitContent(segment, raw, listener);
         }
 
         void flush(StringBuilder raw, ChunkListener listener) throws Exception {

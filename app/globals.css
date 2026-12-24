@@ -92,6 +92,9 @@ a {
 }
 button {
   cursor: pointer;
+  transition: background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
 button:disabled {
   cursor: not-allowed;
@@ -101,12 +104,7 @@ a {
   color: inherit;
   text-decoration: none;
 }
-button {
-  transition:
-    background 0.15s,
-    color 0.15s,
-    border-color 0.15s;
-}
+
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -241,6 +239,8 @@ select {
 }
 .tag-nav {
   margin-top: 38px;
+  overflow-y: auto;
+  min-height: 70px;
 }
 .tag-nav p {
   font-size: var(--text-meta);
@@ -332,7 +332,7 @@ select {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 2px;
 }
 .assistant-toggle {
   display: none;
@@ -344,11 +344,14 @@ select {
   color: #53638d;
   font-size: var(--text-meta);
   background: white;
+  min-width: 44px;
+  min-height: 44px;
 }
 .main-content {
   max-width: 1120px;
   margin: 0 auto;
   padding: 45px 42px 24px;
+  padding-top: 38px;
 }
 .button {
   min-height: 39px;
@@ -406,7 +409,7 @@ select {
   margin-bottom: 15px;
 }
 .section-title h2 {
-  font-size: 0.9rem;
+  font-size: var(--text-section);
   font-weight: 600;
   letter-spacing: -0.15px;
 }
@@ -438,7 +441,7 @@ select {
 }
 .task-group h3 {
   padding: 22px 1px 8px;
-  font-size: var(--text-micro);
+  font-size: var(--text-meta);
   letter-spacing: 0.65px;
   color: #929aaa;
   text-transform: uppercase;
@@ -492,10 +495,11 @@ select {
   flex: 1;
   min-width: 0;
   padding: 10px 7px;
+  padding-left: 2px;
 }
 .task-title {
-  font-size: var(--text-body);
-  color: #485060;
+  font-size: var(--text-section);
+  color: #414c60;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -508,7 +512,7 @@ select {
   color: #8796b6;
 }
 .is-done .task-title {
-  color: #9aa2ae;
+  color: var(--text-muted);
 }
 .is-done .task-title > span {
   text-decoration: line-through;
@@ -519,15 +523,15 @@ select {
   align-items: center;
   flex-wrap: wrap;
   margin-top: 6px;
-  font-size: var(--text-micro);
-  color: #9aa2af;
+  font-size: var(--text-body);
+  color: #687994;
 }
 .tag {
   background: #eff2f8;
-  color: #74819b;
+  color: #60718e;
   border-radius: 4px;
   padding: 1px 6px;
-  font-size: var(--text-micro);
+  font-size: var(--text-meta);
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
@@ -537,7 +541,7 @@ select {
   margin-right: 3px;
 }
 .task-meta .overdue {
-  color: #b3746b;
+  color: #a05249;
 }
 .note-preview {
   max-width: 270px;
@@ -549,8 +553,8 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: var(--radius-sm);
   color: #8b96a7;
 }
@@ -559,6 +563,7 @@ select {
 }
 .row-edit {
   opacity: 0;
+  min-width: 44px !important;
 }
 .task-row:hover .row-edit,
 .task-row:focus-within .row-edit {
@@ -685,7 +690,7 @@ select {
 }
 .assistant-heading > .icon-button {
   margin-left: auto;
-  min-width: 30px;
+  min-width: 44px;
 }
 .assistant-content {
   flex: 1;
@@ -698,7 +703,7 @@ select {
 }
 .assistant-intro {
   margin: auto 0;
-  padding-bottom: 70px;
+  padding-bottom: 35px;
 }
 .sparkle-well {
   display: grid;
@@ -734,7 +739,7 @@ select {
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 12px 11px;
+  padding: 12px 10px;
   border: 1px solid #e7eaf1;
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
@@ -742,6 +747,7 @@ select {
   font-size: var(--text-micro);
   color: #79869f;
   min-height: 43px;
+  line-height: 1.55;
 }
 .prompt-options button:hover {
   border-color: #bec9ed;
@@ -776,7 +782,7 @@ select {
   padding: 0;
 }
 .assistant-compose textarea::placeholder {
-  color: #a0a9ba;
+  color: #77849a;
 }
 .assistant-compose form > div {
   display: flex;
@@ -785,8 +791,9 @@ select {
   gap: 8px;
 }
 .assistant-compose form > div > span {
-  font-size: var(--text-micro);
+  font-size: var(--text-meta);
   color: #a9b2c0;
+  letter-spacing: 0;
 }
 .send-button {
   background: #6780cc;
@@ -796,6 +803,8 @@ select {
   border-radius: var(--radius-sm);
   display: grid;
   place-items: center;
+  min-width: 44px;
+  min-height: 44px;
 }
 .send-button:disabled {
   background: #e9edf7;
@@ -992,6 +1001,7 @@ select {
   gap: 8px !important;
   max-height: 90dvh;
   overflow-y: auto;
+  z-index: calc(var(--z-toast) + 1) !important;
 }
 .product-dialog [data-slot="dialog-title"] {
   font-family: var(--font-display);
@@ -1003,18 +1013,18 @@ select {
   color: #394760;
 }
 .product-dialog [data-slot="dialog-description"] {
-  font-size: var(--text-meta);
-  color: #8a97ad;
+  font-size: var(--text-body);
+  color: #6c7e98;
   margin-bottom: 15px;
   line-height: 1.6;
 }
 .product-dialog [data-slot="dialog-close"] {
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
-  top: 12px;
-  right: 12px;
+  top: 3px;
+  right: 3px;
 }
 .product-dialog.wide-dialog {
   max-width: 570px !important;
@@ -1085,7 +1095,7 @@ select {
   border: 1px solid #f1d6d3;
   border-radius: var(--radius-sm);
   padding: 10px 12px;
-  color: #a6635d;
+  color: #9e4339;
   font-size: var(--text-meta);
   line-height: 1.6;
   margin: 7px 0;
@@ -1106,8 +1116,8 @@ select {
   color: #5d6d8d;
 }
 .gemini-settings > div:first-child p {
-  font-size: var(--text-micro);
-  color: #97a2b6;
+  font-size: var(--text-meta);
+  color: #6c7e98;
   margin-top: 2px;
 }
 .gemini-settings > p {
@@ -1190,6 +1200,7 @@ select {
   border-bottom: 1px solid var(--border);
   font-size: var(--text-body);
   color: #6b7d9d;
+  overflow-wrap: anywhere;
 }
 .search-results small {
   display: block;
@@ -1388,9 +1399,7 @@ select {
   .onboarding-note button {
     font-size: var(--text-micro);
   }
-  .assistant-intro {
-    padding-bottom: 35px;
-  }
+  
 }
 @media (max-width: 760px) {
   .workspace,
@@ -1427,9 +1436,7 @@ select {
   .mobile-settings {
     display: inline-flex;
   }
-  .topbar-actions {
-    gap: 5px;
-  }
+  
   .topbar-actions .icon-button {
     width: 36px;
     min-height: 40px;
@@ -1437,7 +1444,6 @@ select {
   .assistant-toggle {
     border: 0;
     background: #edf1fc;
-    min-height: 35px;
     padding: 8px;
     color: #6a82c1;
   }
@@ -1514,9 +1520,7 @@ select {
   .section-title {
     margin-bottom: 11px;
   }
-  .section-title h2 {
-    font-size: var(--text-body);
-  }
+  
   .section-title > span {
     font-size: var(--text-micro);
   }
@@ -1549,11 +1553,8 @@ select {
   .task-body {
     padding: 12px 6px;
   }
-  .task-title {
-    font-size: var(--text-body);
-  }
+  
   .task-meta {
-    font-size: var(--text-micro);
     gap: 7px;
   }
   .task-meta .tag {
@@ -1564,7 +1565,6 @@ select {
     width: 13px;
   }
   .row-edit {
-    min-width: 27px;
     min-height: 44px;
     color: #b2bdcf;
   }
@@ -1655,9 +1655,7 @@ select {
     height: 66px;
     padding: 0 20px;
   }
-  .assistant-heading strong {
-    font-size: var(--text-body);
-  }
+  
   .assistant-heading div > span {
     font-size: var(--text-micro);
   }
@@ -1673,7 +1671,6 @@ select {
     max-width: 420px;
     width: 100%;
     align-self: center;
-    padding-bottom: 20px;
   }
   .assistant-intro h2 {
     font-size: 2.2rem;
@@ -1683,7 +1680,6 @@ select {
   }
   .prompt-options button {
     font-size: var(--text-body);
-    padding: 15px;
     min-height: 48px;
   }
   .assistant-compose {
@@ -1693,16 +1689,12 @@ select {
     font-size: var(--text-section);
     min-height: 60px;
   }
-  .assistant-compose form > div > span {
-    font-size: var(--text-micro);
-  }
+  
   .send-button {
     width: 36px;
     height: 36px;
   }
-  .assistant-footnote {
-    font-size: var(--text-micro);
-  }
+  
   .connect-notice {
     font-size: var(--text-meta);
     min-height: 44px;
@@ -1718,9 +1710,7 @@ select {
   .product-dialog [data-slot="dialog-title"] {
     font-size: 1.85rem;
   }
-  .product-dialog [data-slot="dialog-description"] {
-    font-size: var(--text-meta);
-  }
+  
   .editor-form input,
   .editor-form textarea,
   .editor-form select,
@@ -1777,10 +1767,7 @@ select {
 .workspace > section[aria-label^="Notifications"] {
   display: contents;
 }
-.task-title {
-  font-size: var(--text-section);
-  color: #414c60;
-}
+
 .page-heading p,
 .empty-state p,
 .assistant-intro > p,
@@ -1789,17 +1776,7 @@ select {
   font-size: var(--text-body);
   color: #66758e;
 }
-.section-title h2 {
-  font-size: var(--text-section);
-}
-.task-meta {
-  font-size: var(--text-body);
-  color: #687994;
-}
-.tag {
-  font-size: var(--text-meta);
-  color: #60718e;
-}
+
 .nav-label,
 .eyebrow,
 .focus-top,
@@ -1839,12 +1816,7 @@ select {
   font-size: var(--text-meta);
   color: #71809b;
 }
-.assistant-compose textarea {
-  color: #4e5c76;
-}
-.assistant-compose textarea::placeholder {
-  color: #77849a;
-}
+
 .assistant-heading strong,
 .plan-card strong,
 .profile-button strong,
@@ -1860,73 +1832,41 @@ select {
 .filter-tabs button > span {
   font-size: var(--text-meta);
 }
-.assistant-intro {
-  padding-bottom: 35px;
-}
-.prompt-options button {
-  padding: 12px 10px;
-  line-height: 1.55;
-}
-.main-content {
-  padding-top: 38px;
-}
-.assistant-footnote {
-  font-size: var(--text-micro);
-}
+
 .private-label {
   font-size: var(--text-meta);
   color: #7a879d;
 }
-.sidebar-search {
-  font-size: var(--text-body);
-}
+
 .headspace-note {
   color: #6e7b92;
 }
-.task-meta .overdue {
-  color: #a05249;
-}
+
 .focus-main p {
   max-width: 240px;
 }
-.form-error {
-  color: #9e4339;
-}
-.task-group h3 {
-  font-size: var(--text-meta);
-}
+
 .task-row .icon-button,
 .check-target {
   min-width: 44px;
   min-height: 44px;
 }
-.task-body {
-  padding-left: 2px;
-}
+
 .quick-add-hint {
   font-size: var(--text-meta);
   color: #72819a;
 }
 .task-meta .tag {
   font-size: var(--text-meta);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
-.product-dialog [data-slot="dialog-description"] {
-  font-size: var(--text-body);
-  color: #6c7e98;
-}
-.gemini-settings > div:first-child p {
-  font-size: var(--text-meta);
-  color: #6c7e98;
-}
+
 .mobile-nav > button {
   font-size: var(--text-meta);
+  color: #687a99;
 }
-.assistant-toggle {
-  min-width: 40px;
-}
-.assistant-heading > .icon-button {
-  min-width: 40px;
-}
+
 .onboarding-note small {
   color: #6c7997;
 }
@@ -1937,9 +1877,7 @@ select {
   .task-meta {
     font-size: var(--text-body);
   }
-  .task-title {
-    font-size: var(--text-section);
-  }
+  
   .task-row .row-edit {
     min-width: 30px;
   }
@@ -1999,67 +1937,20 @@ select {
   outline: none;
   border-color: var(--border-muted);
 }
-.product-dialog [data-slot="dialog-close"] {
-  width: 44px;
-  height: 44px;
-  top: 3px;
-  right: 3px;
-}
-.send-button {
-  min-width: 44px;
-  min-height: 44px;
-}
-.icon-button {
-  min-width: 44px;
-  min-height: 44px;
-}
-.assistant-toggle {
-  min-width: 44px;
-  min-height: 44px;
-}
-.row-edit {
-  min-width: 44px !important;
-}
-.mobile-nav > button {
-  color: #687a99;
-}
-.assistant-heading > .icon-button {
-  min-width: 44px;
-}
-.assistant-compose form > div > span {
-  font-size: var(--text-meta);
-  letter-spacing: 0;
-}
+
 .filter-tabs button {
   min-height: 44px;
 }
-.task-meta .tag {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.search-results > button {
-  overflow-wrap: anywhere;
-}
-.sidebar-search kbd {
-  font-size: var(--text-micro);
-}
+
 .topbar-actions .icon-button {
   min-width: 44px;
   min-height: 44px;
 }
-.topbar-actions {
-  gap: 2px;
-}
+
 .gemini-settings .connection-badge {
   font-size: var(--text-meta);
 }
-.tag-nav {
-  overflow-y: auto;
-  min-height: 70px;
-}
-.assistant-heading strong {
-  font-size: var(--text-body);
-}
+
 @media (max-width: 760px) {
   .topbar {
     padding: 0 15px;
@@ -2117,21 +2008,14 @@ select {
   align-items: center;
   gap: 12px;
 }
-.product-dialog {
-  z-index: calc(var(--z-toast) + 1) !important;
-}
+
 [data-slot="dialog-overlay"] {
   z-index: var(--z-toast) !important;
   background: var(--overlay-bg, rgba(20, 21, 24, 0.36)) !important;
   -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
 }
-.task-title {
-  font-size: var(--text-section);
-}
-.is-done .task-title {
-  color: var(--text-muted);
-}
+
 .reminder-info {
   font-size: var(--text-body);
   color: var(--text-muted);

@@ -161,6 +161,37 @@ function entryLocalDay(entry: MetricEntry, tz: string): string {
   return trackerDay(entry.end_at || entry.recorded_at, tz);
 }
 
+function aggregateDayItems(aggregation: Metric["aggregation"], items: MetricEntry[]): number {
+  if (aggregation === "average") {
+    return items.reduce((sum, item) => sum + item.value, 0) / items.length;
+  }
+  if (aggregation === "count") return items.length;
+  if (aggregation === "max") {
+    let maxVal = items[0].value;
+    for (let i = 1; i < items.length; i++) {
+      if (items[i].value > maxVal) maxVal = items[i].value;
+    }
+    return maxVal;
+  }
+  if (aggregation === "latest") {
+    let best = items[0];
+    let bestTs = Date.parse(best.end_at || best.recorded_at) || 0;
+    for (let i = 1; i < items.length; i++) {
+      const ts = Date.parse(items[i].end_at || items[i].recorded_at) || 0;
+      if (ts >= bestTs) {
+        bestTs = ts;
+        best = items[i];
+      }
+    }
+    return best.value;
+  }
+  if (aggregation === "percentage") {
+    const positives = items.filter((item) => item.value > 0).length;
+    return (positives / items.length) * 100;
+  }
+  return items.reduce((sum, item) => sum + item.value, 0);
+}
+
 function dailyValuesByDay(
   metric: Metric,
   entries: MetricEntry[],
@@ -179,40 +210,7 @@ function dailyValuesByDay(
   }
   const result = new Map<string, number>();
   for (const [d, items] of buckets.entries()) {
-    if (!items.length) continue;
-    if (metric.aggregation === "average") {
-      result.set(
-        d,
-        items.reduce((sum, item) => sum + item.value, 0) / items.length,
-      );
-    } else if (metric.aggregation === "count") {
-      result.set(d, items.length);
-    } else if (metric.aggregation === "max") {
-      let maxVal = items[0].value;
-      for (let i = 1; i < items.length; i++) {
-        if (items[i].value > maxVal) maxVal = items[i].value;
-      }
-      result.set(d, maxVal);
-    } else if (metric.aggregation === "latest") {
-      let best = items[0];
-      let bestTs = Date.parse(best.end_at || best.recorded_at) || 0;
-      for (let i = 1; i < items.length; i++) {
-        const ts = Date.parse(items[i].end_at || items[i].recorded_at) || 0;
-        if (ts >= bestTs) {
-          bestTs = ts;
-          best = items[i];
-        }
-      }
-      result.set(d, best.value);
-    } else if (metric.aggregation === "percentage") {
-      const positives = items.filter((item) => item.value > 0).length;
-      result.set(d, (positives / items.length) * 100);
-    } else {
-      result.set(
-        d,
-        items.reduce((sum, item) => sum + item.value, 0),
-      );
-    }
+    if (items.length) result.set(d, aggregateDayItems(metric.aggregation, items));
   }
   return result;
 }
@@ -247,6 +245,78 @@ function avg(values: number[]): number {
   return values.reduce((a, b) => a + b, 0) / values.length;
 }
 
+type CorrelationCandidate = { score: number; text: string; id: string };
+
+function findBestTaskCorrelation(
+  metrics: Metric[],
+  metricMaps: Map<string, Map<string, number>>,
+  taskMap: Map<string, number>,
+  days: string[],
+): CorrelationCandidate | null {
+  if (taskMap.size < 3) return null;
+  let best: CorrelationCandidate | null = null;
+  for (const m of metrics) {
+    const mMap = metricMaps.get(m.id);
+    if (!mMap) continue;
+    const overlap = days.filter((d) => mMap.has(d));
+    if (overlap.length < 3) continue;
+    const med = median(overlap.map((d) => mMap.get(d)!));
+    const highDays = overlap.filter((d) => mMap.get(d)! > med);
+    const lowDays = overlap.filter((d) => mMap.get(d)! <= med);
+    if (!highDays.length || !lowDays.length) continue;
+
+    const highAvg = avg(highDays.map((d) => taskMap.get(d) || 0));
+    const lowAvg = avg(lowDays.map((d) => taskMap.get(d) || 0));
+    const diff = highAvg - lowAvg;
+    if (Math.abs(diff) < 0.75) continue;
+
+    const score = Math.abs(diff) * overlap.length;
+    const unit = metricUnit(m);
+    const thresholdText =
+      m.type === "yes_no"
+        ? `days with ${m.title}`
+        : `days with higher ${m.title} (> ${fmtNum(med)}${unit ? ` ${unit}` : ""})`;
+    const text =
+      diff > 0
+        ? `On ${thresholdText}, you averaged ${fmtNum(highAvg)} tasks done vs ${fmtNum(lowAvg)} (${overlap.length}d)`
+        : `On ${thresholdText}, you averaged fewer tasks done (${fmtNum(highAvg)} vs ${fmtNum(lowAvg)}, ${overlap.length}d)`;
+    if (!best || score > best.score) {
+      best = { id: `corr-task-${m.id}`, score, text };
+    }
+  }
+  return best;
+}
+
+function evaluateMetricPairCorrelation(
+  a: Metric,
+  b: Metric,
+  mapA: Map<string, number>,
+  mapB: Map<string, number>,
+  days: string[],
+): CorrelationCandidate | null {
+  const overlap = days.filter((d) => mapA.has(d) && mapB.has(d));
+  if (overlap.length < 3) return null;
+  const medA = median(overlap.map((d) => mapA.get(d)!));
+  const highDays = overlap.filter((d) => mapA.get(d)! > medA);
+  const lowDays = overlap.filter((d) => mapA.get(d)! <= medA);
+  if (!highDays.length || !lowDays.length) return null;
+
+  const highB = avg(highDays.map((d) => mapB.get(d)!));
+  const lowB = avg(lowDays.map((d) => mapB.get(d)!));
+  const base = Math.max(Math.abs(highB), Math.abs(lowB), 1e-6);
+  const relDiff = (highB - lowB) / base;
+  if (Math.abs(relDiff) < 0.2) return null;
+
+  const unitB = metricUnit(b);
+  const unitSuffix = unitB ? ` ${unitB}` : "";
+  const labelA = a.type === "yes_no" ? `${a.title} days` : `higher ${a.title} days`;
+  return {
+    id: `corr-${a.id}-${b.id}`,
+    score: Math.abs(relDiff) * overlap.length,
+    text: `On ${labelA}, ${b.title} averaged ${fmtNum(highB)}${unitSuffix} vs ${fmtNum(lowB)}${unitSuffix} (${overlap.length}d)`,
+  };
+}
+
 function findBestCorrelationInsight(
   metrics: Metric[],
   entriesByMetric: Map<string, MetricEntry[]>,
@@ -263,101 +333,79 @@ function findBestCorrelationInsight(
   }
   if (!metricMaps.size) return null;
 
-  const taskMap = taskCompletionsByDay(tasks, days, tz);
-
-  // 1) Try metric -> task completion correlation when >= 3 overlapping days exist
-  let bestTaskCandidate: { score: number; text: string; id: string } | null =
-    null;
-  if (taskMap.size >= 3) {
-    for (const m of metrics) {
-      const mMap = metricMaps.get(m.id);
-      if (!mMap) continue;
-      const overlap = days.filter((d) => mMap.has(d));
-      if (overlap.length < 3) continue;
-      const values = overlap.map((d) => mMap.get(d)!);
-      const med = median(values);
-      const highDays = overlap.filter((d) => mMap.get(d)! > med);
-      const lowDays = overlap.filter((d) => mMap.get(d)! <= med);
-      if (!highDays.length || !lowDays.length) continue;
-
-      const highAvg = avg(highDays.map((d) => taskMap.get(d) || 0));
-      const lowAvg = avg(lowDays.map((d) => taskMap.get(d) || 0));
-      const diff = highAvg - lowAvg;
-      if (Math.abs(diff) < 0.75) continue;
-
-      const score = Math.abs(diff) * overlap.length;
-      const unit = metricUnit(m);
-      const thresholdText =
-        m.type === "yes_no"
-          ? `days with ${m.title}`
-          : `days with higher ${m.title} (> ${fmtNum(med)}${unit ? ` ${unit}` : ""})`;
-      const text =
-        diff > 0
-          ? `On ${thresholdText}, you averaged ${fmtNum(highAvg)} tasks done vs ${fmtNum(lowAvg)} (${overlap.length}d)`
-          : `On ${thresholdText}, you averaged fewer tasks done (${fmtNum(highAvg)} vs ${fmtNum(lowAvg)}, ${overlap.length}d)`;
-      if (!bestTaskCandidate || score > bestTaskCandidate.score) {
-        bestTaskCandidate = { id: `corr-task-${m.id}`, score, text };
-      }
-    }
+  const taskCandidate = findBestTaskCorrelation(
+    metrics,
+    metricMaps,
+    taskCompletionsByDay(tasks, days, tz),
+    days,
+  );
+  if (taskCandidate) {
+    return { id: taskCandidate.id, tone: "correlation", text: taskCandidate.text };
   }
 
-  // 2) Try metric A -> metric B correlation when >= 3 overlapping days exist
-  let bestMetricCandidate: { score: number; text: string; id: string } | null =
-    null;
+  let bestMetric: CorrelationCandidate | null = null;
   for (let i = 0; i < metrics.length; i++) {
+    const mapA = metricMaps.get(metrics[i].id);
+    if (!mapA) continue;
     for (let j = 0; j < metrics.length; j++) {
       if (i === j) continue;
-      const a = metrics[i];
-      const b = metrics[j];
-      const mapA = metricMaps.get(a.id);
-      const mapB = metricMaps.get(b.id);
-      if (!mapA || !mapB) continue;
-      const overlap = days.filter((d) => mapA.has(d) && mapB.has(d));
-      if (overlap.length < 3) continue;
-      const valuesA = overlap.map((d) => mapA.get(d)!);
-      const medA = median(valuesA);
-      const highDays = overlap.filter((d) => mapA.get(d)! > medA);
-      const lowDays = overlap.filter((d) => mapA.get(d)! <= medA);
-      if (!highDays.length || !lowDays.length) continue;
-
-      const highB = avg(highDays.map((d) => mapB.get(d)!));
-      const lowB = avg(lowDays.map((d) => mapB.get(d)!));
-      const base = Math.max(Math.abs(highB), Math.abs(lowB), 1e-6);
-      const relDiff = (highB - lowB) / base;
-      if (Math.abs(relDiff) < 0.2) continue;
-
-      const score = Math.abs(relDiff) * overlap.length;
-      const unitB = metricUnit(b);
-      const labelA =
-        a.type === "yes_no"
-          ? `${a.title} days`
-          : `higher ${a.title} days`;
-      const text = `On ${labelA}, ${b.title} averaged ${fmtNum(highB)}${unitB ? ` ${unitB}` : ""} vs ${fmtNum(lowB)}${unitB ? ` ${unitB}` : ""} (${overlap.length}d)`;
-      if (!bestMetricCandidate || score > bestMetricCandidate.score) {
-        bestMetricCandidate = {
-          id: `corr-${a.id}-${b.id}`,
-          score,
-          text,
-        };
+      const mapB = metricMaps.get(metrics[j].id);
+      if (!mapB) continue;
+      const candidate = evaluateMetricPairCorrelation(metrics[i], metrics[j], mapA, mapB, days);
+      if (candidate && (!bestMetric || candidate.score > bestMetric.score)) {
+        bestMetric = candidate;
       }
     }
   }
+  return bestMetric ? { id: bestMetric.id, tone: "correlation", text: bestMetric.text } : null;
+}
 
-  if (bestTaskCandidate) {
+function buildDailyProgressCandidate(
+  m: Metric,
+  s: ReturnType<typeof metricStats>,
+): { priority: number; insight: TrackerInsight } | null {
+  if (m.frequency !== "daily" || m.goal === null || m.goal <= 0) return null;
+  const unit = metricUnit(m);
+  const unitSuffix = unit ? ` ${unit}` : "";
+  if (m.type === "yes_no") {
+    if (s.count > 0 && s.goalMet) {
+      return {
+        priority: 2,
+        insight: { id: `progress-${m.id}`, tone: "progress", text: `${m.title} · completed today` },
+      };
+    }
+    return null;
+  }
+  const currentVal = s.value ?? 0;
+  if (s.count > 0 && currentVal < m.goal) {
+    const remaining = Math.max(0, m.goal - currentVal);
     return {
-      id: bestTaskCandidate.id,
-      tone: "correlation",
-      text: bestTaskCandidate.text,
+      priority: 4,
+      insight: {
+        id: `progress-${m.id}`,
+        tone: "progress",
+        text: `${m.title} at ${fmtNum(currentVal)} / ${fmtNum(m.goal)}${unitSuffix} — ${fmtNum(remaining)}${unitSuffix} to target`,
+      },
     };
   }
-  if (bestMetricCandidate) {
+  if (s.count > 0 && currentVal >= m.goal) {
     return {
-      id: bestMetricCandidate.id,
-      tone: "correlation",
-      text: bestMetricCandidate.text,
+      priority: 3,
+      insight: {
+        id: `progress-${m.id}`,
+        tone: "progress",
+        text: `${m.title} · hit ${fmtNum(currentVal)} / ${fmtNum(m.goal)}${unitSuffix} today`,
+      },
     };
   }
-  return null;
+  return {
+    priority: 1,
+    insight: {
+      id: `progress-${m.id}`,
+      tone: "progress",
+      text: `${m.title} at 0 / ${fmtNum(m.goal)}${unitSuffix} — ${fmtNum(m.goal)}${unitSuffix} to target`,
+    },
+  };
 }
 
 export function computeTrackerInsights(
@@ -373,88 +421,41 @@ export function computeTrackerInsights(
   const todayRange = { start: today, end: today };
   const days14 = Array.from({ length: 14 }, (_, i) => shiftDay(today, -(13 - i)));
 
-  // Single O(E) pass to bucket entries by metric_id, avoiding O(M * E) scans.
   const entriesByMetric = new Map<string, MetricEntry[]>();
   for (const entry of entries) {
-    let bucket = entriesByMetric.get(entry.metric_id);
-    if (!bucket) {
-      bucket = [];
-      entriesByMetric.set(entry.metric_id, bucket);
-    }
-    bucket.push(entry);
+    const bucket = entriesByMetric.get(entry.metric_id);
+    if (bucket) bucket.push(entry);
+    else entriesByMetric.set(entry.metric_id, [entry]);
   }
 
-  // Compute metricStats once per metric and reuse across streak + goal progress passes.
   const statsByMetric = new Map<string, ReturnType<typeof metricStats>>();
   let bestStreak: { metric: Metric; streak: number } | null = null;
   for (const m of metrics) {
-    const mEntries = entriesByMetric.get(m.id) ?? [];
-    const s = metricStats(m, mEntries, todayRange, zone, now);
+    const s = metricStats(m, entriesByMetric.get(m.id) ?? [], todayRange, zone, now);
     statsByMetric.set(m.id, s);
     if (s.streak >= 2 && (!bestStreak || s.streak > bestStreak.streak)) {
       bestStreak = { metric: m, streak: s.streak };
     }
   }
+  const streakUnit =
+    bestStreak?.metric.frequency === "weekly"
+      ? "week"
+      : bestStreak?.metric.frequency === "monthly"
+        ? "month"
+        : "day";
   const streakInsight: TrackerInsight | null = bestStreak
     ? {
         id: `streak-${bestStreak.metric.id}`,
         tone: "streak",
-        text: `${bestStreak.metric.title} · ${bestStreak.streak}-${bestStreak.metric.frequency === "weekly" ? "week" : bestStreak.metric.frequency === "monthly" ? "month" : "day"} streak`,
+        text: `${bestStreak.metric.title} · ${bestStreak.streak}-${streakUnit} streak`,
       }
     : null;
 
-  // 2) Today's goal progress (prefer a daily metric with a goal that is logged today or incomplete)
-  const progressCandidates: { priority: number; insight: TrackerInsight }[] = [];
-  for (const m of metrics) {
-    if (m.frequency !== "daily" || m.goal === null || m.goal <= 0) continue;
-    const s = statsByMetric.get(m.id)!;
-    const unit = metricUnit(m);
-    const unitSuffix = unit ? ` ${unit}` : "";
-    if (m.type === "yes_no") {
-      if (s.count > 0 && s.goalMet) {
-        progressCandidates.push({
-          priority: 2,
-          insight: {
-            id: `progress-${m.id}`,
-            tone: "progress",
-            text: `${m.title} · completed today`,
-          },
-        });
-      }
-      continue;
-    }
-    const currentVal = s.value ?? 0;
-    if (s.count > 0 && currentVal < m.goal) {
-      const remaining = Math.max(0, m.goal - currentVal);
-      progressCandidates.push({
-        priority: 4,
-        insight: {
-          id: `progress-${m.id}`,
-          tone: "progress",
-          text: `${m.title} at ${fmtNum(currentVal)} / ${fmtNum(m.goal)}${unitSuffix} — ${fmtNum(remaining)}${unitSuffix} to target`,
-        },
-      });
-    } else if (s.count > 0 && currentVal >= m.goal) {
-      progressCandidates.push({
-        priority: 3,
-        insight: {
-          id: `progress-${m.id}`,
-          tone: "progress",
-          text: `${m.title} · hit ${fmtNum(currentVal)} / ${fmtNum(m.goal)}${unitSuffix} today`,
-        },
-      });
-    } else {
-      progressCandidates.push({
-        priority: 1,
-        insight: {
-          id: `progress-${m.id}`,
-          tone: "progress",
-          text: `${m.title} at 0 / ${fmtNum(m.goal)}${unitSuffix} — ${fmtNum(m.goal)}${unitSuffix} to target`,
-        },
-      });
-    }
-  }
-  progressCandidates.sort((a, b) => b.priority - a.priority);
+  const progressCandidates = metrics
+    .map((m) => buildDailyProgressCandidate(m, statsByMetric.get(m.id)!))
+    .filter((c): c is { priority: number; insight: TrackerInsight } => c !== null)
+    .sort((a, b) => b.priority - a.priority);
+
   const progressInsight =
     progressCandidates.find(
       (c) => !bestStreak || c.insight.id !== `progress-${bestStreak.metric.id}`,
@@ -462,7 +463,6 @@ export function computeTrackerInsights(
     progressCandidates[0]?.insight ??
     null;
 
-  // 3) Cross-metric / task correlation (strictly gated on >= 3 overlapping days)
   const correlationInsight = findBestCorrelationInsight(
     metrics,
     entriesByMetric,
@@ -471,11 +471,9 @@ export function computeTrackerInsights(
     zone,
   );
 
-  const out: TrackerInsight[] = [];
-  if (streakInsight) out.push(streakInsight);
-  if (correlationInsight && out.length < 2) out.push(correlationInsight);
-  if (progressInsight && out.length < 2) out.push(progressInsight);
-  return out.slice(0, 2);
+  return [streakInsight, progressInsight, correlationInsight].filter(
+    (item): item is TrackerInsight => item !== null,
+  );
 }
 
 export function buildTrendsPrompt(
