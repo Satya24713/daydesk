@@ -18,6 +18,20 @@ interface UseNativeEventsOptions {
   onDeepLink?: () => void;
 }
 
+function parseWidgetActionPayload(trimmed: string): { action: string; metricId: string } {
+  if (!trimmed.startsWith("{")) return { action: trimmed, metricId: "" };
+  try {
+    const parsed = JSON.parse(trimmed) as { action?: unknown; metricId?: unknown };
+    return {
+      action: typeof parsed.action === "string" ? parsed.action : trimmed,
+      metricId: typeof parsed.metricId === "string" ? parsed.metricId : "",
+    };
+  } catch (err) {
+    console.debug("Widget action payload was not JSON; treating as raw action", err);
+    return { action: trimmed, metricId: "" };
+  }
+}
+
 export function useNativeEvents({
   load,
   metrics,
@@ -80,45 +94,40 @@ export function useNativeEvents({
       const trimmed = raw?.trim();
       if (!trimmed) return;
       onDeepLinkRef.current?.();
-      let action = trimmed;
-      let metricId = "";
-      if (trimmed.startsWith("{")) {
-        try {
-          const parsed = JSON.parse(trimmed) as {
-            action?: unknown;
-            metricId?: unknown;
-          };
-          if (typeof parsed.action === "string") action = parsed.action;
-          if (typeof parsed.metricId === "string") metricId = parsed.metricId;
-        } catch {
-          // Treat as raw action name
+      const { action, metricId } = parseWidgetActionPayload(trimmed);
+      switch (action) {
+        case "open_today":
+          setView("today");
+          return;
+        case "open_tracker":
+          setView("tracker");
+          return;
+        case "new_task":
+          setView("today");
+          setEditing(null);
+          return;
+        case "new_tracker":
+          setView("tracker");
+          setNewTrackerTrigger((n) => n + 1);
+          return;
+        case "open_ai":
+          void loadRef.current();
+          setAiOpen(true);
+          focusPromptSoonRef.current(60);
+          return;
+        case "voice_orb":
+          startVoiceRef.current("orb");
+          return;
+        case "log_metric": {
+          if (!metricId) return;
+          setView("tracker");
+          const match = metricsRef.current.find((m) => m.id === metricId);
+          pendingLogMetricIdRef.current = match ? null : metricId;
+          if (match) setLogMetric(match);
+          return;
         }
-      }
-      if (action === "open_today") {
-        setView("today");
-      } else if (action === "open_tracker") {
-        setView("tracker");
-      } else if (action === "new_task") {
-        setView("today");
-        setEditing(null);
-      } else if (action === "new_tracker") {
-        setView("tracker");
-        setNewTrackerTrigger((n) => n + 1);
-      } else if (action === "open_ai") {
-        void loadRef.current();
-        setAiOpen(true);
-        focusPromptSoonRef.current(60);
-      } else if (action === "voice_orb") {
-        startVoiceRef.current("orb");
-      } else if (action === "log_metric" && metricId) {
-        setView("tracker");
-        const match = metricsRef.current.find((m) => m.id === metricId);
-        if (match) {
-          pendingLogMetricIdRef.current = null;
-          setLogMetric(match);
-        } else {
-          pendingLogMetricIdRef.current = metricId;
-        }
+        default:
+          return;
       }
     };
 

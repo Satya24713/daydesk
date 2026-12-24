@@ -229,8 +229,9 @@ async function syncAppliedLinkedTrackers(
     if (!link.taskId) continue;
     try {
       latestLinks = await setTaskTrackerLinkApi(link.taskId, link.metricId || null);
-    } catch {
+    } catch (err) {
       // Keep optimistic cache update if persistence fails transiently.
+      console.debug("Deferred task-tracker link persistence failed", err);
     }
   }
   if (latestLinks) hydrateTaskTrackerLinks(latestLinks);
@@ -276,6 +277,84 @@ function getRecoveryExitHref() {
   const url = new URL(window.location.href);
   url.searchParams.delete("recovery");
   return url.pathname + url.search + url.hash;
+}
+
+type CompressedImageResult = { mimeType: string; data: string; previewUrl: string };
+
+function compressImageDataUrl(dataUrl: string): Promise<CompressedImageResult | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onerror = () => resolve(null);
+    img.onload = () => {
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(null);
+      ctx.drawImage(img, 0, 0, w, h);
+      const compressed = canvas.toDataURL("image/jpeg", 0.82);
+      const cIdx = compressed.indexOf(",");
+      if (cIdx < 0) return resolve(null);
+      resolve({
+        mimeType: "image/jpeg",
+        data: compressed.slice(cIdx + 1),
+        previewUrl: compressed,
+      });
+    };
+    img.src = dataUrl;
+  });
+}
+
+function compressAttachedImageFile(file: File): Promise<CompressedImageResult | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve(null);
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === "string" ? reader.result : "";
+      const comma = dataUrl.indexOf(",");
+      if (comma < 0) return resolve(null);
+      if (file.type === "image/gif" || file.size <= 1.5 * 1024 * 1024) {
+        return resolve({
+          mimeType: file.type,
+          data: dataUrl.slice(comma + 1),
+          previewUrl: dataUrl,
+        });
+      }
+      void compressImageDataUrl(dataUrl).then(resolve);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function buildOptimisticChatTurn(
+  displayText: string,
+  sentAt: string,
+  sentImagePreviews: { name: string; previewUrl: string }[],
+  sentMemories: NonNullable<Message["memories"]>,
+): { optimisticUser: Message; optimisticReply: Message } {
+  const optimisticUser: Message = {
+    id: crypto.randomUUID(),
+    role: "user",
+    content: displayText,
+    ...(sentImagePreviews.length ? { images: sentImagePreviews } : {}),
+    ...(sentMemories.length ? { memories: sentMemories } : {}),
+    proposal: null,
+    applied: 0,
+    created_at: sentAt,
+  };
+  const optimisticReply: Message = {
+    id: crypto.randomUUID(),
+    role: "assistant",
+    content: "",
+    proposal: null,
+    applied: 0,
+    created_at: sentAt,
+  };
+  return { optimisticUser, optimisticReply };
 }
 
 export default function Workspace() {
@@ -492,8 +571,9 @@ export default function Workspace() {
             : prev.windowMeta,
         };
       });
-    } catch {
+    } catch (err) {
       // Allow retry on next month navigation.
+      console.debug("Archived task load failed; will retry on next navigation", err);
     } finally {
       archiveLoadingRef.current = false;
     }
@@ -1201,48 +1281,7 @@ export default function Workspace() {
     const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
     const picked = Array.from(files);
 
-    const compressImage = (file: File): Promise<{ mimeType: string; data: string; previewUrl: string } | null> =>
-      new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onerror = () => resolve(null);
-        reader.onload = () => {
-          const dataUrl = typeof reader.result === "string" ? reader.result : "";
-          const comma = dataUrl.indexOf(",");
-          if (comma < 0) return resolve(null);
-          // Skip canvas re-encode for small files or animated GIFs
-          if (file.type === "image/gif" || file.size <= 1.5 * 1024 * 1024) {
-            return resolve({
-              mimeType: file.type,
-              data: dataUrl.slice(comma + 1),
-              previewUrl: dataUrl,
-            });
-          }
-          const img = new Image();
-          img.onerror = () => resolve(null);
-          img.onload = () => {
-            const maxDim = 1600;
-            const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-            const w = Math.max(1, Math.round(img.width * scale));
-            const h = Math.max(1, Math.round(img.height * scale));
-            const canvas = document.createElement("canvas");
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext("2d");
-            if (!ctx) return resolve(null);
-            ctx.drawImage(img, 0, 0, w, h);
-            const compressed = canvas.toDataURL("image/jpeg", 0.82);
-            const cIdx = compressed.indexOf(",");
-            if (cIdx < 0) return resolve(null);
-            resolve({
-              mimeType: "image/jpeg",
-              data: compressed.slice(cIdx + 1),
-              previewUrl: compressed,
-            });
-          };
-          img.src = dataUrl;
-        };
-        reader.readAsDataURL(file);
-      });
+    const compressImage = compressAttachedImageFile;
 
     void (async () => {
       for (const file of picked) {
@@ -1504,24 +1543,7 @@ export default function Workspace() {
     const sourceMemoryIds = options?.memoryIds ?? (isResend ? [] : prevAttachedMemories);
     const { validMemoryIds, sentMemories } = resolveAttachedMemoriesForSend(sourceMemoryIds, data.memories);
     const sentAt = new Date().toISOString();
-    const optimisticUser: Message = {
-      id: crypto.randomUUID(),
-      role: "user",
-      content: displayText,
-      ...(sentImagePreviews.length ? { images: sentImagePreviews } : {}),
-      ...(sentMemories.length ? { memories: sentMemories } : {}),
-      proposal: null,
-      applied: 0,
-      created_at: sentAt,
-    };
-    const optimisticReply: Message = {
-      id: crypto.randomUUID(),
-      role: "assistant",
-      content: "",
-      proposal: null,
-      applied: 0,
-      created_at: sentAt,
-    };
+    const { optimisticUser, optimisticReply } = buildOptimisticChatTurn(displayText, sentAt, sentImagePreviews, sentMemories);
     setLiveMessageIds((prev) => new Set(prev).add(optimisticUser.id).add(optimisticReply.id));
     setPendingChat([optimisticUser, optimisticReply]);
     streamChannel.start();

@@ -580,8 +580,9 @@ export function AutomationsSettings({
       setCachedNotificationSettings(nextNotif);
       setNotif(nextNotif);
       onNotifSettingsLoaded?.(nextNotif);
-    } catch {
+    } catch (err) {
       // Keep current state if bridge payload is malformed.
+      console.debug("Ignored malformed notification settings payload", err);
     }
   }, [onNotifSettingsLoaded]);
 

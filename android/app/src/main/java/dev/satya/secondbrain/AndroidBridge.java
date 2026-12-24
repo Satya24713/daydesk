@@ -2524,6 +2524,27 @@ public class AndroidBridge {
         );
     }
 
+    private static boolean isRetryableGeminiStatus(int statusCode) {
+        return statusCode == 404 || statusCode == 429 || statusCode == 503;
+    }
+
+    private static JSONObject readGeminiModelStream(
+            HttpURLConnection conn,
+            StreamWatchdog watchdog,
+            ChunkListener listener,
+            String responseTimezone,
+            String userPrompt,
+            JSONObject contextObj,
+            CancelCheck cancelCheck) throws Exception {
+        ChunkListener watchedListener = wrapWatchedListener(watchdog, listener);
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+            JSONObject result = readGeminiReply(reader, watchedListener, responseTimezone, cancelCheck);
+            if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
+            AssistantTime.preserveRequestedTaskTime(result.getJSONArray("actions"), userPrompt, contextObj.getString("timezone"));
+            return result;
+        }
+    }
+
     private static JSONObject executeGeminiRequest(
             String key,
             String userPrompt,
@@ -2548,6 +2569,7 @@ public class AndroidBridge {
         for (int offset = 0; offset < modelsToTry.length; offset++) {
             int modelIdx = (start + offset) % modelsToTry.length;
             String model = modelsToTry[modelIdx];
+            boolean hasMore = offset < modelsToTry.length - 1;
             byte[] postBytes = prepareGeminiModelRequest(baseRoot, model, thinkingEnabled).toString().getBytes(StandardCharsets.UTF_8);
             HttpURLConnection conn = null;
             StreamWatchdog watchdog = null;
@@ -2556,30 +2578,26 @@ public class AndroidBridge {
                 conn = openGeminiStreamConnection(model, key, initialWait, activeConnRef, cancelCheck);
                 watchdog = new StreamWatchdog(scheduler, conn, deadlineAt);
                 watchdog.start();
-                try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(postBytes);
+                }
                 int statusCode = conn.getResponseCode();
                 if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
-                if (statusCode == 404 || statusCode == 429 || statusCode == 503) {
+                if (statusCode != 200) {
                     lastError = model + " -> " + GeminiFailure.read(statusCode, conn.getErrorStream(), key).message;
-                    if (offset < modelsToTry.length - 1) {
+                    if (isRetryableGeminiStatus(statusCode) && hasMore) {
                         if (isAuto) preferredModelIndex = (modelIdx + 1) % CANDIDATE_MODELS.length;
                         continue;
                     }
                     throw new Exception(lastError);
                 }
-                if (statusCode != 200) throw new Exception(model + " -> " + GeminiFailure.read(statusCode, conn.getErrorStream(), key).message);
-                ChunkListener watchedListener = wrapWatchedListener(watchdog, listener);
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    JSONObject result = readGeminiReply(reader, watchedListener, responseTimezone, cancelCheck);
-                    if (cancelCheck.isCancelled()) throw new CancelledByReloadException();
-                    AssistantTime.preserveRequestedTaskTime(result.getJSONArray("actions"), userPrompt, contextObj.getString("timezone"));
-                    if (isAuto) preferredModelIndex = modelIdx;
-                    return result;
-                }
+                JSONObject result = readGeminiModelStream(conn, watchdog, listener, responseTimezone, userPrompt, contextObj, cancelCheck);
+                if (isAuto) preferredModelIndex = modelIdx;
+                return result;
             } catch (CancelledByReloadException cancelled) {
                 throw cancelled;
             } catch (IOException networkError) {
-                if (handleStreamIoError("Gemini", networkError, watchdog, deadlineAt, offset < modelsToTry.length - 1, cancelCheck)) {
+                if (handleStreamIoError("Gemini", networkError, watchdog, deadlineAt, hasMore, cancelCheck)) {
                     lastError = model + " -> stalled waiting for first chunk";
                     if (isAuto) preferredModelIndex = (modelIdx + 1) % CANDIDATE_MODELS.length;
                     continue;
@@ -2865,61 +2883,65 @@ public class AndroidBridge {
         return v;
     }
 
-    private static JSONObject parseModelJson(String rawText, String timezone) throws Exception {
-        String cleaned = rawText == null ? "" : rawText.trim();
-        // Strip inline <think>...</think> blocks produced by reasoning models.
+    private static String stripThinkBlocks(String text) {
+        String cleaned = text == null ? "" : text.trim();
         while (true) {
             int thinkStart = cleaned.indexOf("<think>");
-            if (thinkStart < 0) break;
+            if (thinkStart < 0) return cleaned;
             int thinkEnd = cleaned.indexOf("</think>", thinkStart + 7);
-            if (thinkEnd < 0) {
-                cleaned = cleaned.substring(0, thinkStart).trim();
-                break;
-            }
+            if (thinkEnd < 0) return cleaned.substring(0, thinkStart).trim();
             cleaned = (cleaned.substring(0, thinkStart) + " " + cleaned.substring(thinkEnd + 8)).trim();
         }
+    }
+
+    private static String extractFencedJson(String cleaned) {
+        int fenceStart = cleaned.indexOf("```");
+        if (fenceStart < 0) return cleaned;
+        int nl = cleaned.indexOf('\n', fenceStart);
+        if (nl < 0) return cleaned;
+        int fenceEnd = cleaned.indexOf("```", nl + 1);
+        if (fenceEnd > nl) {
+            String fenced = cleaned.substring(nl + 1, fenceEnd).trim();
+            return (fenced.startsWith("{") && fenced.endsWith("}")) ? fenced : cleaned;
+        }
+        if (!cleaned.startsWith("```")) return cleaned;
+        String trimmed = cleaned.substring(nl + 1).trim();
+        return trimmed.endsWith("```") ? trimmed.substring(0, trimmed.length() - 3).trim() : trimmed;
+    }
+
+    private static JSONObject parseJsonPlanSlice(String jsonSlice, String timezone) throws Exception {
+        try {
+            JSONObject obj = new JSONObject(jsonSlice);
+            if (!obj.has("actions") && obj.has("reply")) {
+                obj.put("actions", new JSONArray());
+            }
+            return AssistantValidation.result(obj, timezone);
+        } catch (AssistantValidation.PlanValidationException planErr) {
+            android.util.Log.w("DaydeskAI", "Model JSON plan validation failed: " + planErr.getMessage(), planErr);
+            throw planErr;
+        } catch (Exception invalid) {
+            android.util.Log.w("DaydeskAI", "Model JSON validation failed: " + invalid.getMessage(), invalid);
+            throw new Exception(AssistantValidation.INVALID_PLAN, invalid);
+        }
+    }
+
+    private static JSONObject parseModelJson(String rawText, String timezone) throws Exception {
+        String cleaned = stripThinkBlocks(rawText);
         if (cleaned.toLowerCase(Locale.US).contains("<tool_call>")) {
             JSONObject xmlResult = parseXmlToolCalls(cleaned, timezone);
             if (xmlResult != null) return xmlResult;
         }
-        // Extract fenced JSON block even if a weaker model prefixed conversational text.
-        int fenceStart = cleaned.indexOf("```");
-        if (fenceStart >= 0) {
-            int nl = cleaned.indexOf('\n', fenceStart);
-            int fenceEnd = nl >= 0 ? cleaned.indexOf("```", nl + 1) : -1;
-            if (nl >= 0 && fenceEnd > nl) {
-                String fenced = cleaned.substring(nl + 1, fenceEnd).trim();
-                if (fenced.startsWith("{") && fenced.endsWith("}")) {
-                    cleaned = fenced;
-                }
-            } else if (cleaned.startsWith("```") && nl >= 0) {
-                cleaned = cleaned.substring(nl + 1).trim();
-                if (cleaned.endsWith("```")) cleaned = cleaned.substring(0, cleaned.length() - 3).trim();
-            }
-        }
+        cleaned = extractFencedJson(cleaned);
         int firstBrace = cleaned.indexOf('{');
         int lastBrace = cleaned.lastIndexOf('}');
         if (firstBrace >= 0 && lastBrace > firstBrace) {
             String jsonSlice = stripTrailingJsonCommas(cleaned.substring(firstBrace, lastBrace + 1));
-            try {
-                JSONObject obj = new JSONObject(jsonSlice);
-                if (!obj.has("actions") && obj.has("reply")) {
-                    obj.put("actions", new JSONArray());
-                }
-                return AssistantValidation.result(obj, timezone);
-            } catch (AssistantValidation.PlanValidationException planErr) {
-                android.util.Log.w("DaydeskAI", "Model JSON plan validation failed: " + planErr.getMessage(), planErr);
-                throw planErr;
-            } catch (Exception invalid) {
-                android.util.Log.w("DaydeskAI", "Model JSON validation failed: " + invalid.getMessage(), invalid);
-                throw new Exception(AssistantValidation.INVALID_PLAN, invalid);
-            }
+            return parseJsonPlanSlice(jsonSlice, timezone);
         }
         if (cleaned.startsWith("{")) {
             android.util.Log.w("DaydeskAI", "Model returned truncated or malformed JSON");
             throw new Exception(AssistantValidation.INVALID_PLAN);
         }
-        // Fallback: plain conversational reply with no structured actions.
         if (!cleaned.isEmpty()) {
             JSONObject plain = new JSONObject()
                 .put("reply", cleaned)

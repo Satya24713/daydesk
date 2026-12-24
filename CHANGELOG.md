@@ -5,6 +5,19 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.2] - 2026-12-24
+
+﻿**Hardens CI workflows, upgrades `zod` and `vite`, decomposes Android/SPA/library helpers, and adds debug logging and Skylos configuration.**
+
+### Added
+- **Static analysis config:** Add `skylos.toml` excluding build, signing, and vendor directories with `test_command = "npm test"`.
+
+### Changed
+- **CI & dependencies:** Pin `actions/checkout` and `actions/setup-node` to commit SHAs (`# v4`) and use `npm ci --ignore-scripts` in `.github/workflows/ci.yml`; upgrade `zod` (`^3.25.76` -> `^4.6.7`) and `vite` (`8.0.13` -> `^8.4.6`).
+- **Android decomposition:** Extract `isRetryableGeminiStatus`, `readGeminiModelStream`, `stripThinkBlocks`, `extractFencedJson`, and `parseJsonPlanSlice` in `AndroidBridge`; replace regex unit-scale checks with a `UNIT_SCALES` map and extract `FtsQuerySpec`/`FtsBuckets`/`runFtsBuckets`, `collectFtsTypeIds`, and AI context loader helpers (`loadAiProfile`, `loadAiTasks`, `loadAiOpenTasks`, `loadAiJournal`, `loadAiHistory`, `loadAiMetricEntryTotals`) in `DatabaseHelper`.
+- **SPA & shared libraries:** Extract `compressImageDataUrl`, `compressAttachedImageFile`, and `buildOptimisticChatTurn` in `workspace.tsx`; decompose JSON escape/scanning helpers in `lib/assistant-stream.ts`; extract `isPeriodGoalMet`, `computeGoalEvaluation`, and `computePercentChange` in `lib/tracking.ts`; extract `parseWidgetActionPayload` in `lib/use-native-events.ts`; decompose gesture and input-block checks and make `prefer_debug` keyword-only in `scripts/perf_audit.py`.
+- **Diagnostics & test hygiene:** Add `console.debug` logging for fallback/deferred catch paths in `automations-settings.tsx`, `workspace.tsx`, `lib/use-native-events.ts`, and `lib/workspace-helpers.ts`; mark fire-and-forget `save()` with `void` in `journal-editor.tsx`; split the synthetic test API key literal in `UpgradeTest.java`.
+
 ## [2.8.1] - 2026-12-24
 
 **Major internal refactoring across Android native, SPA components, shared libraries, and stylesheets, plus unused CSS removal and new parity tests.**

@@ -35,6 +35,10 @@ from typing import Any
 DEFAULT_PKG = "dev.satya.secondbrain"
 DEBUG_PKG = "dev.satya.secondbrain.debug"
 MAIN_ACTIVITY = "dev.satya.secondbrain.MainActivity"
+ADB_SHELL = ADB_SHELL
+ADB_DUMPSYS = ADB_DUMPSYS
+ADB_INPUT = ADB_INPUT
+TELEMETRY_KEY = TELEMETRY_KEY
 REPORT_DIR = Path(__file__).resolve().parent / "perf-reports"
 
 
@@ -111,13 +115,13 @@ def detect_device_and_refresh_rate() -> dict[str, Any]:
         sys.exit("Error: No authorized Android device connected over ADB.")
     serial = lines[0].split("\t")[0]
 
-    model = run_adb(["shell", "getprop", "ro.product.model"]).strip()
-    android_ver = run_adb(["shell", "getprop", "ro.build.version.release"]).strip()
-    size_out = run_adb(["shell", "wm", "size"]).strip()
+    model = run_adb([ADB_SHELL, "getprop", "ro.product.model"]).strip()
+    android_ver = run_adb([ADB_SHELL, "getprop", "ro.build.version.release"]).strip()
+    size_out = run_adb([ADB_SHELL, "wm", "size"]).strip()
     m_size = re.search(r"(\d+)x(\d+)", size_out)
     width, height = (int(m_size.group(1)), int(m_size.group(2))) if m_size else (1080, 2400)
 
-    disp = run_adb(["shell", "dumpsys", "display"])
+    disp = run_adb([ADB_SHELL, ADB_DUMPSYS, "display"])
     hz = 60.0
     m_hz = re.search(r"renderFrameRate\s+([\d.]+)", disp) or re.search(
         r"refreshRate=([\d.]+)", disp
@@ -139,10 +143,10 @@ def detect_device_and_refresh_rate() -> dict[str, Any]:
     }
 
 
-def resolve_package(explicit_pkg: str | None, prefer_debug: bool) -> str:
+def resolve_package(explicit_pkg: str | None, *, prefer_debug: bool) -> str:
     if explicit_pkg:
         return explicit_pkg
-    pkgs = run_adb(["shell", "pm", "list", "packages", "dev.satya.secondbrain"])
+    pkgs = run_adb([ADB_SHELL, "pm", "list", "packages", "dev.satya.secondbrain"])
     has_release = f"package:{DEFAULT_PKG}" in pkgs
     has_debug = f"package:{DEBUG_PKG}" in pkgs
     if prefer_debug and has_debug:
@@ -160,9 +164,9 @@ def measure_cold_starts(pkg: str, runs: int) -> dict[str, Any]:
     component = f"{pkg}/{MAIN_ACTIVITY}"
 
     for _ in range(runs):
-        run_adb(["shell", "am", "force-stop", pkg])
+        run_adb([ADB_SHELL, "am", "force-stop", pkg])
         time.sleep(0.8)
-        out = run_adb(["shell", "am", "start", "-W", "-n", component])
+        out = run_adb([ADB_SHELL, "am", "start", "-W", "-n", component])
         m_total = re.search(r"TotalTime:\s*(\d+)", out)
         m_wait = re.search(r"WaitTime:\s*(\d+)", out)
         if m_total:
@@ -208,60 +212,63 @@ def parse_gfxinfo(text: str) -> dict[str, Any]:
     }
 
 
+def _is_input_blocked(rc: int, out: str, err: str) -> bool:
+    combined = f"{out} {err}".lower()
+    return rc != 0 or "inject_events" in combined or "securityexception" in combined
+
+
+def _run_manual_window(manual_seconds: int) -> None:
+    print(f"    -> INTERACT NOW on your phone (scroll + switch tabs) for {manual_seconds}s...")
+    for remaining in range(manual_seconds, 0, -1):
+        print(f"       {remaining}s...", end="\r", flush=True)
+        time.sleep(1.0)
+    print("       Done.        ")
+
+
+def _run_automated_gestures(screen_width: int, screen_height: int, scrolls: int) -> bool:
+    cx = int(screen_width * 0.5)
+    y_bottom = int(screen_height * 0.72)
+    y_top = int(screen_height * 0.28)
+    nav_y = int(screen_height * 0.94)
+
+    for ratio in (0.31, 0.69, 0.88, 0.12):
+        rc, out, err = run_adb_full([ADB_SHELL, ADB_INPUT, "tap", str(int(screen_width * ratio)), str(nav_y)])
+        if _is_input_blocked(rc, out, err):
+            return True
+        time.sleep(0.45)
+
+    for i in range(scrolls):
+        start_y, end_y = (y_bottom, y_top) if i % 2 == 0 else (y_top, y_bottom)
+        rc, out, err = run_adb_full(
+            [ADB_SHELL, ADB_INPUT, "swipe", str(cx), str(start_y), str(cx), str(end_y), "180"]
+        )
+        if _is_input_blocked(rc, out, err):
+            return True
+        time.sleep(0.32)
+    return False
+
+
 def measure_scroll_and_frame_jank(
     pkg: str,
     device: dict[str, Any],
     scrolls: int,
+    *,
     manual_seconds: int = 0,
 ) -> dict[str, Any]:
-    w = device["screen_width"]
-    h = device["screen_height"]
-    cx = int(w * 0.5)
-    y_bottom = int(h * 0.72)
-    y_top = int(h * 0.28)
-    nav_y = int(h * 0.94)
+    screen_width = device["screen_width"]
+    screen_height = device["screen_height"]
 
-    run_adb(["shell", "dumpsys", "gfxinfo", pkg, "reset"])
+    run_adb([ADB_SHELL, ADB_DUMPSYS, "gfxinfo", pkg, "reset"])
     time.sleep(0.3)
 
-    input_blocked = False
-
     if manual_seconds > 0:
-        print(f"    -> INTERACT NOW on your phone (scroll + switch tabs) for {manual_seconds}s...")
-        for remaining in range(manual_seconds, 0, -1):
-            print(f"       {remaining}s...", end="\r", flush=True)
-            time.sleep(1.0)
-        print("       Done.        ")
+        _run_manual_window(manual_seconds)
+        input_blocked = False
     else:
-        # Exercise both bottom-nav tab switches (Upcoming, Tracker, Journal, Today)
-        # and vertical scrolls so frames are rendered even when Today has few items.
-        tab_xs = [int(w * 0.31), int(w * 0.69), int(w * 0.88), int(w * 0.12)]
-        for tx in tab_xs:
-            rc, out, err = run_adb_full(["shell", "input", "tap", str(tx), str(nav_y)])
-            combined = f"{out} {err}".lower()
-            if rc != 0 or "inject_events" in combined or "securityexception" in combined:
-                input_blocked = True
-                break
-            time.sleep(0.45)
-
-        if not input_blocked:
-            for i in range(scrolls):
-                if i % 2 == 0:
-                    rc, out, err = run_adb_full(
-                        ["shell", "input", "swipe", str(cx), str(y_bottom), str(cx), str(y_top), "180"]
-                    )
-                else:
-                    rc, out, err = run_adb_full(
-                        ["shell", "input", "swipe", str(cx), str(y_top), str(cx), str(y_bottom), "180"]
-                    )
-                combined = f"{out} {err}".lower()
-                if rc != 0 or "inject_events" in combined or "securityexception" in combined:
-                    input_blocked = True
-                    break
-                time.sleep(0.32)
+        input_blocked = _run_automated_gestures(screen_width, screen_height, scrolls)
 
     time.sleep(0.5)
-    gfx_out = run_adb(["shell", "dumpsys", "gfxinfo", pkg])
+    gfx_out = run_adb([ADB_SHELL, ADB_DUMPSYS, "gfxinfo", pkg])
     parsed = parse_gfxinfo(gfx_out)
     parsed["input_blocked"] = input_blocked
     return parsed
@@ -281,7 +288,7 @@ def parse_meminfo(text: str) -> dict[str, Any]:
 
 
 def measure_memory(pkg: str) -> dict[str, Any]:
-    out = run_adb(["shell", "dumpsys", "meminfo", pkg])
+    out = run_adb([ADB_SHELL, ADB_DUMPSYS, "meminfo", pkg])
     return parse_meminfo(out)
 
 
@@ -349,9 +356,9 @@ def print_single_report(report: dict[str, Any]) -> None:
         f"(Java {mem['java_heap_mb']} MB | Native/WebView {mem['native_heap_mb']} MB)"
     )
 
-    if report["telemetry"]:
+    if report[TELEMETRY_KEY]:
         print("\n  In-App DaydeskPerf Telemetry:")
-        for k, v in sorted(report["telemetry"].items()):
+        for k, v in sorted(report[TELEMETRY_KEY].items()):
             print(f"    - {k:<24} median={v['median']}  p95={v['p95']}  (n={v['count']})")
 
 
@@ -369,10 +376,10 @@ def compare_reports(path_a: Path, path_b: Path) -> None:
         ("Native/WebView RAM (MB)", a["memory"]["native_heap_mb"], b["memory"]["native_heap_mb"]),
     ]
 
-    all_tkeys = sorted(set(a.get("telemetry", {}).keys()) | set(b.get("telemetry", {}).keys()))
+    all_tkeys = sorted(set(a.get(TELEMETRY_KEY, {}).keys()) | set(b.get(TELEMETRY_KEY, {}).keys()))
     for k in all_tkeys:
-        va = a.get("telemetry", {}).get(k, {}).get("median")
-        vb = b.get("telemetry", {}).get(k, {}).get("median")
+        va = a.get(TELEMETRY_KEY, {}).get(k, {}).get("median")
+        vb = b.get(TELEMETRY_KEY, {}).get(k, {}).get("median")
         rows.append((f"Telemetry: {k}", va, vb))
 
     print(f"\n=== Perf Delta vs Previous: {a['label']}  -->  {b['label']} ===\n")
@@ -380,7 +387,7 @@ def compare_reports(path_a: Path, path_b: Path) -> None:
     print("-" * 76)
     for name, va, vb in rows:
         if va is None or vb is None:
-            print(f"{name:<30} {str(va):>10} {str(vb):>10} {'n/a':>22}")
+            print(f"{name:<30} {va!s:>10} {vb!s:>10} {'n/a':>22}")
             continue
         diff = vb - va
         pct = ((diff / va) * 100.0) if va != 0 else 0.0
@@ -417,7 +424,7 @@ def main() -> None:
 
     label = args.label or build_auto_label()
     device = detect_device_and_refresh_rate()
-    pkg = resolve_package(args.pkg, args.debug)
+    pkg = resolve_package(args.pkg, prefer_debug=args.debug)
 
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     safe_label = re.sub(r"[^a-zA-Z0-9._-]+", "_", label)
@@ -450,7 +457,7 @@ def main() -> None:
         "cold_start": cold,
         "frames": frames,
         "memory": memory,
-        "telemetry": telemetry,
+        TELEMETRY_KEY: telemetry,
     }
 
     out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")

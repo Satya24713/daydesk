@@ -11,6 +11,70 @@ export type ReplyStreamParser = {
  * on every chunk. Holds incomplete escape sequences and trailing high surrogates
  * until the next chunk completes them.
  */
+const SIMPLE_JSON_ESCAPES: Record<string, string> = {
+  '"': '"',
+  "\\": "\\",
+  "/": "/",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+};
+
+function findJsonStringEnd(raw: string, start: number): number {
+  let i = start + 1;
+  while (i < raw.length) {
+    if (raw[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (raw[i] === '"') return i;
+    i++;
+  }
+  return -1;
+}
+
+function skipJsonWhitespace(raw: string, pos: number): number {
+  let p = pos;
+  while (p < raw.length && /\s/.test(raw[p])) p++;
+  return p;
+}
+
+function decodeJsonEscapeAt(
+  raw: string,
+  pos: number,
+): { status: "ok"; char: string; nextPos: number } | { status: "incomplete" } | { status: "invalid" } {
+  if (pos + 1 >= raw.length) return { status: "incomplete" };
+  const esc = raw[pos + 1];
+  const mapped = SIMPLE_JSON_ESCAPES[esc];
+  if (mapped !== undefined) {
+    return { status: "ok", char: mapped, nextPos: pos + 2 };
+  }
+  if (esc !== "u") return { status: "invalid" };
+  if (pos + 6 > raw.length) return { status: "incomplete" };
+  const hex = raw.slice(pos + 2, pos + 6);
+  if (!HEX4_RE.test(hex)) return { status: "invalid" };
+  return { status: "ok", char: String.fromCharCode(parseInt(hex, 16)), nextPos: pos + 6 };
+}
+
+function scanSafeJsonRunEnd(raw: string, start: number): number {
+  let runEnd = start + 1;
+  while (runEnd < raw.length) {
+    const c = raw.charCodeAt(runEnd);
+    if (c === 34 || c === 92 || c < 0x20) break;
+    runEnd++;
+  }
+  return runEnd;
+}
+
+function trimTrailingHighSurrogate(decoded: string): string {
+  if (!decoded) return "";
+  const last = decoded.charCodeAt(decoded.length - 1);
+  if (last >= 0xd800 && last <= 0xdbff) return decoded.slice(0, -1);
+  return decoded;
+}
+
 export function createReplyStreamParser(): ReplyStreamParser {
   let raw = "";
   let depth = 0;
@@ -21,35 +85,11 @@ export function createReplyStreamParser(): ReplyStreamParser {
   let finished = false;
   let invalid = false;
 
-  const findStringEnd = (start: number): number => {
-    let i = start + 1;
-    while (i < raw.length) {
-      if (raw[i] === "\\") {
-        i += 2;
-        continue;
-      }
-      if (raw[i] === '"') return i;
-      i++;
-    }
-    return -1;
-  };
-
-  const skipWhitespace = (pos: number): number => {
-    let p = pos;
-    while (p < raw.length && /\s/.test(raw[p])) p++;
-    return p;
-  };
-
   const findReplyValueStart = () => {
     while (scanPos < raw.length) {
       const ch = raw[scanPos];
-      if (ch === "{") {
-        depth++;
-        scanPos++;
-        continue;
-      }
-      if (ch === "}") {
-        depth--;
+      if (ch === "{" || ch === "}") {
+        depth += ch === "{" ? 1 : -1;
         scanPos++;
         continue;
       }
@@ -57,20 +97,19 @@ export function createReplyStreamParser(): ReplyStreamParser {
         scanPos++;
         continue;
       }
-      const endQuote = findStringEnd(scanPos);
-      if (endQuote === -1) return; // Wait for more chunks to complete this string literal.
-      const isReplyKey = depth === 1 && raw.slice(scanPos, endQuote + 1) === '"reply"';
-      if (!isReplyKey) {
+      const endQuote = findJsonStringEnd(raw, scanPos);
+      if (endQuote === -1) return;
+      if (depth !== 1 || raw.slice(scanPos, endQuote + 1) !== '"reply"') {
         scanPos = endQuote + 1;
         continue;
       }
-      const colonPos = skipWhitespace(endQuote + 1);
+      const colonPos = skipJsonWhitespace(raw, endQuote + 1);
       if (colonPos >= raw.length) return;
       if (raw[colonPos] !== ":") {
         scanPos = colonPos;
         continue;
       }
-      const valQuotePos = skipWhitespace(colonPos + 1);
+      const valQuotePos = skipJsonWhitespace(raw, colonPos + 1);
       if (valQuotePos >= raw.length) return;
       if (raw[valQuotePos] !== '"') {
         scanPos = valQuotePos;
@@ -91,82 +130,27 @@ export function createReplyStreamParser(): ReplyStreamParser {
         return;
       }
       if (ch === "\\") {
-        if (decodePos + 1 >= raw.length) return; // Incomplete escape
-        const esc = raw[decodePos + 1];
-        switch (esc) {
-          case '"':
-            decoded += '"';
-            decodePos += 2;
-            break;
-          case "\\":
-            decoded += "\\";
-            decodePos += 2;
-            break;
-          case "/":
-            decoded += "/";
-            decodePos += 2;
-            break;
-          case "b":
-            decoded += "\b";
-            decodePos += 2;
-            break;
-          case "f":
-            decoded += "\f";
-            decodePos += 2;
-            break;
-          case "n":
-            decoded += "\n";
-            decodePos += 2;
-            break;
-          case "r":
-            decoded += "\r";
-            decodePos += 2;
-            break;
-          case "t":
-            decoded += "\t";
-            decodePos += 2;
-            break;
-          case "u": {
-            if (decodePos + 6 > raw.length) return; // Wait for 4 hex digits
-            const hex = raw.slice(decodePos + 2, decodePos + 6);
-            if (!HEX4_RE.test(hex)) {
-              invalid = true;
-              return;
-            }
-            decoded += String.fromCharCode(parseInt(hex, 16));
-            decodePos += 6;
-            break;
-          }
-          default:
-            invalid = true;
-            return;
-        }
-      } else {
-        const code = raw.charCodeAt(decodePos);
-        if (code < 0x20) {
+        const res = decodeJsonEscapeAt(raw, decodePos);
+        if (res.status === "incomplete") return;
+        if (res.status === "invalid") {
           invalid = true;
           return;
         }
-        // Fast-path: copy contiguous unescaped safe run in one slice.
-        let runEnd = decodePos + 1;
-        while (runEnd < raw.length) {
-          const c = raw.charCodeAt(runEnd);
-          if (c === 34 || c === 92 || c < 0x20) break; // '"' or '\\' or control
-          runEnd++;
-        }
-        decoded += raw.slice(decodePos, runEnd);
-        decodePos = runEnd;
+        decoded += res.char;
+        decodePos = res.nextPos;
+        continue;
       }
+      if (raw.charCodeAt(decodePos) < 0x20) {
+        invalid = true;
+        return;
+      }
+      const runEnd = scanSafeJsonRunEnd(raw, decodePos);
+      decoded += raw.slice(decodePos, runEnd);
+      decodePos = runEnd;
     }
   };
 
-  const current = () => {
-    if (!decoded) return "";
-    // Hold a trailing high surrogate until the following chunk completes the emoji.
-    const last = decoded.charCodeAt(decoded.length - 1);
-    if (last >= 0xd800 && last <= 0xdbff) return decoded.slice(0, -1);
-    return decoded;
-  };
+  const current = () => trimTrailingHighSurrogate(decoded);
 
   return {
     push(chunk: string): string {

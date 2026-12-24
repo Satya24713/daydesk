@@ -1,0 +1,14 @@
+exclude = [
+  ".env",
+  ".android-signing",
+  "node_modules",
+  ".git",
+  ".next",
+  "dist",
+  "android/app/build",
+  "android/.gradle",
+  "android/app/src/main/assets/www",
+]
+
+[done]
+test_command = "npm test"

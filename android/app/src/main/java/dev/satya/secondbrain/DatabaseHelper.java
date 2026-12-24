@@ -1054,7 +1054,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         String rankedSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? ORDER BY bm25(search_fts) LIMIT ?";
         String fallbackSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
         try {
-            queryFtsIds(db, rankedSql, fallbackSql, ftsQuery, String.valueOf(safeLimit), wantTasks, wantNotes, wantMemories, taskIds, noteIds, memoryIds);
+            queryFtsIds(db, new FtsQuerySpec(rankedSql, fallbackSql, ftsQuery, String.valueOf(safeLimit)), new FtsBuckets(wantTasks ? taskIds : null, wantNotes ? noteIds : null, wantMemories ? memoryIds : null));
             return true;
         } catch (SQLiteException err) {
             taskIds.clear();
@@ -1164,55 +1164,58 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    private static void queryFtsIds(
-            SQLiteDatabase db,
-            String rankedSql,
-            String fallbackSql,
-            String ftsQuery,
-            String lim,
-            boolean wantTasks,
-            boolean wantNotes,
-            boolean wantMemories,
-            List<String> taskIds,
-            List<String> noteIds,
-            List<String> memoryIds) {
-        String sql = rankedSql;
+    private static final class FtsQuerySpec {
+        final String rankedSql;
+        final String fallbackSql;
+        final String ftsQuery;
+        final String limit;
+
+        FtsQuerySpec(String rankedSql, String fallbackSql, String ftsQuery, String limit) {
+            this.rankedSql = rankedSql;
+            this.fallbackSql = fallbackSql;
+            this.ftsQuery = ftsQuery;
+            this.limit = limit;
+        }
+    }
+
+    private static final class FtsBuckets {
+        final List<String> taskIds;
+        final List<String> noteIds;
+        final List<String> memoryIds;
+
+        FtsBuckets(List<String> taskIds, List<String> noteIds, List<String> memoryIds) {
+            this.taskIds = taskIds;
+            this.noteIds = noteIds;
+            this.memoryIds = memoryIds;
+        }
+
+        void clear() {
+            if (taskIds != null) taskIds.clear();
+            if (noteIds != null) noteIds.clear();
+            if (memoryIds != null) memoryIds.clear();
+        }
+    }
+
+    private static void collectFtsTypeIds(SQLiteDatabase db, String sql, String ftsQuery, String type, String limit, List<String> dest) {
+        if (dest == null) return;
+        try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, type, limit})) {
+            while (c.moveToNext()) dest.add(c.getString(0));
+        }
+    }
+
+    private static void runFtsBuckets(SQLiteDatabase db, String sql, FtsQuerySpec spec, FtsBuckets buckets) {
+        collectFtsTypeIds(db, sql, spec.ftsQuery, "task", spec.limit, buckets.taskIds);
+        collectFtsTypeIds(db, sql, spec.ftsQuery, "note", spec.limit, buckets.noteIds);
+        collectFtsTypeIds(db, sql, spec.ftsQuery, "memory", spec.limit, buckets.memoryIds);
+    }
+
+    private static void queryFtsIds(SQLiteDatabase db, FtsQuerySpec spec, FtsBuckets buckets) {
         try {
-            if (wantTasks) {
-                try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, "task", lim})) {
-                    while (c.moveToNext()) taskIds.add(c.getString(0));
-                }
-            }
-            if (wantNotes) {
-                try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, "note", lim})) {
-                    while (c.moveToNext()) noteIds.add(c.getString(0));
-                }
-            }
-            if (wantMemories) {
-                try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, "memory", lim})) {
-                    while (c.moveToNext()) memoryIds.add(c.getString(0));
-                }
-            }
+            runFtsBuckets(db, spec.rankedSql, spec, buckets);
         } catch (SQLiteException bm25Err) {
             // FTS4 devices do not support bm25(); retry with unranked MATCH query.
-            taskIds.clear();
-            noteIds.clear();
-            memoryIds.clear();
-            if (wantTasks) {
-                try (Cursor c = db.rawQuery(fallbackSql, new String[]{ftsQuery, "task", lim})) {
-                    while (c.moveToNext()) taskIds.add(c.getString(0));
-                }
-            }
-            if (wantNotes) {
-                try (Cursor c = db.rawQuery(fallbackSql, new String[]{ftsQuery, "note", lim})) {
-                    while (c.moveToNext()) noteIds.add(c.getString(0));
-                }
-            }
-            if (wantMemories) {
-                try (Cursor c = db.rawQuery(fallbackSql, new String[]{ftsQuery, "memory", lim})) {
-                    while (c.moveToNext()) memoryIds.add(c.getString(0));
-                }
-            }
+            buckets.clear();
+            runFtsBuckets(db, spec.fallbackSql, spec, buckets);
         }
     }
 
@@ -1481,20 +1484,33 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         boolean isIdentity() { return sourceScale == targetScale; }
     }
 
+    private static final Map<String, UnitScale> UNIT_SCALES = buildUnitScales();
+
+    private static void registerUnitScale(Map<String, UnitScale> map, UnitScale scale, String... aliases) {
+        for (String alias : aliases) {
+            map.put(alias, scale);
+        }
+    }
+
+    private static Map<String, UnitScale> buildUnitScales() {
+        Map<String, UnitScale> map = new HashMap<>();
+        registerUnitScale(map, new UnitScale("time", 1), "s", "sec", "secs", "second", "seconds");
+        registerUnitScale(map, new UnitScale("time", 60), "min", "mins", "minute", "minutes");
+        registerUnitScale(map, new UnitScale("time", 3600), "h", "hr", "hrs", "hour", "hours");
+        registerUnitScale(map, new UnitScale("volume", 1), "ml", "milliliter", "milliliters", "millilitre", "millilitres");
+        registerUnitScale(map, new UnitScale("volume", 1000), "l", "liter", "liters", "litre", "litres");
+        registerUnitScale(map, new UnitScale("mass", 1), "mg", "milligram", "milligrams");
+        registerUnitScale(map, new UnitScale("mass", 1000), "g", "gram", "grams");
+        registerUnitScale(map, new UnitScale("mass", 1000000), "kg", "kilogram", "kilograms");
+        registerUnitScale(map, new UnitScale("length", 1), "mm", "millimeter", "millimeters", "millimetre", "millimetres");
+        registerUnitScale(map, new UnitScale("length", 10), "cm", "centimeter", "centimeters", "centimetre", "centimetres");
+        registerUnitScale(map, new UnitScale("length", 1000), "m", "meter", "meters", "metre", "metres");
+        registerUnitScale(map, new UnitScale("length", 1000000), "km", "kilometer", "kilometers", "kilometre", "kilometres");
+        return map;
+    }
+
     private static UnitScale unitScale(String value) {
-        if (value.matches("s|sec|secs|second|seconds")) return new UnitScale("time", 1);
-        if (value.matches("min|mins|minute|minutes")) return new UnitScale("time", 60);
-        if (value.matches("h|hr|hrs|hour|hours")) return new UnitScale("time", 3600);
-        if (value.matches("ml|milliliter|milliliters|millilitre|millilitres")) return new UnitScale("volume", 1);
-        if (value.matches("l|liter|liters|litre|litres")) return new UnitScale("volume", 1000);
-        if (value.matches("mg|milligram|milligrams")) return new UnitScale("mass", 1);
-        if (value.matches("g|gram|grams")) return new UnitScale("mass", 1000);
-        if (value.matches("kg|kilogram|kilograms")) return new UnitScale("mass", 1000000);
-        if (value.matches("mm|millimeter|millimeters|millimetre|millimetres")) return new UnitScale("length", 1);
-        if (value.matches("cm|centimeter|centimeters|centimetre|centimetres")) return new UnitScale("length", 10);
-        if (value.matches("m|meter|meters|metre|metres")) return new UnitScale("length", 1000);
-        if (value.matches("km|kilometer|kilometers|kilometre|kilometres")) return new UnitScale("length", 1000000);
-        return null;
+        return UNIT_SCALES.get(value);
     }
 
     private static UnitConversion unitConversion(String from, String to, String type) {
@@ -2341,112 +2357,122 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
+    private static JSONObject loadAiProfile(SQLiteDatabase db) throws Exception {
+        JSONObject profile = new JSONObject();
+        try (Cursor u = db.rawQuery("SELECT name, role, context, goals, timezone FROM users WHERE id = ?", new String[]{DEFAULT_USER_ID})) {
+            if (u.moveToFirst()) {
+                profile.put("name", u.getString(0));
+                profile.put("role", u.getString(1));
+                profile.put("context", u.getString(2));
+                profile.put("goals", u.getString(3));
+                profile.put("timezone", displayTimezone(u.getString(4)));
+            }
+        }
+        return profile;
+    }
+
+    private static JSONArray loadAiTasks(SQLiteDatabase db) throws Exception {
+        JSONArray tasks = new JSONArray();
+        try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
+            while (t.moveToNext()) {
+                JSONObject item = new JSONObject();
+                item.put("title", t.getString(0));
+                item.put("notes", t.getString(1));
+                item.put("tag", t.getString(2));
+                item.put("kind", t.getString(3));
+                item.put("priority", t.getString(4));
+                item.put("due_at", t.isNull(5) ? JSONObject.NULL : t.getString(5));
+                item.put("done", t.getInt(6) == 1);
+                item.put("id", t.getString(7));
+                item.put("completed_at", t.isNull(8) ? JSONObject.NULL : t.getString(8));
+                tasks.put(item);
+            }
+        }
+        return tasks;
+    }
+
+    private static JSONArray loadAiOpenTasks(SQLiteDatabase db) throws Exception {
+        JSONArray openTasks = new JSONArray();
+        try (Cursor ot = db.rawQuery("SELECT id, title, tag, kind, priority, due_at, done FROM tasks WHERE user_id = ? AND done = 0 ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT 300", new String[]{DEFAULT_USER_ID})) {
+            while (ot.moveToNext()) {
+                JSONObject item = new JSONObject();
+                item.put("id", ot.getString(0));
+                item.put("title", ot.getString(1));
+                item.put("tag", ot.getString(2));
+                item.put("kind", ot.getString(3));
+                item.put("priority", ot.getString(4));
+                item.put("due_at", ot.isNull(5) ? JSONObject.NULL : ot.getString(5));
+                item.put("done", ot.getInt(6) == 1);
+                openTasks.put(item);
+            }
+        }
+        return openTasks;
+    }
+
+    private static JSONArray loadAiJournal(SQLiteDatabase db) throws Exception {
+        JSONArray journal = new JSONArray();
+        try (Cursor j = db.rawQuery("SELECT substr(body, 1, 1200), substr(summary, 1, 600), created_at, id FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT 20", new String[]{DEFAULT_USER_ID})) {
+            while (j.moveToNext()) {
+                JSONObject item = new JSONObject();
+                item.put("body", j.getString(0));
+                item.put("summary", j.isNull(1) ? JSONObject.NULL : j.getString(1));
+                item.put("created_at", j.getString(2));
+                item.put("id", j.getString(3));
+                journal.put(item);
+            }
+        }
+        return journal;
+    }
+
+    private static JSONArray loadAiHistory(SQLiteDatabase db) throws Exception {
+        JSONArray history = new JSONArray();
+        ArrayList<JSONObject> hList = new ArrayList<>();
+        try (Cursor h = db.rawQuery("SELECT role, substr(content, 1, 1500), proposal, applied, created_at FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12", new String[]{DEFAULT_USER_ID})) {
+            while (h.moveToNext()) {
+                JSONObject item = new JSONObject();
+                item.put("role", h.getString(0));
+                item.put("content", h.getString(1));
+                String proposalSummary = summarizeProposal(h.getString(2));
+                if (!proposalSummary.isEmpty()) item.put("proposal_summary", proposalSummary);
+                item.put("applied", h.getInt(3) == 1);
+                item.put("sent_at", h.getString(4));
+                hList.add(item);
+            }
+        }
+        for (int i = hList.size() - 1; i >= 0; i--) {
+            history.put(hList.get(i));
+        }
+        return history;
+    }
+
+    private static JSONObject loadAiMetricEntryTotals(SQLiteDatabase db, List<String> activeMetricIds) throws Exception {
+        JSONObject entryTotals = new JSONObject();
+        try (Cursor tc = db.rawQuery("SELECT metric_id, COUNT(*) FROM metric_entries WHERE user_id = ? GROUP BY metric_id", new String[]{DEFAULT_USER_ID})) {
+            while (tc.moveToNext()) {
+                String mid = tc.getString(0);
+                entryTotals.put(mid, tc.getInt(1));
+                activeMetricIds.add(mid);
+            }
+        }
+        return entryTotals;
+    }
+
     public JSONObject getAiContext() throws Exception {
         JSONObject ctx = new JSONObject();
         SQLiteDatabase db = getReadableDatabase();
         db.beginTransactionNonExclusive();
         try {
             ctx.put("now", nowIso());
-
-            // Profile
-            JSONObject profile = new JSONObject();
-            try (Cursor u = db.rawQuery("SELECT name, role, context, goals, timezone FROM users WHERE id = ?", new String[]{DEFAULT_USER_ID})) {
-                if (u.moveToFirst()) {
-                    profile.put("name", u.getString(0));
-                    profile.put("role", u.getString(1));
-                    profile.put("context", u.getString(2));
-                    profile.put("goals", u.getString(3));
-                    profile.put("timezone", displayTimezone(u.getString(4)));
-                }
-            }
-            ctx.put("profile", profile);
-
-            // Tasks
-            JSONArray tasks = new JSONArray();
-            try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
-                while (t.moveToNext()) {
-                    JSONObject item = new JSONObject();
-                    item.put("title", t.getString(0));
-                    item.put("notes", t.getString(1));
-                    item.put("tag", t.getString(2));
-                    item.put("kind", t.getString(3));
-                    item.put("priority", t.getString(4));
-                    item.put("due_at", t.isNull(5) ? JSONObject.NULL : t.getString(5));
-                    item.put("done", t.getInt(6) == 1);
-                    item.put("id", t.getString(7));
-                    item.put("completed_at", t.isNull(8) ? JSONObject.NULL : t.getString(8));
-                    tasks.put(item);
-                }
-            }
-            ctx.put("tasks", tasks);
-
-            // All open tasks (up to 300) for complete bucketed first-message snapshot.
-            JSONArray openTasks = new JSONArray();
-            try (Cursor ot = db.rawQuery("SELECT id, title, tag, kind, priority, due_at, done FROM tasks WHERE user_id = ? AND done = 0 ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT 300", new String[]{DEFAULT_USER_ID})) {
-                while (ot.moveToNext()) {
-                    JSONObject item = new JSONObject();
-                    item.put("id", ot.getString(0));
-                    item.put("title", ot.getString(1));
-                    item.put("tag", ot.getString(2));
-                    item.put("kind", ot.getString(3));
-                    item.put("priority", ot.getString(4));
-                    item.put("due_at", ot.isNull(5) ? JSONObject.NULL : ot.getString(5));
-                    item.put("done", ot.getInt(6) == 1);
-                    openTasks.put(item);
-                }
-            }
-            ctx.put("open_tasks", openTasks);
-
-            // Journal
-            JSONArray journal = new JSONArray();
-            try (Cursor j = db.rawQuery("SELECT substr(body, 1, 1200), substr(summary, 1, 600), created_at, id FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT 20", new String[]{DEFAULT_USER_ID})) {
-                while (j.moveToNext()) {
-                    JSONObject item = new JSONObject();
-                    item.put("body", j.getString(0));
-                    item.put("summary", j.isNull(1) ? JSONObject.NULL : j.getString(1));
-                    item.put("created_at", j.getString(2));
-                    item.put("id", j.getString(3));
-                    journal.put(item);
-                }
-            }
-            ctx.put("journal", journal);
-
-            // History (with compact proposal summary so follow-ups know what was proposed)
-            JSONArray history = new JSONArray();
-            ArrayList<JSONObject> hList = new ArrayList<>();
-            try (Cursor h = db.rawQuery("SELECT role, substr(content, 1, 1500), proposal, applied, created_at FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12", new String[]{DEFAULT_USER_ID})) {
-                while (h.moveToNext()) {
-                    JSONObject item = new JSONObject();
-                    item.put("role", h.getString(0));
-                    item.put("content", h.getString(1));
-                    String proposalSummary = summarizeProposal(h.getString(2));
-                    if (!proposalSummary.isEmpty()) item.put("proposal_summary", proposalSummary);
-                    item.put("applied", h.getInt(3) == 1);
-                    item.put("sent_at", h.getString(4));
-                    hList.add(item);
-                }
-            }
-            for (int i = hList.size() - 1; i >= 0; i--) {
-                history.put(hList.get(i));
-            }
-            ctx.put("history", history);
-
+            ctx.put("profile", loadAiProfile(db));
+            ctx.put("tasks", loadAiTasks(db));
+            ctx.put("open_tasks", loadAiOpenTasks(db));
+            ctx.put("journal", loadAiJournal(db));
+            ctx.put("history", loadAiHistory(db));
             ctx.put("metrics", queryObjects(db,
                     "SELECT id,title,type,unit,goal,frequency,aggregation,category,tags,substr(notes, 1, 400) AS notes,icon,pinned,created_at,updated_at FROM metrics WHERE user_id = ? ORDER BY created_at DESC",
                     new String[]{DEFAULT_USER_ID}));
-
-            // Per-metric entry totals and up to 25 newest entries per metric (capped at 250 total)
-            // queried per metric via index so high-frequency trackers never starve quieter ones.
-            JSONObject entryTotals = new JSONObject();
             List<String> activeMetricIds = new ArrayList<>();
-            try (Cursor tc = db.rawQuery("SELECT metric_id, COUNT(*) FROM metric_entries WHERE user_id = ? GROUP BY metric_id", new String[]{DEFAULT_USER_ID})) {
-                while (tc.moveToNext()) {
-                    String mid = tc.getString(0);
-                    entryTotals.put(mid, tc.getInt(1));
-                    activeMetricIds.add(mid);
-                }
-            }
-            ctx.put("metricEntryTotals", entryTotals);
+            ctx.put("metricEntryTotals", loadAiMetricEntryTotals(db, activeMetricIds));
             ctx.put("metricEntries", queryRecentEntriesPerMetric(db, activeMetricIds, 25, 250));
             ctx.put("memoryCatalog", listMemories(db, false));
 

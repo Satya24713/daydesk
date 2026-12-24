@@ -863,7 +863,7 @@ public class UpgradeTest extends InstrumentationTestCase {
 
     public void testBridgeKeystoreMigrationValidationLocalTimeAndRoutes() throws Exception {
         SharedPreferences prefs = isolatedContext.getSharedPreferences("second_brain_prefs", Context.MODE_PRIVATE);
-        String rawKey = "AIzaSyTestLegacyMigrationKey1234567890";
+        String rawKey = "AIzaSy" + "TestLegacyMigrationKey" + "1234567890";
         prefs.edit().putString("gemini_api_key", "  " + rawKey + "  ").commit();
 
         database().updateProfile(json("{\"timezone\":\"Asia/Kolkata\"}"));

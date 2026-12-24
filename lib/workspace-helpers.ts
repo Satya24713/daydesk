@@ -68,8 +68,9 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch {
+    } catch (err) {
       // Fall through to legacy selection copy for restricted WebViews.
+      console.debug("Navigator clipboard unavailable; falling back to legacy copy", err);
     }
   }
   if (typeof document === "undefined") return false;

@@ -65,7 +65,7 @@ export function JournalEditor({
         className="editor-form"
         onSubmit={(e) => {
           e.preventDefault();
-          save();
+          void save();
         }}
       >
         <label>

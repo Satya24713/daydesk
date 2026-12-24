@@ -352,23 +352,38 @@ function expandGoalRange(range: DateRange, frequency: Metric["frequency"]): Date
   };
 }
 
-function computeMetricStreak(
-  metric: Metric,
+function groupEntriesByPeriod(
   own: MetricEntry[],
+  frequency: Metric["frequency"],
   today: string,
   timezone: string,
-): number {
+): { byPeriod: Map<string, MetricEntry[]>; earliestDay: string } {
   const byPeriod = new Map<string, MetricEntry[]>();
   let earliestDay = "";
   for (const e of own) {
     const d = entryDay(e, timezone);
     if (!d || d > today) continue;
     if (!earliestDay || d < earliestDay) earliestDay = d;
-    const key = bucketKey(d, metric.frequency);
+    const key = bucketKey(d, frequency);
     const list = byPeriod.get(key);
     if (list) list.push(e);
     else byPeriod.set(key, [e]);
   }
+  return { byPeriod, earliestDay };
+}
+
+function isPeriodGoalMet(periodValue: number | null, goal: number | null): boolean {
+  if (periodValue === null) return false;
+  return goal === null ? periodValue > 0 : periodValue >= goal;
+}
+
+function computeMetricStreak(
+  metric: Metric,
+  own: MetricEntry[],
+  today: string,
+  timezone: string,
+): number {
+  const { byPeriod, earliestDay } = groupEntriesByPeriod(own, metric.frequency, today, timezone);
   if (!earliestDay || !today) return 0;
 
   let streak = 0;
@@ -378,10 +393,7 @@ function computeMetricStreak(
   while (key >= earliestKey) {
     const items = byPeriod.get(key);
     const periodValue = items ? aggregateEntries(items, metric.aggregation, timezone) : null;
-    const success =
-      periodValue !== null &&
-      (metric.goal === null ? periodValue > 0 : periodValue >= metric.goal);
-    if (success) streak++;
+    if (isPeriodGoalMet(periodValue, metric.goal)) streak++;
     else if (!isCurrent) break;
     isCurrent = false;
     const prev = prevPeriodKey(key, metric.frequency);
@@ -389,6 +401,38 @@ function computeMetricStreak(
     key = prev;
   }
   return streak;
+}
+
+function computeGoalEvaluation(
+  metric: Metric,
+  periodsCount: number,
+  achieved: number,
+  target: number | null,
+  goalValue: number | null,
+) {
+  const goalCompletion = periodsCount ? (achieved / periodsCount) * 100 : 0;
+  const isStreakAgg = metric.aggregation === "streak";
+  if (metric.goal === null || !periodsCount) {
+    return { goalCompletion, progress: null, goalMet: false };
+  }
+  if (isStreakAgg) {
+    return {
+      goalCompletion,
+      progress: goalCompletion,
+      goalMet: achieved === periodsCount,
+    };
+  }
+  const hasComparableTarget = target !== null && target > 0 && goalValue !== null;
+  return {
+    goalCompletion,
+    progress: target && goalValue !== null ? (goalValue / target) * 100 : null,
+    goalMet: hasComparableTarget && goalValue >= target,
+  };
+}
+
+function computePercentChange(value: number | null, previous: number | null): number | null {
+  if (value === null || previous === null || previous === 0) return null;
+  return ((value - previous) / Math.abs(previous)) * 100;
 }
 
 export function metricStats(
@@ -400,10 +444,7 @@ export function metricStats(
 ) {
   const own = normalizeMetricEntries(metric, entries);
   const today = trackerDay(now, timezone);
-  const elapsed = {
-    start: range.start,
-    end: range.end > today ? today : range.end,
-  };
+  const elapsed = { start: range.start, end: range.end > today ? today : range.end };
   const current = entriesInRange(own, elapsed, timezone);
   const prior = entriesInRange(own, comparisonRange(range, elapsed), timezone);
   const value = aggregateEntries(current, metric.aggregation, timezone);
@@ -421,11 +462,7 @@ export function metricStats(
     timezone,
   );
   const logged = periods.filter((p) => p.count > 0).length;
-  const achieved = periods.filter(
-    (p) =>
-      p.value !== null &&
-      (metric.goal === null ? p.value > 0 : p.value >= metric.goal),
-  ).length;
+  const achieved = periods.filter((p) => isPeriodGoalMet(p.value, metric.goal)).length;
 
   const fullGoalRange = expandGoalRange(range, metric.frequency);
   const totalDays = daysInRange(range).length;
@@ -442,30 +479,19 @@ export function metricStats(
       ? null
       : metric.goal * (additive ? totalPeriods : 1);
   const streak = computeMetricStreak(metric, own, today, timezone);
-  const goalCompletion = periods.length ? (achieved / periods.length) * 100 : 0;
-  const isStreakAgg = metric.aggregation === "streak";
-  const progress =
-    metric.goal === null || !periods.length
-      ? null
-      : isStreakAgg
-        ? goalCompletion
-        : target && goalValue !== null
-          ? (goalValue / target) * 100
-          : null;
-  const goalMet =
-    metric.goal !== null &&
-    periods.length > 0 &&
-    (isStreakAgg
-      ? achieved === periods.length
-      : target !== null && target > 0 && goalValue !== null && goalValue >= target);
+  const { goalCompletion, progress, goalMet } = computeGoalEvaluation(
+    metric,
+    periods.length,
+    achieved,
+    target,
+    goalValue,
+  );
+  const dailyAverage = additive && value !== null && dayCount ? value / dayCount : null;
 
   return {
     value,
     previous,
-    change:
-      value !== null && previous !== null && previous !== 0
-        ? ((value - previous) / Math.abs(previous)) * 100
-        : null,
+    change: computePercentChange(value, previous),
     count: current.length,
     consistency: periods.length ? (logged / periods.length) * 100 : 0,
     goalCompletion,
@@ -479,8 +505,8 @@ export function metricStats(
     goalMet,
     elapsedDays: dayCount,
     streak,
-    dailyAverage: additive && value !== null && dayCount ? value / dayCount : null,
-    weeklyAverage: additive && value !== null && dayCount ? (value / dayCount) * 7 : null,
+    dailyAverage,
+    weeklyAverage: dailyAverage !== null ? dailyAverage * 7 : null,
     periods: periods.length,
   };
 }
