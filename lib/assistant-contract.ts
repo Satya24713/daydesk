@@ -1,4 +1,4 @@
-import { actionSchema } from "./validation.ts";
+import { actionsArraySchema } from "./validation.ts";
 import {
   AGGREGATIONS,
   METRIC_TYPES,
@@ -49,7 +49,7 @@ export function readProposal(value: unknown): {
   if (object(value) && Array.isArray(value.actions)) value = value.actions;
   if (!Array.isArray(value) || value.length > 12)
     return { actions: [], error: invalidProposalMessage };
-  const actions: Action[] = [];
+  const cleaned: Record<string, unknown>[] = [];
   for (const item of value) {
     if (!object(item)) return { actions: [], error: invalidProposalMessage };
     const clean = { ...item };
@@ -58,11 +58,11 @@ export function readProposal(value: unknown): {
       if (fieldValue === null && !["due_at", "end_at", "goal"].includes(key))
         delete clean[key];
     }
-    const parsed = actionSchema.safeParse(clean);
-    if (!parsed.success) return { actions: [], error: invalidProposalMessage };
-    actions.push(parsed.data as Action);
+    cleaned.push(clean);
   }
-  return { actions };
+  const parsed = actionsArraySchema.safeParse(cleaned);
+  if (!parsed.success) return { actions: [], error: invalidProposalMessage };
+  return { actions: parsed.data as Action[] };
 }
 
 export function safeMessages(value: unknown): Message[] {

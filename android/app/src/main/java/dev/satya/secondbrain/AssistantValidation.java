@@ -190,96 +190,35 @@ final class AssistantValidation {
                 if (update || delete) string(action, "id", 100, true, true);
                 switch (type) {
                     case "task": case "task_update":
-                        aliasDate(action, "due_at", "due_at_local", "due_date_local", "dueDate", "due");
-                        aliasDate(action, "notes", "description");
-                        aliasDate(action, "metric_id", "linked_metric_id", "tracker_id");
-                        keys(action, "type", "id", "title", "notes", "tag", "kind", "priority", "due_at", "done", "metric_id");
-                        string(action, "title", 240, !update, true);
-                        optionalText(action, "notes", 5000); optionalText(action, "tag", 60);
-                        optionalText(action, "metric_id", 100);
-                        choice(action, "kind", "task|event", update ? null : "task");
-                        choice(action, "priority", "normal|high|low", update ? null : "normal");
-                        date(action, "due_at", false, true, timezone);
-                        coerceBoolean(action, "done");
-                        if (action.has("done") && !(action.opt("done") instanceof Boolean)) throw new Exception("done must be boolean");
-                        if (!update) {
-                            action.remove("id");
-                            action.remove("done");
-                            if (action.optString("metric_id", "").trim().isEmpty()) {
-                                action.remove("metric_id");
-                            }
-                        }
+                        validateTaskAction(action, update, timezone);
                         break;
                     case "tracker":
-                        if (!allowLegacyTracker) throw new Exception("Unsupported action");
-                        aliasDate(action, "due_at", "due_at_local", "due_date_local", "dueDate");
-                        keys(action, "type", "title", "due_at");
-                        string(action, "title", 240, true, true); date(action, "due_at", false, true, timezone);
+                        validateLegacyTrackerAction(action, allowLegacyTracker, timezone);
                         break;
                     case "journal": case "journal_update":
-                        keys(action, "type", "id", "body", "summary");
-                        if (!update) action.remove("id");
-                        string(action, "body", 12000, !update, true); optionalText(action, "summary", 2000);
+                        validateJournalAction(action, update);
                         break;
                     case "profile":
-                        keys(action, "type", "name", "role", "context", "goals", "timezone");
-                        string(action, "name", 100, false, true); optionalText(action, "role", 100);
-                        optionalText(action, "context", 1000); optionalText(action, "goals", 2000);
-                        if (action.has("timezone")) { string(action, "timezone", 100, true, true); timezone(action.getString("timezone")); }
+                        validateProfileAction(action);
                         break;
                     case "metric": case "metric_update":
-                        keys(action, "type", "id", "title", "metric_type", "unit", "goal", "frequency", "aggregation", "category", "tags", "notes", "icon", "pinned");
-                        if (!update) action.remove("id");
-                        string(action, "title", 240, !update, true);
-                        choice(action, "metric_type", "quantity|duration|count|score|event|yes_no|time_interval", update ? null : "quantity");
-                        choice(action, "frequency", "daily|weekly|monthly", update ? null : "daily");
-                        choice(action, "aggregation", "sum|average|count|latest|max|streak|percentage", update ? null : "sum");
-                        optionalText(action, "unit", 40); optionalText(action, "category", 120);
-                        optionalText(action, "tags", 500); optionalText(action, "notes", 5000);
-                        optionalText(action, "icon", 32);
-                        coerceBoolean(action, "pinned");
-                        if (action.has("pinned") && action.isNull("pinned")) action.remove("pinned");
-                        if (action.has("pinned") && !(action.opt("pinned") instanceof Boolean)) throw new Exception("pinned must be boolean");
-                        if (action.has("goal") && !action.isNull("goal") && number(action, "goal") <= 0) throw new Exception("goal must be positive");
-                        if ("time_interval".equals(action.optString("metric_type")) && (!update || action.has("unit"))) {
-                            String unit = action.optString("unit", "").trim().toLowerCase(java.util.Locale.US);
-                            if (!unit.matches("m|min|mins|minute|minutes|h|hr|hrs|hour|hours|s|sec|secs|second|seconds")) throw new Exception("Invalid interval unit");
-                        }
+                        validateMetricAction(action, update);
                         break;
                     case "metric_entry": case "metric_entry_update":
-                        aliasDate(action, "recorded_at", "recorded_at_local");
-                        aliasDate(action, "end_at", "end_at_local");
-                        keys(action, "type", "id", "metric_id", "metric_ref", "value", "recorded_at", "end_at", "notes", "tags");
-                        if (!update) action.remove("id");
-                        if (action.isNull("metric_id")) action.remove("metric_id");
-                        if (action.isNull("metric_ref")) action.remove("metric_ref");
-                        string(action, "metric_id", 100, false, true);
-                        if (action.has("metric_ref")) {
-                            double index = number(action, "metric_ref");
-                            if (update || action.has("metric_id") || index != Math.floor(index) || index < 0 || index >= i
-                                || !"metric".equals(normalized.getJSONObject((int) index).getString("type"))) throw new Exception("Invalid metric reference");
-                        } else if (!update && !action.has("metric_id")) throw new Exception("An entry needs a tracker");
-                        date(action, "recorded_at", !update, false, timezone); date(action, "end_at", false, true, timezone);
-                        if (!update && (!action.has("value") || action.isNull("value")) && action.has("end_at") && !action.isNull("end_at")) {
-                            action.put("value", 0);
-                        }
-                        if (!update || action.has("value")) number(action, "value");
-                        if (action.has("recorded_at") && !action.isNull("end_at") && action.has("end_at")
-                            && action.getString("end_at").compareTo(action.getString("recorded_at")) <= 0) throw new Exception("Invalid interval end");
-                        optionalText(action, "notes", 5000); optionalText(action, "tags", 500);
+                        validateEntryAction(action, update, i, normalized, timezone);
                         break;
                     case "memory": case "memory_update":
-                        keys(action, "type", "id", "title", "filename", "content", "summary");
-                        if (!update) action.remove("id");
-                        string(action, "title", 240, !update, true); string(action, "filename", 120, !update, true);
-                        if (action.has("filename") && !action.getString("filename").matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.md$")) throw new Exception("Invalid Markdown filename");
-                        string(action, "content", 20000, !update, true); optionalText(action, "summary", 500);
+                        validateMemoryAction(action, update);
                         break;
                     case "task_delete": case "journal_delete": case "metric_delete": case "metric_entry_delete": case "memory_delete":
-                        keys(action, "type", "id"); break;
-                    default: throw new Exception("Unsupported action");
+                        keys(action, "type", "id");
+                        break;
+                    default:
+                        throw new Exception("Unsupported action");
                 }
-                if ((update && action.length() == 2) || ("profile".equals(type) && action.length() == 1)) throw new Exception("An update needs changed fields");
+                if ((update && action.length() == 2) || ("profile".equals(type) && action.length() == 1)) {
+                    throw new Exception("An update needs changed fields");
+                }
                 normalized.put(action);
             }
             return normalized;
@@ -287,6 +226,123 @@ final class AssistantValidation {
             Log.w("DaydeskAI", "Action validation rejected: " + invalid.getMessage(), invalid);
             throw new PlanValidationException(invalid.getMessage(), invalid);
         }
+    }
+
+    private static void validateTaskAction(JSONObject action, boolean update, String timezone) throws Exception {
+        aliasDate(action, "due_at", "due_at_local", "due_date_local", "dueDate", "due");
+        aliasDate(action, "notes", "description");
+        aliasDate(action, "metric_id", "linked_metric_id", "tracker_id");
+        keys(action, "type", "id", "title", "notes", "tag", "kind", "priority", "due_at", "done", "metric_id");
+        string(action, "title", 240, !update, true);
+        optionalText(action, "notes", 5000);
+        optionalText(action, "tag", 60);
+        optionalText(action, "metric_id", 100);
+        choice(action, "kind", "task|event", update ? null : "task");
+        choice(action, "priority", "normal|high|low", update ? null : "normal");
+        date(action, "due_at", false, true, timezone);
+        coerceBoolean(action, "done");
+        if (action.has("done") && !(action.opt("done") instanceof Boolean)) throw new Exception("done must be boolean");
+        if (!update) {
+            action.remove("id");
+            action.remove("done");
+            if (action.optString("metric_id", "").trim().isEmpty()) {
+                action.remove("metric_id");
+            }
+        }
+    }
+
+    private static void validateLegacyTrackerAction(JSONObject action, boolean allowLegacyTracker, String timezone) throws Exception {
+        if (!allowLegacyTracker) throw new Exception("Unsupported action");
+        aliasDate(action, "due_at", "due_at_local", "due_date_local", "dueDate");
+        keys(action, "type", "title", "due_at");
+        string(action, "title", 240, true, true);
+        date(action, "due_at", false, true, timezone);
+    }
+
+    private static void validateJournalAction(JSONObject action, boolean update) throws Exception {
+        keys(action, "type", "id", "body", "summary");
+        if (!update) action.remove("id");
+        string(action, "body", 12000, !update, true);
+        optionalText(action, "summary", 2000);
+    }
+
+    private static void validateProfileAction(JSONObject action) throws Exception {
+        keys(action, "type", "name", "role", "context", "goals", "timezone");
+        string(action, "name", 100, false, true);
+        optionalText(action, "role", 100);
+        optionalText(action, "context", 1000);
+        optionalText(action, "goals", 2000);
+        if (action.has("timezone")) {
+            string(action, "timezone", 100, true, true);
+            timezone(action.getString("timezone"));
+        }
+    }
+
+    private static void validateMetricAction(JSONObject action, boolean update) throws Exception {
+        keys(action, "type", "id", "title", "metric_type", "unit", "goal", "frequency", "aggregation", "category", "tags", "notes", "icon", "pinned");
+        if (!update) action.remove("id");
+        string(action, "title", 240, !update, true);
+        choice(action, "metric_type", "quantity|duration|count|score|event|yes_no|time_interval", update ? null : "quantity");
+        choice(action, "frequency", "daily|weekly|monthly", update ? null : "daily");
+        choice(action, "aggregation", "sum|average|count|latest|max|streak|percentage", update ? null : "sum");
+        optionalText(action, "unit", 40);
+        optionalText(action, "category", 120);
+        optionalText(action, "tags", 500);
+        optionalText(action, "notes", 5000);
+        optionalText(action, "icon", 32);
+        coerceBoolean(action, "pinned");
+        if (action.has("pinned") && action.isNull("pinned")) action.remove("pinned");
+        if (action.has("pinned") && !(action.opt("pinned") instanceof Boolean)) throw new Exception("pinned must be boolean");
+        if (action.has("goal") && !action.isNull("goal") && number(action, "goal") <= 0) throw new Exception("goal must be positive");
+        if ("time_interval".equals(action.optString("metric_type")) && (!update || action.has("unit"))) {
+            String unit = action.optString("unit", "").trim().toLowerCase(java.util.Locale.US);
+            if (!unit.matches("m|min|mins|minute|minutes|h|hr|hrs|hour|hours|s|sec|secs|second|seconds")) {
+                throw new Exception("Invalid interval unit");
+            }
+        }
+    }
+
+    private static void validateEntryAction(JSONObject action, boolean update, int index, JSONArray normalized, String timezone) throws Exception {
+        aliasDate(action, "recorded_at", "recorded_at_local");
+        aliasDate(action, "end_at", "end_at_local");
+        keys(action, "type", "id", "metric_id", "metric_ref", "value", "recorded_at", "end_at", "notes", "tags");
+        if (!update) action.remove("id");
+        if (action.isNull("metric_id")) action.remove("metric_id");
+        if (action.isNull("metric_ref")) action.remove("metric_ref");
+        string(action, "metric_id", 100, false, true);
+        if (action.has("metric_ref")) {
+            double refIndex = number(action, "metric_ref");
+            if (update || action.has("metric_id") || refIndex != Math.floor(refIndex) || refIndex < 0 || refIndex >= index
+                || !"metric".equals(normalized.getJSONObject((int) refIndex).getString("type"))) {
+                throw new Exception("Invalid metric reference");
+            }
+        } else if (!update && !action.has("metric_id")) {
+            throw new Exception("An entry needs a tracker");
+        }
+        date(action, "recorded_at", !update, false, timezone);
+        date(action, "end_at", false, true, timezone);
+        if (!update && (!action.has("value") || action.isNull("value")) && action.has("end_at") && !action.isNull("end_at")) {
+            action.put("value", 0);
+        }
+        if (!update || action.has("value")) number(action, "value");
+        if (action.has("recorded_at") && !action.isNull("end_at") && action.has("end_at")
+            && action.getString("end_at").compareTo(action.getString("recorded_at")) <= 0) {
+            throw new Exception("Invalid interval end");
+        }
+        optionalText(action, "notes", 5000);
+        optionalText(action, "tags", 500);
+    }
+
+    private static void validateMemoryAction(JSONObject action, boolean update) throws Exception {
+        keys(action, "type", "id", "title", "filename", "content", "summary");
+        if (!update) action.remove("id");
+        string(action, "title", 240, !update, true);
+        string(action, "filename", 120, !update, true);
+        if (action.has("filename") && !action.getString("filename").matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.md$")) {
+            throw new Exception("Invalid Markdown filename");
+        }
+        string(action, "content", 20000, !update, true);
+        optionalText(action, "summary", 500);
     }
 
     private static void aliasDate(JSONObject value, String target, String... aliases) throws Exception {

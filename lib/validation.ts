@@ -115,7 +115,37 @@ const baseActionSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 
-export const actionSchema = baseActionSchema.superRefine((action, ctx) => {
+const TIME_INTERVAL_UNIT_RE =
+  /^(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|s|sec|secs|second|seconds)$/i;
+
+function hasChangedUpdateFields(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
+  const obj = raw as Record<string, unknown>;
+  const type = typeof obj.type === "string" ? obj.type : "";
+  if (type.endsWith("_update")) {
+    return Object.keys(obj).some(
+      (k) => k !== "type" && k !== "id" && obj[k] !== undefined,
+    );
+  }
+  if (type === "profile") {
+    return Object.keys(obj).some((k) => k !== "type" && obj[k] !== undefined);
+  }
+  return true;
+}
+
+const validatedActionSchema = baseActionSchema.superRefine((action, ctx) => {
+  if (
+    (action.type === "metric" || action.type === "metric_update") &&
+    action.metric_type === "time_interval" &&
+    (action.type === "metric" || action.unit !== undefined) &&
+    !TIME_INTERVAL_UNIT_RE.test((action.unit ?? "").trim())
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Time intervals need a unit of min, hours, or seconds.",
+      path: ["unit"],
+    });
+  }
   if (action.type === "metric_entry") {
     const hasId = Boolean(action.metric_id);
     const hasRef = action.metric_ref !== undefined;
@@ -147,10 +177,41 @@ export const actionSchema = baseActionSchema.superRefine((action, ctx) => {
     });
   }
 });
+
+export const actionSchema = z
+  .unknown()
+  .superRefine((raw, ctx) => {
+    if (!hasChangedUpdateFields(raw)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "An update needs changed fields.",
+      });
+    }
+  })
+  .pipe(validatedActionSchema);
+
+export const actionsArraySchema = z
+  .array(actionSchema)
+  .max(12)
+  .superRefine((actions, ctx) => {
+    for (let i = 0; i < actions.length; i++) {
+      const action = actions[i];
+      if (action.type === "metric_entry" && action.metric_ref !== undefined) {
+        const ref = action.metric_ref;
+        if (ref < 0 || ref >= i || actions[ref]?.type !== "metric") {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Invalid metric reference.",
+            path: [i, "metric_ref"],
+          });
+        }
+      }
+    }
+  });
 export const aiResultSchema = z
   .object({
     reply: text(10000),
-    actions: z.array(actionSchema).max(12),
+    actions: actionsArraySchema,
     recall: z.array(text(100).min(1)).max(10).optional(),
   })
   .strict()

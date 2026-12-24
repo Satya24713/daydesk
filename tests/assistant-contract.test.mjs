@@ -150,6 +150,88 @@ test("Bad stored dates cannot crash task or message formatting", () => {
   assert.equal(dayKey(new Date(NaN), "Asia/Kolkata"), "");
 });
 
+test("Cross-layer action invariants reject empty update/profile patches, invalid time_interval units, and out-of-order metric_ref", () => {
+  // 1. Empty *_update and profile patches
+  for (const emptyPatch of [
+    { type: "task_update", id: "task-1" },
+    { type: "journal_update", id: "journal-1" },
+    { type: "metric_update", id: "metric-1" },
+    { type: "metric_entry_update", id: "entry-1" },
+    { type: "memory_update", id: "memory-1" },
+    { type: "profile" },
+  ]) {
+    assert.deepEqual(readProposal([emptyPatch]), {
+      actions: [],
+      error: invalidProposalMessage,
+    });
+    assert.equal(
+      aiResultSchema.safeParse({ reply: "Updated.", actions: [emptyPatch] }).success,
+      false,
+    );
+  }
+
+  // 2. time_interval unit rules
+  for (const badMetric of [
+    { type: "metric", title: "Sleep", metric_type: "time_interval", unit: "ml" },
+    { type: "metric", title: "Sleep", metric_type: "time_interval", unit: "" },
+    { type: "metric", title: "Sleep", metric_type: "time_interval" },
+    { type: "metric_update", id: "m-1", metric_type: "time_interval", unit: "kg" },
+  ]) {
+    assert.deepEqual(readProposal([badMetric]), {
+      actions: [],
+      error: invalidProposalMessage,
+    });
+    assert.equal(
+      aiResultSchema.safeParse({ reply: "Created.", actions: [badMetric] }).success,
+      false,
+    );
+  }
+  for (const goodMetric of [
+    { type: "metric", title: "Sleep", metric_type: "time_interval", unit: "hours" },
+    { type: "metric", title: "Nap", metric_type: "time_interval", unit: "min" },
+    { type: "metric_update", id: "m-1", metric_type: "time_interval", unit: "s" },
+  ]) {
+    assert.equal(readProposal([goodMetric]).error, undefined);
+    assert.equal(
+      aiResultSchema.safeParse({ reply: "Created.", actions: [goodMetric] }).success,
+      true,
+    );
+  }
+
+  // 3. metric_ref bounds and target-type ordering
+  const selfRef = [
+    { type: "metric_entry", metric_ref: 0, value: 5, recorded_at: "2026-09-27T10:00:00Z" },
+  ];
+  const forwardRef = [
+    { type: "metric_entry", metric_ref: 1, value: 5, recorded_at: "2026-09-27T10:00:00Z" },
+    { type: "metric", title: "Water", metric_type: "quantity", unit: "ml" },
+  ];
+  const nonMetricRef = [
+    { type: "task", title: "Not a metric" },
+    { type: "metric_entry", metric_ref: 0, value: 5, recorded_at: "2026-09-27T10:00:00Z" },
+  ];
+  for (const badPlan of [selfRef, forwardRef, nonMetricRef]) {
+    assert.deepEqual(readProposal(badPlan), {
+      actions: [],
+      error: invalidProposalMessage,
+    });
+    assert.equal(
+      aiResultSchema.safeParse({ reply: "Logged.", actions: badPlan }).success,
+      false,
+    );
+  }
+  const validPlan = [
+    { type: "metric", title: "Water", metric_type: "quantity", unit: "ml" },
+    { type: "metric_entry", metric_ref: 0, value: 250, recorded_at: "2026-09-27T10:00:00Z" },
+  ];
+  assert.equal(readProposal(validPlan).error, undefined);
+  assert.equal(
+    aiResultSchema.safeParse({ reply: "Logged.", actions: validPlan }).success,
+    true,
+  );
+});
+
+
 test("Invalid saved timezone falls back consistently instead of breaking rendering", () => {
   const due = "2026-09-27T04:00:00Z";
   const now = new Date("2026-09-26T04:00:00Z");
