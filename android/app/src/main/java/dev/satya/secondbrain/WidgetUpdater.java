@@ -30,18 +30,15 @@ public final class WidgetUpdater {
         Context appContext = context.getApplicationContext();
         AppWidgetManager manager = AppWidgetManager.getInstance(appContext);
         if (manager == null) return;
-        sendUpdate(appContext, manager, TodayMomentumWidgetProvider.class, R.id.widget_today_list);
-        sendUpdate(appContext, manager, QuickHabitWidgetProvider.class, R.id.widget_trackers_list);
-        sendUpdate(appContext, manager, QuickAiWidgetProvider.class, 0);
+        sendUpdate(appContext, manager, TodayMomentumWidgetProvider.class);
+        sendUpdate(appContext, manager, QuickHabitWidgetProvider.class);
+        sendUpdate(appContext, manager, QuickAiWidgetProvider.class);
     }
 
-    private static void sendUpdate(Context context, AppWidgetManager manager, Class<?> providerClass, int listViewId) {
+    private static void sendUpdate(Context context, AppWidgetManager manager, Class<?> providerClass) {
         ComponentName component = new ComponentName(context, providerClass);
         int[] ids = manager.getAppWidgetIds(component);
         if (ids == null || ids.length == 0) return;
-        if (listViewId != 0) {
-            manager.notifyAppWidgetViewDataChanged(ids, listViewId);
-        }
         Intent intent = new Intent(context, providerClass);
         intent.setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
         intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
