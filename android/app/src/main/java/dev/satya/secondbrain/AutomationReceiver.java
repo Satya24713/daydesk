@@ -73,14 +73,14 @@ public class AutomationReceiver extends BroadcastReceiver {
         EXECUTOR.execute(() -> executeAutomation(appContext, autoId, false));
     }
 
-    static boolean executeAutomation(Context appContext, String autoId, boolean fromAlarm) {
+    static boolean executeAutomation(Context appContext, String autoId, boolean requireEnabled) {
         DatabaseHelper dbHelper = DatabaseHelper.getInstance(appContext);
         try {
             JSONObject auto = dbHelper.getAutomation(autoId);
             if (auto == null) return false;
 
             AlarmScheduler.AutomationRecord rec = AlarmScheduler.AutomationRecord.fromJson(auto);
-            if (fromAlarm && rec != null && !rec.enabled) return false;
+            if (requireEnabled && rec != null && !rec.enabled) return false;
 
             String name = auto.optString("name", "Automation").trim();
             String prompt = auto.optString("prompt", "").trim();
@@ -108,14 +108,6 @@ public class AutomationReceiver extends BroadcastReceiver {
         } catch (Exception e) {
             android.util.Log.w("DaydeskAuto", "Automation failed: " + e.getMessage());
             return isTransientError(e);
-        } finally {
-            if (fromAlarm) {
-                JSONObject latest = dbHelper.getAutomation(autoId);
-                AlarmScheduler.AutomationRecord rec = AlarmScheduler.AutomationRecord.fromJson(latest);
-                if (rec != null && rec.enabled) {
-                    AlarmScheduler.scheduleAutomation(appContext, rec);
-                }
-            }
         }
     }
 

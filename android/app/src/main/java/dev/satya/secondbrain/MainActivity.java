@@ -563,11 +563,8 @@ public class MainActivity extends AppCompatActivity {
                 bridge.emitVoiceEvent("error", "Microphone permission denied.");
             }
         } else if (requestCode == REQUEST_POST_NOTIFICATIONS) {
-            if (webView != null && !isFinishing() && !isDestroyed()) {
-                webView.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('daydesk:notification-permission-result'))",
-                        null
-                );
+            if (bridge != null && !isFinishing() && !isDestroyed()) {
+                bridge.emitWindowEvent("daydesk:notification-permission-result");
             }
         }
     }

@@ -1526,12 +1526,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 boolean done = patch.getBoolean("done");
                 cv.put("done", done ? 1 : 0);
                 if (done) {
-                    if (patch.has("completed_at") && !patch.isNull("completed_at")
-                            && patch.opt("completed_at") instanceof String
-                            && !patch.getString("completed_at").trim().isEmpty()) {
-                        cv.put("completed_at", validTimestamp(patch.getString("completed_at")));
-                    } else {
+                    if (!patch.has("completed_at") || patch.isNull("completed_at")) {
                         cv.put("completed_at", now);
+                    } else if (!(patch.opt("completed_at") instanceof String)) {
+                        throw new Exception("completed_at must be text.");
+                    } else {
+                        String rawCompletedAt = patch.getString("completed_at").trim();
+                        cv.put("completed_at", rawCompletedAt.isEmpty() ? now : validTimestamp(rawCompletedAt));
                     }
                 } else {
                     cv.putNull("completed_at");

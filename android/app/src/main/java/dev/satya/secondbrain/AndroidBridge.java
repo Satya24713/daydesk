@@ -348,6 +348,17 @@ public class AndroidBridge {
         });
     }
 
+    public void emitWindowEvent(String eventName) {
+        if (closed || webView == null || eventName == null || eventName.trim().isEmpty()) return;
+        String safeName = JSONObject.quote(eventName.trim()).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+        String script = "window.dispatchEvent(new CustomEvent(" + safeName + "));";
+        webView.post(() -> {
+            if (!closed) {
+                webView.evaluateJavascript(script, null);
+            }
+        });
+    }
+
     public void emitVoiceRms(float level) {
         if (closed || webView == null) return;
         float clamped = Float.isFinite(level) ? Math.max(0f, Math.min(1f, level)) : 0f;
