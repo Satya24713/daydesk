@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { metricSchema, entrySchema, memorySchema } from "./record-schemas.ts";
+import { metricSchema, entrySchema, memorySchema, isValidTimeIntervalUnit } from "./record-schemas.ts";
 const text = (max: number) => z.string().trim().max(max);
 export const dueSchema = z
   .string()
@@ -115,9 +115,6 @@ const baseActionSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 
-const TIME_INTERVAL_UNIT_RE =
-  /^(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|s|sec|secs|second|seconds)$/i;
-
 function hasChangedUpdateFields(raw: unknown): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
   const obj = raw as Record<string, unknown>;
@@ -138,7 +135,7 @@ const validatedActionSchema = baseActionSchema.superRefine((action, ctx) => {
     (action.type === "metric" || action.type === "metric_update") &&
     action.metric_type === "time_interval" &&
     (action.type === "metric" || action.unit !== undefined) &&
-    !TIME_INTERVAL_UNIT_RE.test((action.unit ?? "").trim())
+    !isValidTimeIntervalUnit(action.unit ?? "")
   ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

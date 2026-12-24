@@ -1,23 +1,14 @@
 /** Shared, timezone-aware measurement engine. Intervals belong to their ending day. */
 import { dayKey } from "./dates.ts";
-export const METRIC_TYPES = [
-  "quantity",
-  "duration",
-  "count",
-  "score",
-  "event",
-  "yes_no",
-  "time_interval",
-] as const;
-export const AGGREGATIONS = [
-  "sum",
-  "average",
-  "count",
-  "latest",
-  "max",
-  "streak",
-  "percentage",
-] as const;
+import {
+  AGGREGATIONS,
+  METRIC_FREQUENCIES,
+  METRIC_LIMITS,
+  METRIC_TYPES,
+  isValidTimeIntervalUnit,
+  validateEntryValueForMetricType,
+} from "./record-schemas.ts";
+export { AGGREGATIONS, METRIC_TYPES };
 export type Metric = {
   id: string;
   title: string;
@@ -80,13 +71,17 @@ export function parseMetric(input: unknown): MetricInput {
   if (!input || typeof input !== "object")
     throw new Error("A tracker is required.");
   const b = input as Record<string, unknown>;
-  const title = shortText(b.title, 240, "Title");
+  const title = shortText(b.title, METRIC_LIMITS.title, "Title");
   if (!title) throw new Error("Give your tracker a name.");
   if (!METRIC_TYPES.includes(b.type as Metric["type"]))
     throw new Error("Choose a supported measurement type.");
   if (!AGGREGATIONS.includes(b.aggregation as Metric["aggregation"]))
     throw new Error("Choose a supported aggregation.");
-  if (!["daily", "weekly", "monthly"].includes(String(b.frequency)))
+  if (
+    !METRIC_FREQUENCIES.includes(
+      String(b.frequency) as Metric["frequency"],
+    )
+  )
     throw new Error("Choose a daily, weekly, or monthly goal.");
   const goal =
     b.goal === null || b.goal === undefined || b.goal === "" ? null : b.goal;
@@ -97,20 +92,22 @@ export function parseMetric(input: unknown): MetricInput {
     throw new Error("A goal must be greater than zero, or left blank.");
   if (
     b.type === "time_interval" &&
-    secondsPerUnit(String(b.unit ?? "")) === null
+    !isValidTimeIntervalUnit(String(b.unit ?? ""))
   )
     throw new Error("Time intervals need a unit of min, hours, or seconds.");
   return {
     title,
     type: b.type as Metric["type"],
-    unit: shortText(b.unit ?? "", 40, "Unit"),
+    unit: shortText(b.unit ?? "", METRIC_LIMITS.unit, "Unit"),
     goal,
     frequency: b.frequency as Metric["frequency"],
     aggregation: b.aggregation as Metric["aggregation"],
-    category: shortText(b.category ?? "", 120, "Category"),
-    tags: shortText(b.tags ?? "", 500, "Tags"),
-    notes: shortText(b.notes ?? "", 5000, "Notes"),
-    ...(b.icon !== undefined ? { icon: shortText(b.icon ?? "", 32, "Icon") } : {}),
+    category: shortText(b.category ?? "", METRIC_LIMITS.category, "Category"),
+    tags: shortText(b.tags ?? "", METRIC_LIMITS.tags, "Tags"),
+    notes: shortText(b.notes ?? "", METRIC_LIMITS.notes, "Notes"),
+    ...(b.icon !== undefined
+      ? { icon: shortText(b.icon ?? "", METRIC_LIMITS.icon, "Icon") }
+      : {}),
     ...(b.pinned !== undefined
       ? { pinned: b.pinned === true || b.pinned === 1 }
       : {}),
@@ -153,24 +150,15 @@ export function parseMetricEntry(input: unknown, metric: Metric): EntryInput {
       throw new Error("The end must be after the start.");
     value = durationValue(recorded_at, end_at, metric.unit);
   }
-  if (typeof value !== "number" || !Number.isFinite(value))
-    throw new Error("Enter a valid number.");
-  if (
-    ["duration", "count", "event", "time_interval"].includes(metric.type) &&
-    value < 0
-  )
-    throw new Error("This measurement cannot be negative.");
-  if (["count", "event"].includes(metric.type) && !Number.isInteger(value))
-    throw new Error("Enter a whole number.");
-  if (metric.type === "yes_no" && value !== 0 && value !== 1)
-    throw new Error("Choose yes or no.");
+  const valueErr = validateEntryValueForMetricType(value as number, metric.type);
+  if (valueErr) throw new Error(valueErr);
   return {
     metric_id: metric.id,
-    value,
+    value: value as number,
     recorded_at,
     end_at,
-    notes: shortText(b.notes ?? "", 5000, "Notes"),
-    tags: shortText(b.tags ?? "", 500, "Tags"),
+    notes: shortText(b.notes ?? "", METRIC_LIMITS.notes, "Notes"),
+    tags: shortText(b.tags ?? "", METRIC_LIMITS.tags, "Tags"),
   };
 }
 export function trackerDay(value: string | Date, timezone: string) {

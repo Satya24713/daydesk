@@ -15,6 +15,13 @@ import {
   trackerDay,
   trackingRange,
 } from "../lib/tracking.ts";
+import {
+  METRIC_LIMITS,
+  entrySchema,
+  entrySchemaForMetricType,
+  metricSchema,
+  validateEntryValueForMetricType,
+} from "../lib/record-schemas.ts";
 
 test("Current weeks and months compare their elapsed portion against the previous calendar period", () => {
   assert.deepEqual(
@@ -398,4 +405,132 @@ test("isMetricPinned, parseMetric pinned flag, and quickLogStep handle intervals
   assert.equal(quickLogStep({ type: "duration", unit: "min" }), 15);
   assert.equal(quickLogStep({ type: "duration", unit: "hours" }), 1);
   assert.equal(quickLogStep({ type: "count", unit: "problems" }), 1);
+});
+
+test("Unified metric and entry schemas enforce integer count/event, binary yes_no, and field length boundaries", () => {
+  assert.deepEqual(METRIC_LIMITS, {
+    title: 240,
+    unit: 40,
+    category: 120,
+    tags: 500,
+    notes: 5000,
+    icon: 32,
+    metricId: 100,
+  });
+
+  // Integer constraints for count and event across parseMetricEntry, entrySchemaForMetricType, and helper
+  for (const type of ["count", "event"]) {
+    const metric = { ...water, type };
+    assert.equal(
+      parseMetricEntry({ metric_id: "water", value: 3, recorded_at: "2026-09-26T10:00:00Z" }, metric).value,
+      3,
+    );
+    assert.equal(validateEntryValueForMetricType(3, type), null);
+    assert.throws(
+      () => parseMetricEntry({ metric_id: "water", value: 1.5, recorded_at: "2026-09-26T10:00:00Z" }, metric),
+      /whole number/,
+    );
+    assert.throws(
+      () => parseMetricEntry({ metric_id: "water", value: -1, recorded_at: "2026-09-26T10:00:00Z" }, metric),
+      /cannot be negative/,
+    );
+    assert.equal(
+      entrySchemaForMetricType(type).safeParse({
+        metric_id: "water",
+        value: 2.5,
+        recorded_at: "2026-09-26T10:00:00Z",
+      }).success,
+      false,
+    );
+    assert.equal(
+      entrySchemaForMetricType(type).safeParse({
+        metric_id: "water",
+        value: 2,
+        recorded_at: "2026-09-26T10:00:00Z",
+      }).success,
+      true,
+    );
+  }
+
+  // Binary yes_no constraints
+  const yesNo = { ...water, type: "yes_no" };
+  assert.equal(parseMetricEntry({ metric_id: "water", value: 0, recorded_at: "2026-09-26T10:00:00Z" }, yesNo).value, 0);
+  assert.equal(parseMetricEntry({ metric_id: "water", value: 1, recorded_at: "2026-09-26T10:00:00Z" }, yesNo).value, 1);
+  for (const bad of [-1, 0.5, 2]) {
+    assert.throws(
+      () => parseMetricEntry({ metric_id: "water", value: bad, recorded_at: "2026-09-26T10:00:00Z" }, yesNo),
+      /yes or no/,
+    );
+    assert.equal(
+      entrySchemaForMetricType("yes_no").safeParse({
+        metric_id: "water",
+        value: bad,
+        recorded_at: "2026-09-26T10:00:00Z",
+      }).success,
+      false,
+    );
+  }
+
+  // Field length boundaries on metricSchema, entrySchema, and parseMetric (including unit: 40, icon: 32)
+  const baseMetric = {
+    title: "a".repeat(240),
+    type: "quantity",
+    unit: "u".repeat(40),
+    goal: 10,
+    frequency: "daily",
+    aggregation: "sum",
+    category: "c".repeat(120),
+    tags: "t".repeat(500),
+    notes: "n".repeat(5000),
+    icon: "i".repeat(32),
+  };
+  assert.equal(metricSchema.safeParse(baseMetric).success, true);
+  assert.equal(parseMetric(baseMetric).unit.length, 40);
+  assert.equal(parseMetric(baseMetric).icon.length, 32);
+
+  assert.equal(metricSchema.safeParse({ ...baseMetric, title: "a".repeat(241) }).success, false);
+  assert.equal(metricSchema.safeParse({ ...baseMetric, unit: "u".repeat(41) }).success, false);
+  assert.equal(metricSchema.safeParse({ ...baseMetric, category: "c".repeat(121) }).success, false);
+  assert.equal(metricSchema.safeParse({ ...baseMetric, tags: "t".repeat(501) }).success, false);
+  assert.equal(metricSchema.safeParse({ ...baseMetric, notes: "n".repeat(5001) }).success, false);
+  assert.equal(metricSchema.safeParse({ ...baseMetric, icon: "i".repeat(33) }).success, false);
+  assert.throws(() => parseMetric({ ...baseMetric, unit: "u".repeat(41) }), /40 characters/);
+  assert.throws(() => parseMetric({ ...baseMetric, icon: "i".repeat(33) }), /32 characters/);
+
+  assert.equal(
+    entrySchema.safeParse({
+      metric_id: "m".repeat(100),
+      value: 1,
+      recorded_at: "2026-09-26T10:00:00Z",
+      tags: "t".repeat(500),
+      notes: "n".repeat(5000),
+    }).success,
+    true,
+  );
+  assert.equal(
+    entrySchema.safeParse({
+      metric_id: "m".repeat(101),
+      value: 1,
+      recorded_at: "2026-09-26T10:00:00Z",
+    }).success,
+    false,
+  );
+  assert.equal(
+    entrySchema.safeParse({
+      metric_id: "water",
+      value: 1,
+      recorded_at: "2026-09-26T10:00:00Z",
+      tags: "t".repeat(501),
+    }).success,
+    false,
+  );
+  assert.equal(
+    entrySchema.safeParse({
+      metric_id: "water",
+      value: 1,
+      recorded_at: "2026-09-26T10:00:00Z",
+      notes: "n".repeat(5001),
+    }).success,
+    false,
+  );
 });
