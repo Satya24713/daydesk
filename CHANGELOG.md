@@ -5,6 +5,23 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.8] - 2026-12-24
+
+**Bug fixes across Android assistant context, automations, widgets, database precision, backup restore, tracker charts, and calendar touch handling.**
+
+### Fixed
+- **Assistant context & SSE parsing:** Clone caller context in `AssistantTime.addContext` so `open_tasks` and `metricEntryTotals` survive multi-round calls, exclude them from `compactPromptContext`, and treat JSON `null` `finishReason` as incomplete (`""`) in `AndroidBridge.consumeEvent`.
+- **Android vibrate permission:** Declare `android.permission.VIBRATE` in `AndroidManifest.xml`.
+- **Automation scheduling & cancellation:** Pass `fromAlarm = true` from `AutomationJobService` so scheduled runs respect enabled state and reschedule their next occurrence, and cancel the matching `JobScheduler` job alongside the `AlarmManager` broadcast in `AlarmScheduler.cancelAutomation`.
+- **Notification permission sync:** Emit `daydesk:notification-permission-result` from `MainActivity.onRequestPermissionsResult` and listen for it in `AutomationsSettings` instead of polling on a 900 ms timer.
+- **Widgets:** Compute daily streaks in `QuickTrackersWidgetService` for `streak`-aggregated trackers (with `day`/`days` fallback unit and progress), and prioritize `completed_at` over `due_at` when counting tasks completed today in `TodayMomentumWidgetProvider`.
+- **Database ordering, conversions & task rollback:** Add `id DESC` tie-breaking to journal queries, compute unit conversions with `BigDecimal` (`MathContext(12)`) and finiteness/zero guards in `DatabaseHelper`, honor a provided valid `completed_at` when marking a task done, and send `previousCompletedAt` when rolling back a snoozed completed task in `workspace.tsx`.
+- **Backup restore:** Include `taskTrackerLinks` in exported `workspace.json` backups and restore them via `replaceTaskTrackerLinks` in `SettingsSheet`.
+- **Tracker charts & calendar swipe:** Support negative values in `computeChartYDomain` and `TrackerHeatmap` (red intensity scale for negatives), and add `data-no-pager` to `UpcomingCalendar` so calendar swipes do not trigger the outer pager.
+
+### Changed
+- **Android tests:** Add regression tests in `AssistantTimeTest` and `GeminiConnectionTest`, isolate `getApplicationContext()` in `UpgradeTest`, and align malformed-tool and `GeminiFailure` assertions with current validation and error output.
+
 ## [2.7.7] - 2026-12-24
 
 ﻿**Bug fixes and reliability improvements across native alarms, AI chat, automations, search, backup restore, and timezone handling.**
