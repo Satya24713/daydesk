@@ -939,4 +939,77 @@ public class UpgradeTest extends InstrumentationTestCase {
             assertFalse(migratedTask.getBoolean("done"));
         } finally { bridge.close(); }
     }
+
+    public void testVersionEightToNineMigrationAndTaskTrackerLinks() throws Exception {
+        try (SQLiteDatabase v8 = SQLiteDatabase.openOrCreateDatabase(fixtureFile, null)) {
+            v8.execSQL("CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT '', context TEXT NOT NULL DEFAULT '', goals TEXT NOT NULL DEFAULT '', timezone TEXT NOT NULL DEFAULT 'Asia/Kolkata', onboarded INTEGER NOT NULL DEFAULT 1, gemini_key TEXT, created_at TEXT NOT NULL)");
+            v8.execSQL("CREATE TABLE tasks (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', tag TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT 'task', priority TEXT NOT NULL DEFAULT 'normal', due_at TEXT, done INTEGER NOT NULL DEFAULT 0, completed_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+            v8.execSQL("CREATE TABLE journal (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, body TEXT NOT NULL, summary TEXT, created_at TEXT NOT NULL)");
+            v8.execSQL("CREATE TABLE messages (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, proposal TEXT, applied INTEGER NOT NULL DEFAULT 0, thinking TEXT, created_at TEXT NOT NULL)");
+            v8.execSQL("CREATE TABLE metrics (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'quantity', unit TEXT NOT NULL DEFAULT '', goal REAL, frequency TEXT NOT NULL DEFAULT 'daily', aggregation TEXT NOT NULL DEFAULT 'sum', category TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0, icon TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+            v8.execSQL("CREATE TABLE memories (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, filename TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+            v8.execSQL("CREATE TABLE metric_entries (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, metric_id TEXT NOT NULL, value REAL NOT NULL, recorded_at TEXT NOT NULL, end_at TEXT, notes TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '', FOREIGN KEY(metric_id) REFERENCES metrics(id) ON DELETE CASCADE)");
+            v8.execSQL("CREATE TABLE automations (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL, schedule_type TEXT NOT NULL DEFAULT 'daily', schedule_time TEXT NOT NULL DEFAULT '08:00', schedule_days TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1, notify INTEGER NOT NULL DEFAULT 1, memory_ids TEXT NOT NULL DEFAULT '[]', last_run_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+
+            v8.execSQL("INSERT INTO users (id,name,created_at) VALUES ('default_user','V8 fixture','2026-12-20T08:00:00.000Z')");
+            v8.execSQL("INSERT INTO tasks (id,user_id,title,created_at,updated_at) VALUES ('task-1','default_user','Drink water','2026-12-20T08:00:00.000Z','2026-12-20T08:00:00.000Z')");
+            v8.execSQL("INSERT INTO tasks (id,user_id,title,created_at,updated_at) VALUES ('task-2','default_user','Evening walk','2026-12-20T08:05:00.000Z','2026-12-20T08:05:00.000Z')");
+            v8.execSQL("INSERT INTO metrics (id,user_id,title,type,unit,created_at,updated_at) VALUES ('metric-1','default_user','Water','quantity','ml','2026-12-20T08:00:00.000Z','2026-12-20T08:00:00.000Z')");
+            v8.execSQL("INSERT INTO metrics (id,user_id,title,type,unit,created_at,updated_at) VALUES ('metric-2','default_user','Steps','count','steps','2026-12-20T08:05:00.000Z','2026-12-20T08:05:00.000Z')");
+            v8.setVersion(8);
+        }
+
+        // Open through DatabaseHelper -> triggers v8 -> v9 migration
+        JSONObject data = workspace();
+        assertEquals(DatabaseHelper.DATABASE_VERSION, database().getReadableDatabase().getVersion());
+        assertEquals(2, data.getJSONArray("tasks").length());
+        assertEquals(2, data.getJSONArray("metrics").length());
+        assertTrue(data.has("taskTrackerLinks"));
+        assertEquals(0, data.getJSONObject("taskTrackerLinks").length());
+
+        // Foreign key enforcement must reject orphan task_id or metric_id at DB level
+        try {
+            database().getWritableDatabase().execSQL(
+                "INSERT INTO task_tracker_links (task_id,user_id,metric_id,updated_at) " +
+                "VALUES ('missing-task','default_user','metric-1','2026-12-20T09:00:00.000Z')");
+            fail("FOREIGN KEY constraint must reject orphaned task_id");
+        } catch (SQLException expected) {
+            assertNotNull(expected.getMessage());
+        }
+        try {
+            database().getWritableDatabase().execSQL(
+                "INSERT INTO task_tracker_links (task_id,user_id,metric_id,updated_at) " +
+                "VALUES ('task-1','default_user','missing-metric','2026-12-20T09:00:00.000Z')");
+            fail("FOREIGN KEY constraint must reject orphaned metric_id");
+        } catch (SQLException expected) {
+            assertNotNull(expected.getMessage());
+        }
+
+        // mergeTaskTrackerLinks skips invalid/orphan IDs without aborting the batch
+        JSONObject mergeInput = new JSONObject()
+                .put("task-1", "metric-1")
+                .put("task-2", "metric-2")
+                .put("ghost-task", "metric-1")
+                .put("task-1-bad", "ghost-metric");
+        JSONObject merged = database().mergeTaskTrackerLinks(mergeInput);
+        assertEquals(2, merged.length());
+        assertEquals("metric-1", merged.getString("task-1"));
+        assertEquals("metric-2", merged.getString("task-2"));
+
+        // Merging again must not overwrite existing links
+        JSONObject reMerged = database().mergeTaskTrackerLinks(new JSONObject().put("task-1", "metric-2"));
+        assertEquals("metric-1", reMerged.getString("task-1"));
+
+        // Deleting a linked task cascades and removes its link
+        database().deleteTask("task-1");
+        JSONObject afterTaskDelete = workspace().getJSONObject("taskTrackerLinks");
+        assertEquals(1, afterTaskDelete.length());
+        assertFalse(afterTaskDelete.has("task-1"));
+        assertEquals("metric-2", afterTaskDelete.getString("task-2"));
+
+        // Deleting a linked metric cascades and removes its link
+        database().deleteMetric("metric-2");
+        JSONObject afterMetricDelete = workspace().getJSONObject("taskTrackerLinks");
+        assertEquals(0, afterMetricDelete.length());
+    }
 }

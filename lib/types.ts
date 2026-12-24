@@ -105,6 +105,7 @@ export type AppData = {
   metrics: Metric[];
   metricEntries: MetricEntry[];
   memories: Memory[];
+  taskTrackerLinks?: Record<string, string>;
   aiConfigured: boolean;
   geminiConfigured?: boolean;
   openAiConfigured?: boolean;

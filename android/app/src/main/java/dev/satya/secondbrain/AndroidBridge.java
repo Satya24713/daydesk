@@ -1417,6 +1417,24 @@ public class AndroidBridge {
                 }
             }
 
+            if ("task-tracker-links".equals(route) && "GET".equals(method)) {
+                return dbHelper.getTaskTrackerLinks().toString();
+            }
+            if ("task-tracker-links/replace".equals(route) && "POST".equals(method)) {
+                dbHelper.replaceTaskTrackerLinks(body.optJSONObject("links"));
+                return dbHelper.getTaskTrackerLinks().toString();
+            }
+            if ("task-tracker-links/merge".equals(route) && "POST".equals(method)) {
+                return dbHelper.mergeTaskTrackerLinks(body.optJSONObject("links")).toString();
+            }
+            if (route.startsWith("task-tracker-links/") && "PUT".equals(method)) {
+                String taskId = route.substring("task-tracker-links/".length()).trim();
+                if (taskId.isEmpty()) return errorJson("Choose a task.");
+                String metricId = body.isNull("metricId") ? "" : body.optString("metricId", "");
+                dbHelper.setTaskTrackerLink(taskId, metricId);
+                return dbHelper.getTaskTrackerLinks().toString();
+            }
+
             if ("assistant/truncate".equals(route) && "POST".equals(method)) {
                 String messageId = body.optString("messageId", "").trim();
                 if (messageId.isEmpty()) throw new Exception("Choose a message to retry.");

@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api } from "@/lib/client";
+import { api, hasNativeBridge, setTaskTrackerLinkApi } from "@/lib/client";
 import { toast } from "sonner";
 import {
   DateTimeSheetPicker,
@@ -25,6 +25,7 @@ import {
   TASK_TRACKER_LINKS_KEY,
   loadTaskTrackerLinks,
   getLinkedTrackerId,
+  hydrateTaskTrackerLinks,
   setLinkedTrackerId,
 } from "@/lib/task-tracker-links";
 
@@ -149,6 +150,10 @@ export function TaskEditor({
       const savedId = savedTask?.id || task?.id || "";
       if (savedId) {
         setLinkedTrackerId(savedId, linkedMetricId);
+        if (hasNativeBridge()) {
+          const updated = await setTaskTrackerLinkApi(savedId, linkedMetricId || null);
+          hydrateTaskTrackerLinks(updated);
+        }
       }
       await onSaved(task ? "Changes saved" : "Task added");
       if (dueAt && Date.parse(dueAt) <= Date.now()) {

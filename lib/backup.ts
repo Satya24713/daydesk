@@ -1,5 +1,6 @@
 import type { AppData, Memory } from "./types";
-import { loadTaskTrackerLinks, replaceTaskTrackerLinks } from "./task-tracker-links.ts";
+import { hasNativeBridge, replaceTaskTrackerLinksApi } from "./client.ts";
+import { hydrateTaskTrackerLinks, loadTaskTrackerLinks, replaceTaskTrackerLinks } from "./task-tracker-links.ts";
 
 export type ZipEntry = {
   name: string;
@@ -335,6 +336,10 @@ export async function importWorkspaceBackup(
   const payload = await readBackupZip(fileBytes);
   await applyPayload(payload);
   replaceTaskTrackerLinks(payload.taskTrackerLinks);
+  if (hasNativeBridge()) {
+    const updated = await replaceTaskTrackerLinksApi(loadTaskTrackerLinks());
+    hydrateTaskTrackerLinks(updated);
+  }
   return payload;
 }
 

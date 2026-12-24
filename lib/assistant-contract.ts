@@ -272,6 +272,17 @@ export function safeWorkspaceData(value: unknown): AppData {
     metrics,
     metricEntries,
     memories,
+    ...(object(value.taskTrackerLinks)
+      ? {
+          taskTrackerLinks: Object.entries(value.taskTrackerLinks).reduce<Record<string, string>>(
+            (acc, [k, v]) => {
+              if (typeof v === "string" && v) acc[k] = v;
+              return acc;
+            },
+            Object.create(null),
+          ),
+        }
+      : {}),
     aiConfigured: Boolean(value.aiConfigured),
     geminiConfigured:
       value.geminiConfigured !== undefined

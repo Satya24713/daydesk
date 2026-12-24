@@ -18,6 +18,9 @@ import { Toaster, toast } from "sonner";
 import {
   api,
   cancelActiveAssistant,
+  hasNativeBridge,
+  mergeTaskTrackerLinksApi,
+  setTaskTrackerLinkApi,
   streamAssistant,
   type AiModelOption,
 } from "@/lib/client";
@@ -27,7 +30,13 @@ import { createLatestRequest } from "@/lib/request-order";
 import { dayKey, safeTimeZone } from "@/lib/dates";
 import { safeMessages } from "@/lib/assistant-contract";
 import type { AppData, Task, Journal, Message } from "@/lib/types";
-import { getLinkedTrackerId, setLinkedTrackerId } from "@/lib/task-tracker-links";
+import {
+  clearLegacyLocalStorageTaskTrackerLinks,
+  getLinkedTrackerId,
+  hydrateTaskTrackerLinks,
+  readLegacyLocalStorageTaskTrackerLinks,
+  setLinkedTrackerId,
+} from "@/lib/task-tracker-links";
 import "@/app/tracker.css";
 import "@/app/journal.css";
 import { Reminders } from "./product/reminders";
@@ -360,6 +369,18 @@ export default function Workspace() {
     try {
       const next = await api<AppData>("workspace");
       if (!isCurrent()) return;
+      if (next.taskTrackerLinks) {
+        hydrateTaskTrackerLinks(next.taskTrackerLinks);
+        const legacyLinks = readLegacyLocalStorageTaskTrackerLinks();
+        if (Object.keys(legacyLinks).length > 0) {
+          void mergeTaskTrackerLinksApi(legacyLinks)
+            .then((merged) => {
+              clearLegacyLocalStorageTaskTrackerLinks();
+              hydrateTaskTrackerLinks(merged);
+            })
+            .catch(() => {});
+        }
+      }
       workspaceLoaded.mark();
       const nextArchivedCount = next.windowMeta?.archivedTaskCount ?? 0;
       archivedTaskCountRef.current = nextArchivedCount;
@@ -1659,6 +1680,24 @@ export default function Workspace() {
           for (const link of applyRes.linkedTrackers) {
             if (link.taskId) {
               setLinkedTrackerId(link.taskId, link.metricId || "");
+            }
+          }
+          if (hasNativeBridge()) {
+            let latestLinks: Record<string, string> | null = null;
+            for (const link of applyRes.linkedTrackers) {
+              if (link.taskId) {
+                try {
+                  latestLinks = await setTaskTrackerLinkApi(
+                    link.taskId,
+                    link.metricId || null,
+                  );
+                } catch {
+                  // Keep optimistic cache update if persistence fails transiently.
+                }
+              }
+            }
+            if (latestLinks) {
+              hydrateTaskTrackerLinks(latestLinks);
             }
           }
         }

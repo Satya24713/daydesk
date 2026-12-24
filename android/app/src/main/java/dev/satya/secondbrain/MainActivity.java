@@ -688,9 +688,14 @@ public class MainActivity extends AppCompatActivity {
                         throw new IOException("Backup integrity check failed");
                     }
                 }
-                String[] requiredTables = backupVersion >= 7
-                        ? new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"}
-                        : new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories"};
+                String[] requiredTables;
+                if (backupVersion >= 9) {
+                    requiredTables = new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations", "task_tracker_links"};
+                } else if (backupVersion >= 7) {
+                    requiredTables = new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"};
+                } else {
+                    requiredTables = new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories"};
+                }
                 for (String table : requiredTables) {
                     try (Cursor tc = checkDb.rawQuery(
                             "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",

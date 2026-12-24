@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
 
 public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "second_brain.db";
-    static final int DATABASE_VERSION = 8;
+    static final int DATABASE_VERSION = 9;
     private static final int TASK_DONE_WINDOW_DAYS = 14;
     private static final int JOURNAL_WINDOW_LIMIT = 30;
     private static final int METRIC_ENTRIES_WINDOW_DAYS = 35;
@@ -154,6 +154,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         createAutomationsTable(db);
         seedDefaultAutomationsIfEmpty(db);
         upgradeToV8(db);
+        upgradeToV9(db);
 
         // Initialize default user
         ContentValues userValues = new ContentValues();
@@ -199,6 +200,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 8) {
             upgradeToV8(db);
+        }
+        if (oldVersion < 9) {
+            upgradeToV9(db);
         }
     }
 
@@ -306,6 +310,139 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             }
         } finally {
             if (!inTx) db.endTransaction();
+        }
+    }
+
+    private void upgradeToV9(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS task_tracker_links (" +
+                "task_id TEXT PRIMARY KEY, " +
+                "user_id TEXT NOT NULL, " +
+                "metric_id TEXT NOT NULL, " +
+                "updated_at TEXT NOT NULL, " +
+                "FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE, " +
+                "FOREIGN KEY(metric_id) REFERENCES metrics(id) ON DELETE CASCADE)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_task_tracker_links_user_metric " +
+                "ON task_tracker_links(user_id, metric_id)");
+    }
+
+    private boolean rowExistsForUser(SQLiteDatabase db, String table, String id) {
+        if (id == null || id.isEmpty()) return false;
+        try (Cursor c = db.rawQuery(
+                "SELECT 1 FROM " + table + " WHERE id = ? AND user_id = ? LIMIT 1",
+                new String[]{id, DEFAULT_USER_ID})) {
+            return c.moveToFirst();
+        }
+    }
+
+    public JSONObject getTaskTrackerLinks(SQLiteDatabase db) throws Exception {
+        JSONObject links = new JSONObject();
+        try (Cursor c = db.rawQuery(
+                "SELECT task_id, metric_id FROM task_tracker_links WHERE user_id = ?",
+                new String[]{DEFAULT_USER_ID})) {
+            while (c.moveToNext()) {
+                String taskId = c.getString(0);
+                String metricId = c.getString(1);
+                if (taskId != null && !taskId.isEmpty() && metricId != null && !metricId.isEmpty()) {
+                    links.put(taskId, metricId);
+                }
+            }
+        }
+        return links;
+    }
+
+    public JSONObject getTaskTrackerLinks() throws Exception {
+        return getTaskTrackerLinks(getReadableDatabase());
+    }
+
+    public synchronized void setTaskTrackerLink(String taskId, String metricId) throws Exception {
+        String cleanTaskId = taskId == null ? "" : taskId.trim();
+        if (cleanTaskId.isEmpty()) {
+            throw new IllegalArgumentException("Choose a task.");
+        }
+        String cleanMetricId = metricId == null ? "" : metricId.trim();
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (cleanMetricId.isEmpty()) {
+                db.delete("task_tracker_links", "task_id = ? AND user_id = ?", new String[]{cleanTaskId, DEFAULT_USER_ID});
+            } else if (rowExistsForUser(db, "tasks", cleanTaskId) && rowExistsForUser(db, "metrics", cleanMetricId)) {
+                ContentValues cv = new ContentValues();
+                cv.put("task_id", cleanTaskId);
+                cv.put("user_id", DEFAULT_USER_ID);
+                cv.put("metric_id", cleanMetricId);
+                cv.put("updated_at", nowIso());
+                db.insertWithOnConflict("task_tracker_links", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized void replaceTaskTrackerLinks(JSONObject links) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("task_tracker_links", "user_id = ?", new String[]{DEFAULT_USER_ID});
+            if (links != null) {
+                String now = nowIso();
+                java.util.Iterator<String> keys = links.keys();
+                while (keys.hasNext()) {
+                    String rawTaskId = keys.next();
+                    String taskId = rawTaskId == null ? "" : rawTaskId.trim();
+                    if (taskId.isEmpty() || links.isNull(rawTaskId)) continue;
+                    Object rawVal = links.opt(rawTaskId);
+                    if (!(rawVal instanceof String)) continue;
+                    String metricId = ((String) rawVal).trim();
+                    if (metricId.isEmpty()) continue;
+                    if (!rowExistsForUser(db, "tasks", taskId) || !rowExistsForUser(db, "metrics", metricId)) {
+                        continue;
+                    }
+                    ContentValues cv = new ContentValues();
+                    cv.put("task_id", taskId);
+                    cv.put("user_id", DEFAULT_USER_ID);
+                    cv.put("metric_id", metricId);
+                    cv.put("updated_at", now);
+                    db.insertWithOnConflict("task_tracker_links", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized JSONObject mergeTaskTrackerLinks(JSONObject links) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            if (links != null) {
+                String now = nowIso();
+                java.util.Iterator<String> keys = links.keys();
+                while (keys.hasNext()) {
+                    String rawTaskId = keys.next();
+                    String taskId = rawTaskId == null ? "" : rawTaskId.trim();
+                    if (taskId.isEmpty() || links.isNull(rawTaskId)) continue;
+                    Object rawVal = links.opt(rawTaskId);
+                    if (!(rawVal instanceof String)) continue;
+                    String metricId = ((String) rawVal).trim();
+                    if (metricId.isEmpty()) continue;
+                    if (!rowExistsForUser(db, "tasks", taskId) || !rowExistsForUser(db, "metrics", metricId)) {
+                        continue;
+                    }
+                    ContentValues cv = new ContentValues();
+                    cv.put("task_id", taskId);
+                    cv.put("user_id", DEFAULT_USER_ID);
+                    cv.put("metric_id", metricId);
+                    cv.put("updated_at", now);
+                    db.insertWithOnConflict("task_tracker_links", null, cv, SQLiteDatabase.CONFLICT_IGNORE);
+                }
+            }
+            JSONObject merged = getTaskTrackerLinks(db);
+            db.setTransactionSuccessful();
+            return merged;
+        } finally {
+            db.endTransaction();
         }
     }
 
@@ -719,6 +856,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                                 new String[]{DEFAULT_USER_ID, metricCutoff})
                         : listMetricEntries(db));
                 result.put("memories", listMemories(db, false));
+                result.put("taskTrackerLinks", getTaskTrackerLinks(db));
 
                 if (windowed) {
                     int archivedTaskCount = 0;

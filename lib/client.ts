@@ -423,3 +423,27 @@ export function saveNotificationSettingsApi(
 ): Promise<Record<string, unknown>> {
   return api<Record<string, unknown>>("notifications/settings", "PATCH", patch);
 }
+
+
+export function setTaskTrackerLinkApi(
+  taskId: string,
+  metricId: string | null,
+): Promise<Record<string, string>> {
+  return api<Record<string, string>>(
+    `task-tracker-links/${encodeURIComponent(taskId)}`,
+    "PUT",
+    { metricId },
+  );
+}
+
+export function replaceTaskTrackerLinksApi(
+  links: Record<string, string>,
+): Promise<Record<string, string>> {
+  return api<Record<string, string>>("task-tracker-links/replace", "POST", { links });
+}
+
+export function mergeTaskTrackerLinksApi(
+  links: Record<string, string>,
+): Promise<Record<string, string>> {
+  return api<Record<string, string>>("task-tracker-links/merge", "POST", { links });
+}
