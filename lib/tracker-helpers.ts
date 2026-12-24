@@ -270,6 +270,7 @@ export function computeChartYDomain(
     if (p.value < dataMin) dataMin = p.value;
     if (p.value > dataMax) dataMax = p.value;
   }
+  if (chartGoal !== null && chartGoal < dataMin) dataMin = chartGoal;
   const upper = Math.max(dataMax, chartGoal ?? 0);
   if (dataMin < 0) {
     return [dataMin * 1.15, upper > 0 ? upper * 1.15 : 0];

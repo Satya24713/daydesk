@@ -1,5 +1,5 @@
 import type { AppData, Memory } from "./types";
-import { loadTaskTrackerLinks } from "./task-tracker-links.ts";
+import { loadTaskTrackerLinks, replaceTaskTrackerLinks } from "./task-tracker-links.ts";
 
 export type ZipEntry = {
   name: string;
@@ -326,6 +326,16 @@ export async function readBackupZip(fileBytes: Uint8Array): Promise<Record<strin
     });
   }
   return obj;
+}
+
+export async function importWorkspaceBackup(
+  fileBytes: Uint8Array,
+  applyPayload: (payload: Record<string, unknown>) => Promise<unknown>,
+): Promise<Record<string, unknown>> {
+  const payload = await readBackupZip(fileBytes);
+  await applyPayload(payload);
+  replaceTaskTrackerLinks(payload.taskTrackerLinks);
+  return payload;
 }
 
 export function backupFilename(now = new Date()): string {

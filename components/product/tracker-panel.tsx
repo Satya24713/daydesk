@@ -449,15 +449,7 @@ const TrackerHeatmap = memo(function TrackerHeatmap({
   chartUnit: string;
   showYear: boolean;
 }) {
-  let absMax = Math.max(maxValue, 0);
-  for (const group of heatmapMonths) {
-    for (const p of group.days) {
-      if (p.value !== null && Math.abs(p.value) > absMax) {
-        absMax = Math.abs(p.value);
-      }
-    }
-  }
-  const scaleMax = absMax > 0 ? absMax : 1;
+  const scaleMax = maxValue > 0 ? maxValue : 1;
 
   return (
     <>
@@ -1068,7 +1060,10 @@ export function TrackerPanel({
   const maxValue = useMemo(() => {
     let max = 1;
     for (const p of dailySeries) {
-      if (p.value !== null && p.value > max) max = p.value;
+      if (p.value !== null) {
+        const abs = Math.abs(p.value);
+        if (abs > max) max = abs;
+      }
     }
     return max;
   }, [dailySeries]);

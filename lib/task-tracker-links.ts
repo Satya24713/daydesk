@@ -3,6 +3,16 @@ export const TASK_TRACKER_LINKS_KEY = "daydesk_task_tracker_links";
 let cachedLinks: Record<string, string> | null = null;
 let cachedRaw: string | null = null;
 
+function sanitizeTaskTrackerLinks(input: unknown): Record<string, string> {
+  const clean: Record<string, string> = Object.create(null);
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    for (const [k, v] of Object.entries(input)) {
+      if (typeof v === "string" && v) clean[k] = v;
+    }
+  }
+  return clean;
+}
+
 export function loadTaskTrackerLinks(): Record<string, string> {
   if (typeof window === "undefined") return {};
   try {
@@ -15,13 +25,7 @@ export function loadTaskTrackerLinks(): Record<string, string> {
     if (cachedLinks && raw === cachedRaw) {
       return { ...cachedLinks };
     }
-    const parsed = JSON.parse(raw);
-    const clean: Record<string, string> = Object.create(null);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      for (const [k, v] of Object.entries(parsed)) {
-        if (typeof v === "string" && v) clean[k] = v;
-      }
-    }
+    const clean = sanitizeTaskTrackerLinks(JSON.parse(raw));
     cachedRaw = raw;
     cachedLinks = clean;
     return { ...clean };
@@ -54,13 +58,10 @@ export function setLinkedTrackerId(taskId: string, metricId: string): void {
   }
 }
 
-export function replaceTaskTrackerLinks(links: Record<string, unknown>): void {
+export function replaceTaskTrackerLinks(links: unknown): void {
   if (typeof window === "undefined") return;
   try {
-    const clean: Record<string, string> = Object.create(null);
-    for (const [k, v] of Object.entries(links)) {
-      if (typeof v === "string" && v) clean[k] = v;
-    }
+    const clean = sanitizeTaskTrackerLinks(links);
     const serialized = JSON.stringify(clean);
     window.localStorage.setItem(TASK_TRACKER_LINKS_KEY, serialized);
     cachedRaw = serialized;
