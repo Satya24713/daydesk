@@ -35,6 +35,7 @@ import {
   Link2,
   Mic,
   PanelRightClose,
+  Paperclip,
   Pencil,
   Plus,
   RefreshCw,
@@ -49,13 +50,20 @@ import {
 import { dayKey, formatDue, safeTimeZone } from "@/lib/dates";
 import { staggerStyle } from "@/lib/motion";
 import type { AiModelOption, ChatImagePayload } from "@/lib/client";
-import { smoothRevealIndex, type StreamChannel } from "@/lib/stream-channel";
+import { isToolActivityPillExpandable, smoothRevealIndex, type StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
 import {
   buildActionSnapshots,
   groupAppliedSnapshots,
   type AppliedActionSnapshot,
 } from "@/lib/action-snapshots";
 import { hasUnbackedMutationClaim } from "@/lib/assistant-contract";
+import {
+  DOCUMENT_FILE_ACCEPT,
+  MAX_ATTACHED_FILES,
+  estimateComposerContextUsage,
+  type AttachedFileItem,
+  type ComposerContextEstimate,
+} from "@/lib/attachments";
 import type { Action, AppData, Message } from "@/lib/types";
 import { SheetSelect } from "@/components/ui/native-pickers";
 import { TrackerIcon } from "./tracker-icon-picker";
@@ -977,10 +985,22 @@ function MemoryProposalRow({
   isApplying,
   onToggle,
 }: ProposalRowBaseProps) {
+  const mode = a.type === "memory_update" ? a.mode || "replace" : "replace";
   const firstLine = (a.content || "")
     .split("\n")
     .map((l) => l.trim())
     .find(Boolean);
+  const oldPreview = (a.old_string || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  const newPreview = (a.new_string || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  const modeBadge =
+    mode === "patch" ? "Patch" : mode === "append" ? "Append" : null;
+
   return (
     <div className={`plain-row ${!checked ? "is-skipped" : ""}`}>
       <div className="plain-row-head">
@@ -989,17 +1009,45 @@ function MemoryProposalRow({
             renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
           <span className="row-title">{title}</span>
         </div>
-        {a.filename && <span className="mini-tag is-mono">{a.filename}</span>}
+        <div className="plain-row-tags">
+          {modeBadge && <span className="mini-tag">{modeBadge}</span>}
+          {a.pinned && <span className="mini-tag">Pinned</span>}
+          {a.filename && <span className="mini-tag is-mono">{a.filename}</span>}
+        </div>
       </div>
-      {firstLine && <p className="mem-added-preview">+ {firstLine}</p>}
-      {a.content && (
-        <details className="inline-disclosure">
-          <summary>
-            <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
-            <span>View full file</span>
-          </summary>
-          <div className="disclosure-panel">{a.content}</div>
-        </details>
+      {mode === "patch" ? (
+        <>
+          {oldPreview && <p className="mem-removed-preview">- {oldPreview}</p>}
+          {newPreview ? (
+            <p className="mem-added-preview">+ {newPreview}</p>
+          ) : (
+            a.old_string && <p className="mem-added-preview">+ (remove matched text)</p>
+          )}
+          {(a.old_string || a.new_string) && (
+            <details className="inline-disclosure">
+              <summary>
+                <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
+                <span>View patch diff</span>
+              </summary>
+              <div className="disclosure-panel">
+                {`- ${a.old_string || ""}\n+ ${a.new_string || ""}`}
+              </div>
+            </details>
+          )}
+        </>
+      ) : (
+        <>
+          {firstLine && <p className="mem-added-preview">+ {firstLine}</p>}
+          {a.content && (
+            <details className="inline-disclosure">
+              <summary>
+                <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
+                <span>{mode === "append" ? "View appended text" : "View full file"}</span>
+              </summary>
+              <div className="disclosure-panel">{a.content}</div>
+            </details>
+          )}
+        </>
       )}
     </div>
   );
@@ -1398,6 +1446,19 @@ function UserMessageItem({
           ))}
         </div>
       )}
+      {!!m.documents?.length && (
+        <div className="msg-user-memories">
+          {m.documents.map((doc, idx) => (
+            <span key={`${m.id}-doc-${idx}`} className="msg-user-memory msg-user-file">
+              <Paperclip size={14} strokeWidth={2} aria-hidden="true" />
+              <span className="msg-user-memory-label">
+                {doc.name}
+                {doc.kind === "pdf" && doc.pageCount ? ` · ${doc.pageCount}p` : ""}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
       {!!m.memories?.length && (
         <div className="msg-user-memories">
           {m.memories.map((mem) => (
@@ -1558,21 +1619,43 @@ function AssistantMessageItem(props: ChatMessageItemProps & { timeLabel: string 
     onCopy,
     onRegenerate,
   } = props;
+  const isInterrupted = !isStreaming && (m.status === "stopped" || m.status === "error");
+  const showInterruptedRow = isInterrupted || (!isStreaming && !m.content);
   const formattedContent = m.content ? (
     <AssistantMarkdown content={m.content} streaming={isStreaming} />
   ) : null;
   const canShowActions = !isStreaming && !!m.content;
-  const showRegenerate =
-    canShowActions && !!previousUserContent && aiConfigured;
+  const canRetry = !isStreaming && !!previousUserContent && aiConfigured;
+  const showRegenerate = canShowActions && canRetry;
   const showClaimGuard =
-    !m.proposal_error && hasUnbackedMutationClaim(m.content, m.proposal);
+    !showInterruptedRow && !m.proposal_error && hasUnbackedMutationClaim(m.content, m.proposal);
 
   return (
     <article className={`turn ${animateEnter ? "ai-msg-enter" : ""}`}>
       <div className="msg-assistant">
         <div className="prose">
-          {formattedContent ?? <p>Reply interrupted. Send again to retry.</p>}
+          {formattedContent ?? <p>Reply interrupted. Tap Retry to try again.</p>}
         </div>
+
+        {showInterruptedRow && (
+          <div className="msg-interrupted-row" role="status">
+            <span className="msg-interrupted-badge">
+              <AlertCircle size={12} aria-hidden="true" />
+              <span>{m.status === "error" ? "Interrupted (error)" : "Interrupted"}</span>
+            </span>
+            {canRetry && (
+              <button
+                type="button"
+                className="stub-restore"
+                disabled={aiBusy}
+                onClick={() => onRegenerate(m.id, previousUserContent, previousUserId)}
+              >
+                <RotateCcw size={11.5} strokeWidth={2.2} aria-hidden="true" />
+                <span>Retry</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {m.proposal_error && (
           <div className="error-row" role="alert">
@@ -1675,12 +1758,13 @@ const ChatMessageItem = memo(function ChatMessageItem(props: ChatMessageItemProp
 });
 
 const ChatThreadRow = memo(function ChatThreadRow(
-  props: ChatMessageItemProps & { thinkingText?: string },
+  props: ChatMessageItemProps & { thinkingText?: string; toolEvents?: ToolActivityEvent[] },
 ) {
-  const { thinkingText, ...itemProps } = props;
+  const { thinkingText, toolEvents, ...itemProps } = props;
   return (
     <div className="msg-group-wrap">
       {thinkingText && <ThinkingBlock text={thinkingText} />}
+      {toolEvents && toolEvents.length > 0 && <ToolActivityPills events={toolEvents} />}
       <ChatMessageItem {...itemProps} />
     </div>
   );
@@ -1709,10 +1793,12 @@ export type ChatDrawerProps = {
   prompt: string;
   attachedMemories: string[];
   attachedImages: AttachedImage[];
+  attachedFiles?: AttachedFileItem[];
   models: AiModelOption[];
   selectedModel: string;
   thinkingEnabled: boolean;
   thinkingByMessageId: Record<string, string>;
+  toolEventsByMessageId?: Record<string, ToolActivityEvent[]>;
   streamChannel: StreamChannel;
   busyIds: Set<string>;
   liveMessageIds: Set<string>;
@@ -1748,6 +1834,8 @@ export type ChatDrawerProps = {
   onDetachMemory: (id: string) => void;
   onAddImages: (files: FileList) => void;
   onDetachImage: (id: string) => void;
+  onAddFiles?: (files: FileList) => void;
+  onDetachFile?: (id: string) => void;
   onSelectModel: (modelId: string) => void;
   onToggleThinking: () => void;
   onCopy: (id: string, text: string) => void;
@@ -1908,6 +1996,70 @@ function FluidStreamingText({
 }
 
 // Isolated subscriber so token updates NEVER re-render Workspace or sibling messages.
+const ToolActivityPills = memo(function ToolActivityPills({
+  events,
+}: {
+  events: { id: string; name: string; label: string; status: "running" | "done" | "error"; detail?: string }[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (events.length === 0) return null;
+  const activeEvent = [...events].reverse().find((ev) => ev.status === "running");
+  const hasMultiple = events.length > 1;
+  const single = events[0];
+  const summaryLabel = activeEvent
+    ? activeEvent.label
+    : hasMultiple
+      ? `${events.length} workspace checks`
+      : single.label;
+  const summaryDetail = !activeEvent && !hasMultiple ? single.detail : undefined;
+  const isExpandable = isToolActivityPillExpandable(events);
+  const isOpen = isExpandable && expanded;
+
+  return (
+    <div className={`tool-activity-group ${isOpen ? "is-open" : ""}`}>
+      <button
+        type="button"
+        className={`tool-activity-pill is-${activeEvent ? "running" : events.some((e) => e.status === "error") ? "error" : "done"}${isExpandable ? "" : " is-static"}`}
+        aria-expanded={isExpandable ? isOpen : undefined}
+        disabled={!isExpandable}
+        onClick={isExpandable ? () => setExpanded((v) => !v) : undefined}
+      >
+        <span className="tool-activity-pill-left">
+          {activeEvent ? (
+            <span className="thinking-dot" aria-hidden="true" />
+          ) : events.some((e) => e.status === "error") ? (
+            <AlertCircle size={12} strokeWidth={2.2} aria-hidden="true" />
+          ) : (
+            <Check size={12} strokeWidth={2.4} aria-hidden="true" />
+          )}
+          <span className="tool-activity-label">{summaryLabel}</span>
+          {summaryDetail ? <span className="tool-activity-detail">{summaryDetail}</span> : null}
+        </span>
+        {isExpandable && (
+          <ChevronRight size={13} strokeWidth={2} className="thinking-chevron" aria-hidden="true" />
+        )}
+      </button>
+      {isOpen && (
+        <div className="tool-activity-list">
+          {events.map((ev) => (
+            <div key={ev.id} className={`tool-activity-row is-${ev.status}`}>
+              {ev.status === "running" ? (
+                <span className="thinking-dot" aria-hidden="true" />
+              ) : ev.status === "error" ? (
+                <AlertCircle size={11} strokeWidth={2.2} aria-hidden="true" />
+              ) : (
+                <Check size={11} strokeWidth={2.4} aria-hidden="true" />
+              )}
+              <span className="tool-activity-label">{ev.label}</span>
+              {ev.detail ? <span className="tool-activity-detail">{ev.detail}</span> : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+});
+
 const LiveStreamingMessage = memo(function LiveStreamingMessage({
   channel,
   fallbackLabel,
@@ -1925,11 +2077,18 @@ const LiveStreamingMessage = memo(function LiveStreamingMessage({
 
   const hasContent = snap.reply.length > 0;
   const hasThinking = snap.thinking.length > 0;
+  const hasTools = snap.toolEvents.length > 0;
+  const retryLabel = snap.retrying
+    ? `Retrying (${snap.retrying.attempt}/${snap.retrying.maxAttempts})…`
+    : null;
+  const isThinkingActive =
+    snap.phase === "thinking" ||
+    (snap.phase === null && hasThinking && !hasContent && !hasTools);
 
-  if (!hasContent && !hasThinking) {
+  if (!hasContent && !hasThinking && !hasTools) {
     return (
       <AiThinkingIndicator
-        label={snap.hasProgress ? "Working through your request…" : fallbackLabel}
+        label={retryLabel ?? (snap.hasProgress ? "Working through your request…" : fallbackLabel)}
       />
     );
   }
@@ -1937,12 +2096,18 @@ const LiveStreamingMessage = memo(function LiveStreamingMessage({
   return (
     <div className="msg msg-assistant is-streaming">
       {hasThinking && (
-        <ThinkingBlock text={snap.thinking} streaming={!hasContent} defaultOpen={!hasContent} />
+        <ThinkingBlock
+          text={snap.thinking}
+          streaming={isThinkingActive}
+          defaultOpen={isThinkingActive}
+        />
       )}
+      {hasTools && <ToolActivityPills events={snap.toolEvents} />}
+      {retryLabel && <AiThinkingIndicator label={retryLabel} />}
       {hasContent ? (
         <FluidStreamingText text={snap.reply} showCursor={true} />
       ) : (
-        !hasThinking && <AiThinkingIndicator label="Thinking…" />
+        !retryLabel && !isThinkingActive && !hasTools && <AiThinkingIndicator label="Thinking…" />
       )}
     </div>
   );
@@ -2335,15 +2500,18 @@ function ChatDrawerHeader({
             type="button"
             id="aiDrawerTitle"
             className="model-trigger"
+            disabled={aiBusy}
+            aria-disabled={aiBusy}
             aria-haspopup="listbox"
-            aria-expanded={modelPicker}
+            aria-expanded={modelPicker && !aiBusy}
             aria-label={`Choose AI model. Current: ${activeModelLabel}`}
+            style={aiBusy ? { opacity: 0.6, cursor: "not-allowed" } : undefined}
             onClick={onToggleModelPicker}
           >
             <span className="model-trigger-label">{activeModelLabel}</span>
             <ChevronDown size={14} strokeWidth={2.2} className="model-trigger-chevron" aria-hidden="true" />
           </button>
-          {modelPicker && (
+          {modelPicker && !aiBusy && (
             <ModelPickerPopover
               isAutoModel={isAutoModel}
               activeModel={activeModel}
@@ -2488,51 +2656,66 @@ function MemoryAttachPopover({
   supportsImages,
   activeModelLabel,
   attachedImagesCount,
+  attachedFilesCount,
   memories,
   attachedMemoryIdSet,
   attachedMemoriesCount,
   onAddPhotoClick,
+  onAddFileClick,
   onOpenMemoriesSettings,
   onToggleMemory,
 }: {
   supportsImages: boolean;
   activeModelLabel: string;
   attachedImagesCount: number;
+  attachedFilesCount: number;
   memories: AppData["memories"] | undefined;
   attachedMemoryIdSet: Set<string>;
   attachedMemoriesCount: number;
   onAddPhotoClick: () => void;
+  onAddFileClick?: () => void;
   onOpenMemoriesSettings: () => void;
   onToggleMemory: (id: string) => void;
 }) {
   return (
-    <div className="mem-popover" role="menu" aria-label="Attach photo or memory">
+    <div className="mem-popover" role="menu" aria-label="Attach photo, file, or memory">
       {supportsImages ? (
-        <>
-          <button
-            type="button"
-            className="mem-pop-photo-btn"
-            role="menuitem"
-            disabled={attachedImagesCount >= MAX_ATTACHED_IMAGES}
-            onClick={onAddPhotoClick}
-          >
-            <ImagePlus size={15} strokeWidth={2.1} aria-hidden="true" />
-            <span>
-              {attachedImagesCount >= MAX_ATTACHED_IMAGES
-                ? `Max ${MAX_ATTACHED_IMAGES} photos attached`
-                : "Add photo"}
-            </span>
-          </button>
-          <div className="mem-pop-divider" role="separator" />
-        </>
+        <button
+          type="button"
+          className="mem-pop-photo-btn"
+          role="menuitem"
+          disabled={attachedImagesCount >= MAX_ATTACHED_IMAGES}
+          onClick={onAddPhotoClick}
+        >
+          <ImagePlus size={15} strokeWidth={2.1} aria-hidden="true" />
+          <span>
+            {attachedImagesCount >= MAX_ATTACHED_IMAGES
+              ? `Max ${MAX_ATTACHED_IMAGES} photos attached`
+              : "Add photo"}
+          </span>
+        </button>
       ) : (
-        <>
-          <p className="mem-pop-hint">
-            {activeModelLabel} is text-only. Switch model to attach photos.
-          </p>
-          <div className="mem-pop-divider" role="separator" />
-        </>
+        <p className="mem-pop-hint">
+          {activeModelLabel} is text-only. Switch model to attach photos.
+        </p>
       )}
+      {onAddFileClick && (
+        <button
+          type="button"
+          className="mem-pop-photo-btn"
+          role="menuitem"
+          disabled={attachedFilesCount >= MAX_ATTACHED_FILES}
+          onClick={onAddFileClick}
+        >
+          <Paperclip size={15} strokeWidth={2.1} aria-hidden="true" />
+          <span>
+            {attachedFilesCount >= MAX_ATTACHED_FILES
+              ? `Max ${MAX_ATTACHED_FILES} files attached`
+              : "Add file or PDF"}
+          </span>
+        </button>
+      )}
+      <div className="mem-pop-divider" role="separator" />
       <div className="mem-pop-head">
         <span>Attach memory (max {MAX_ATTACHED_MEMORIES})</span>
         <button
@@ -2579,7 +2762,9 @@ function MemoryAttachPopover({
 
 function ChatComposer({
   attachedImages,
+  attachedFiles,
   attachedMemoryItems,
+  contextUsage,
   promptRef,
   prompt,
   memoryPicker,
@@ -2590,6 +2775,7 @@ function ChatComposer({
   clearingAi,
   aiConfigured,
   onDetachImage,
+  onDetachFile,
   onDetachMemory,
   onFocus,
   onChange,
@@ -2600,7 +2786,9 @@ function ChatComposer({
   onStopPrompt,
 }: {
   attachedImages: ChatDrawerProps["attachedImages"];
+  attachedFiles: AttachedFileItem[];
   attachedMemoryItems: NonNullable<AppData["memories"]>;
+  contextUsage: ComposerContextEstimate;
   promptRef: ChatDrawerProps["promptRef"];
   prompt: string;
   memoryPicker: boolean;
@@ -2611,6 +2799,7 @@ function ChatComposer({
   clearingAi: boolean;
   aiConfigured: boolean;
   onDetachImage: (id: string) => void;
+  onDetachFile?: (id: string) => void;
   onDetachMemory: (id: string) => void;
   onFocus: () => void;
   onChange: (e: ChangeEvent<HTMLTextAreaElement>) => void;
@@ -2628,14 +2817,14 @@ function ChatComposer({
       ? "Thinking mode on"
       : "Thinking mode off";
   const sendDisabled =
-    (!prompt.trim() && !attachedImages.length) ||
+    (!prompt.trim() && !attachedImages.length && !attachedFiles.length) ||
     imagesBlocked ||
     clearingAi ||
     !aiConfigured;
 
   return (
     <div className="composer" role="group" aria-label="Message composer">
-      {(!!attachedMemoryItems.length || !!attachedImages.length) && (
+      {(!!attachedMemoryItems.length || !!attachedImages.length || !!attachedFiles.length) && (
         <div className="composer-chips">
           {attachedImages.map((img) => (
             <span key={img.id} className="img-chip" title={img.name}>
@@ -2648,6 +2837,25 @@ function ChatComposer({
               >
                 <X size={11} strokeWidth={2.5} aria-hidden="true" />
               </button>
+            </span>
+          ))}
+          {attachedFiles.map((file) => (
+            <span key={file.id} className="mem-chip file-chip" title={file.name}>
+              <Paperclip size={14} strokeWidth={2} aria-hidden="true" />
+              <span className="mem-chip-label">
+                {file.name}
+                {file.kind === "pdf" && file.pageCount ? ` · ${file.pageCount}p` : ""}
+              </span>
+              {onDetachFile && (
+                <button
+                  type="button"
+                  className="mem-chip-x"
+                  aria-label={`Remove ${file.name}`}
+                  onClick={() => onDetachFile(file.id)}
+                >
+                  <X size={11} strokeWidth={2.4} aria-hidden="true" />
+                </button>
+              )}
             </span>
           ))}
           {attachedMemoryItems.map((memory) => (
@@ -2685,7 +2893,7 @@ function ChatComposer({
           <button
             type="button"
             className="attach-btn"
-            aria-label="Attach memory"
+            aria-label="Attach file, photo, or memory"
             aria-expanded={memoryPicker}
             onClick={onToggleMemoryPicker}
           >
@@ -2714,6 +2922,16 @@ function ChatComposer({
             >
               <Mic size={15} strokeWidth={2} aria-hidden="true" />
             </button>
+          )}
+
+          {contextUsage.showIndicator && (
+            <span
+              className={`ctx-usage-pill is-${contextUsage.level}`}
+              title={`Estimated context usage: ~${Math.round(contextUsage.usedTokens / 1000)}k / ${Math.round(contextUsage.budgetTokens / 1000)}k tokens`}
+              aria-label={`Context usage ${contextUsage.percent}%`}
+            >
+              {contextUsage.percent}% ctx
+            </span>
           )}
         </div>
 
@@ -2765,10 +2983,12 @@ export function ChatDrawer({
   prompt,
   attachedMemories,
   attachedImages,
+  attachedFiles = [],
   models,
   selectedModel,
   thinkingEnabled,
   thinkingByMessageId,
+  toolEventsByMessageId,
   streamChannel,
   busyIds,
   liveMessageIds,
@@ -2803,6 +3023,8 @@ export function ChatDrawer({
   onDetachMemory,
   onAddImages,
   onDetachImage,
+  onAddFiles,
+  onDetachFile,
   onSelectModel,
   onToggleThinking,
   onCopy,
@@ -2818,17 +3040,24 @@ export function ChatDrawer({
   const shellRef = useRef<HTMLDivElement>(null);
   const modelWrapRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeModel = useMemo(
     () => models.find((m) => m.id === selectedModel),
     [models, selectedModel],
   );
-  const isAutoModel = selectedModel === "auto" || !activeModel;
-  const activeModelLabel = isAutoModel ? "Auto" : activeModel.name;
+  const isAutoRouter = useMemo(() => {
+    const lower = (selectedModel || "").trim().toLowerCase();
+    return lower === "auto" || lower.startsWith("auto/") || lower.endsWith("/auto");
+  }, [selectedModel]);
+  const isAutoModel = isAutoRouter || !activeModel;
+  const activeModelLabel = selectedModel === "auto" || !activeModel ? "Auto" : activeModel.name;
   const supportsImages = useMemo(
     () =>
       isAutoModel
-        ? models.length === 0 || models.some((m) => m.supportsImages)
+        ? models.length === 0 ||
+          Boolean(activeModel?.supportsImages) ||
+          models.some((m) => m.supportsImages)
         : activeModel.supportsImages,
     [isAutoModel, models, activeModel],
   );
@@ -2878,10 +3107,10 @@ export function ChatDrawer({
     },
     [followChatRef],
   );
-  const handleToggleModelPicker = useCallback(
-    () => setModelPicker((open) => !open),
-    [],
-  );
+  const handleToggleModelPicker = useCallback(() => {
+    if (aiBusy) return;
+    setModelPicker((open) => !open);
+  }, [aiBusy]);
   const handleCloseModelPicker = useCallback(() => setModelPicker(false), []);
   const handleCloseMemoryPicker = useCallback(() => setMemoryPicker(false), []);
   const handleSelectAutoModel = useCallback(() => {
@@ -2912,6 +3141,10 @@ export function ChatDrawer({
     setMemoryPicker(false);
     imageInputRef.current?.click();
   }, []);
+  const handleAddFileClick = useCallback(() => {
+    setMemoryPicker(false);
+    fileInputRef.current?.click();
+  }, []);
   const handleComposerChange = useCallback(
     (e: ChangeEvent<HTMLTextAreaElement>) => {
       setMemoryPicker(false);
@@ -2939,6 +3172,35 @@ export function ChatDrawer({
       e.target.value = "";
     },
     [onAddImages],
+  );
+  const handleFileInputChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files?.length && onAddFiles) onAddFiles(e.target.files);
+      e.target.value = "";
+    },
+    [onAddFiles],
+  );
+  const contextUsage = useMemo(
+    () =>
+      estimateComposerContextUsage({
+        modelId: activeModel?.id || selectedModel,
+        messages: data?.messages,
+        prompt,
+        attachedImagesCount: attachedImages.length,
+        attachedFiles,
+        attachedMemoriesCount: attachedMemories.length,
+        customInstructions: data?.customInstructions,
+      }),
+    [
+      activeModel?.id,
+      selectedModel,
+      data?.messages,
+      data?.customInstructions,
+      prompt,
+      attachedImages.length,
+      attachedFiles,
+      attachedMemories.length,
+    ],
   );
   const handleStopPrompt = useCallback(() => onStopPrompt?.(), [onStopPrompt]);
 
@@ -3040,6 +3302,11 @@ export function ChatDrawer({
                         ? m.thinking || thinkingByMessageId[m.id] || undefined
                         : undefined
                     }
+                    toolEvents={
+                      m.role === "assistant"
+                        ? toolEventsByMessageId?.[m.id]
+                        : undefined
+                    }
                     message={m}
                     previousUserContent={previousUserContent}
                     previousUserId={previousUserId}
@@ -3120,10 +3387,12 @@ export function ChatDrawer({
                 supportsImages={supportsImages}
                 activeModelLabel={activeModelLabel}
                 attachedImagesCount={attachedImages.length}
+                attachedFilesCount={attachedFiles.length}
                 memories={data?.memories}
                 attachedMemoryIdSet={attachedMemoryIdSet}
                 attachedMemoriesCount={attachedMemories.length}
                 onAddPhotoClick={handleAddPhotoClick}
+                onAddFileClick={onAddFiles ? handleAddFileClick : undefined}
                 onOpenMemoriesSettings={handleOpenMemoriesSettings}
                 onToggleMemory={onToggleMemory}
               />
@@ -3139,6 +3408,16 @@ export function ChatDrawer({
               onChange={handleImageInputChange}
             />
 
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={DOCUMENT_FILE_ACCEPT}
+              multiple
+              className="sr-only"
+              aria-label="Choose documents or PDFs to attach"
+              onChange={handleFileInputChange}
+            />
+
             {voiceSurface === "inline" ? (
               <InlineVoiceBar
                 transcript={voiceTranscript}
@@ -3150,7 +3429,9 @@ export function ChatDrawer({
             ) : (
               <ChatComposer
                 attachedImages={attachedImages}
+                attachedFiles={attachedFiles}
                 attachedMemoryItems={attachedMemoryItems}
+                contextUsage={contextUsage}
                 promptRef={promptRef}
                 prompt={prompt}
                 memoryPicker={memoryPicker}
@@ -3161,6 +3442,7 @@ export function ChatDrawer({
                 clearingAi={clearingAi}
                 aiConfigured={aiConfigured}
                 onDetachImage={onDetachImage}
+                onDetachFile={onDetachFile}
                 onDetachMemory={onDetachMemory}
                 onFocus={handleCloseMemoryPicker}
                 onChange={handleComposerChange}

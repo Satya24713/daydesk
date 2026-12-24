@@ -197,4 +197,107 @@ public class RefactorParityTest extends InstrumentationTestCase {
         assertEquals(1, xmlResult.getJSONArray("actions").length());
         assertEquals("Buy milk", xmlResult.getJSONArray("actions").getJSONObject(0).getString("title"));
     }
+
+    public void testCompactPromptContextPreservesAttachedDocumentsInNativeToolMode() throws Exception {
+        JSONObject raw = new JSONObject()
+            .put("now", "2026-12-24T14:30:00.000Z")
+            .put("message_sent_at", "2026-12-24T14:30:00.000Z")
+            .put("timezone", "Asia/Kolkata")
+            .put("attached_documents", new JSONArray()
+                .put(new JSONObject()
+                    .put("name", "sprint-notes.md")
+                    .put("content", "# Sprint Notes\nShip P0 fixes")));
+        JSONObject slim = AndroidBridge.compactPromptContextForNativeTools(raw);
+        assertTrue(slim.has("attached_documents"));
+        assertEquals(1, slim.getJSONArray("attached_documents").length());
+
+        String userTurn = AndroidBridge.buildUserTurnWithContext("Summarize my notes", slim);
+        assertTrue(userTurn.contains("<attached_document name=\"sprint-notes.md\">"));
+        assertTrue(userTurn.contains("Ship P0 fixes"));
+        assertTrue(userTurn.contains("</attached_document>"));
+    }
+
+    public void testGetWorkspaceDataExcludesStreamingRowsWhenBusy() throws Exception {
+        JSONObject turn = helper.beginStreamingTurn("Hello", "2026-12-24T14:30:00.000Z");
+        String assistantId = turn.getString("assistantId");
+
+        JSONObject wsBusy = helper.getWorkspaceData(true, false, "", true, true);
+        JSONArray busyMsgs = wsBusy.getJSONArray("messages");
+        for (int i = 0; i < busyMsgs.length(); i++) {
+            assertFalse("Streaming placeholder must not leak when busy",
+                assistantId.equals(busyMsgs.getJSONObject(i).getString("id")));
+        }
+
+        JSONObject wsIdle = helper.getWorkspaceData(true, false, "", true, false);
+        boolean found = false;
+        JSONArray idleMsgs = wsIdle.getJSONArray("messages");
+        for (int i = 0; i < idleMsgs.length(); i++) {
+            if (assistantId.equals(idleMsgs.getJSONObject(i).getString("id"))) {
+                found = true;
+                break;
+            }
+        }
+        assertTrue(found);
+    }
+
+    public void testTaskDueAtPreservedForOffsetWithoutSecondsAndLocalTimestamps() throws Exception {
+        JSONArray rawActions = new JSONArray()
+            .put(new JSONObject()
+                .put("type", "task")
+                .put("title", "Evening DSA")
+                .put("due_at", "2026-12-25T19:00+05:30"))
+            .put(new JSONObject()
+                .put("type", "task")
+                .put("title", "Evening Reading")
+                .put("scheduled_at", "2026-12-25T19:00"));
+        JSONArray validated = AssistantValidation.actions(rawActions, "Asia/Kolkata");
+        assertEquals(2, validated.length());
+
+        String due1 = validated.getJSONObject(0).getString("due_at");
+        String due2 = validated.getJSONObject(1).getString("due_at");
+        assertEquals("2026-12-25T13:30:00.000Z", DatabaseHelper.validTimestamp(due1));
+        assertEquals("2026-12-25T13:30:00.000Z", DatabaseHelper.validTimestamp(due2));
+
+        JSONObject created1 = helper.createTask(validated.getJSONObject(0));
+        JSONObject created2 = helper.createTask(validated.getJSONObject(1));
+        assertNotNull(created1.getString("id"));
+        assertNotNull(created2.getString("id"));
+
+        JSONArray tasks = helper.getWorkspaceData(false).getJSONArray("tasks");
+        int matched = 0;
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject t = tasks.getJSONObject(i);
+            String title = t.getString("title");
+            if ("Evening DSA".equals(title) || "Evening Reading".equals(title)) {
+                assertEquals("2026-12-25T13:30:00.000Z", t.getString("due_at"));
+                matched++;
+            }
+        }
+        assertEquals(2, matched);
+    }
+
+    public void testOpenAiHistorySkipsLeadingAssistantAndGeminiFailureSurfaces400Detail() throws Exception {
+        JSONArray messages = new JSONArray();
+        JSONArray history = new JSONArray()
+            .put(new JSONObject().put("role", "assistant").put("content", "Orphan reply"))
+            .put(new JSONObject().put("role", "user").put("content", "Turn 1"))
+            .put(new JSONObject().put("role", "assistant").put("content", "Answer 1"));
+        String lastRole = AndroidBridge.appendOpenAiHistory(messages, history, "Asia/Kolkata");
+        assertEquals("assistant", lastRole);
+        assertEquals(2, messages.length());
+        assertEquals("user", messages.getJSONObject(0).getString("role"));
+
+        GeminiFailure failure = GeminiFailure.parse(
+            400,
+            "{\"error\":{\"message\":\"Unsupported parameter: reasoning with Bearer sk-secret123\"}}",
+            "sk-secret123"
+        );
+        assertTrue(failure.message.contains("HTTP 400"));
+        assertTrue(failure.message.contains("Unsupported parameter: reasoning"));
+        assertFalse(failure.message.contains("sk-secret123"));
+        assertTrue(AndroidBridge.isAutoRouterModel("auto"));
+        assertTrue(AndroidBridge.isAutoRouterModel("openrouter/auto"));
+        assertTrue(AndroidBridge.isAutoRouterModel("auto/vision-router"));
+        assertFalse(AndroidBridge.isAutoRouterModel("cheaperinference/beam-contributor"));
+    }
 }

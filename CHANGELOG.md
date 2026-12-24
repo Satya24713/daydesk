@@ -5,6 +5,28 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-24
+
+**Adds native AI tool calling with live activity pills, document/PDF chat attachments, custom instructions, foreground-service streaming durability with crash recovery, memory pinning/incremental edits, and retry/context-budget hardening (SQLite schema v10–v12).**
+
+### Added
+- **Native AI tool calling & live activity UI:** Multi-turn function/tool calling for Gemini and OpenAI-compatible providers (`memory_read`, `tasks_query`, `tracker_history`, `journal_search`, and `propose_workspace_changes`) with automatic fallback and a 6-hour cache when a model rejects tools, compact native-tool context mode, streaming `phase`/`retrying` events, and expandable `ToolActivityPills` in `chat-drawer.tsx`.
+- **Document & PDF attachments (`lib/attachments.ts`, schema v12):** Attach up to 4 text/code files (200 KB each) and PDFs (15 MB max, rendered up to 6 pages via `renderPdfAttachment`) in AI chat; wrap content in `<attached_document>` tags and persist metadata in `messages.attachments_json`.
+- **Custom Instructions:** Add a Custom Instructions accordion card in Settings → Model (`ai_custom_instructions`, up to 2,000 chars) injected into the system prompt inside `<user_custom_instructions>`.
+- **Foreground service (`AiForegroundService`):** Hold a `dataSync` foreground-service lease with an ongoing notification and Stop action while Daydesk AI is generating, degrading gracefully if backgrounded or restricted by the OS; declare `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_DATA_SYNC` permissions in `AndroidManifest.xml`.
+- **Streaming durability & recovery (schema v11):** Track message `status` (`complete`, `streaming`, `stopped`, `error`) in SQLite, checkpoint partial replies periodically (1.5s), exclude active streaming placeholders when busy, recover interrupted turns, roll back empty error turns, and show interrupted badges with Retry/Regenerate controls.
+- **Memory pinning & incremental edits (schema v10):** Support `pinned` memories sorted first (`memories.pinned`) and `append`/`patch` (`old_string`/`new_string` unique-match) modes for `memory_update` with diff-style previews in `MemoryProposalRow`.
+- **Testing & debug tooling:** Enable `buildConfig` and add JUnit/org.json unit tests (`ChatPipelineRegressionTest.java`), `tests/p2-durability-attachments.test.mjs`, expanded `RefactorParityTest.java` and stream/contract/thinking tests, debug-only `network_security_config.xml` + `BuildConfig.DEBUG` localhost URL allowance, and `scripts/mock_ai_server.py`.
+
+### Changed
+- **Retry, fallback & timeouts (`GeminiFailure`, `AndroidBridge`):** Add HTTP/transport retry classification (`shouldRetryHttpStatus`, `isPermanentHttpFailure`, `isTransientTransportError`), `Retry-After` parsing with exponential backoff and jitter, automatic stripping of rejected reasoning/thinking parameters, `AI_STALL_TIMEOUT_MS` increase (45s → 120s), and `AI_POST_FINISH_GRACE_MS = 2500`.
+- **Context budgeting & UI polish:** Add token estimation and history trimming to model context ceilings (`estimateModelContextCeiling`, `trimHistoryToBudget`), `validateEncodedImageAttachment` checks in `workspace.tsx`, `app/chat.css` styles for tool activity/file chips/interrupted rows/memory diffs, and remove the streaming halo animation on the chat header sparkle icon in `app/motion.css`.
+
+### Fixed
+- **Timestamps & task validation:** Normalize space-separated zoned timestamps and optional seconds in `AssistantTime`, and add `scheduled_at`, `due_date`, `start_at`, and `datetime` aliases for `due_at` in `AssistantValidation`.
+- **File picker filtering:** Require all comma-separated MIME types to be `image/*` in `MainActivity.acceptsImages` so mixed document pickers are not restricted to photos.
+- **Duplicate/orphan turn cleanup:** Detect and replace trailing empty stopped turns on resend via `findTrailingEmptyStoppedTurn` in `lib/stream-channel.ts`.
+
 ## [2.8.2] - 2026-12-24
 
 ﻿**Hardens CI workflows, upgrades `zod` and `vite`, decomposes Android/SPA/library helpers, and adds debug logging and Skylos configuration.**

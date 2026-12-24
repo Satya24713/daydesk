@@ -608,7 +608,7 @@ public class UpgradeTest extends InstrumentationTestCase {
         assertFalse(config.has("responseJsonSchema"));
         assertFalse(config.has("responseSchema"));
         assertEquals(12000, config.getInt("maxOutputTokens"));
-        assertEquals(45000, AndroidBridge.AI_STALL_TIMEOUT_MS);
+        assertEquals(120000, AndroidBridge.AI_STALL_TIMEOUT_MS);
         assertEquals(300000, AndroidBridge.AI_STREAM_CEILING_MS);
         try {
             AssistantValidation.result(json("{\"reply\":\"Bad plan\",\"actions\":[{\"title\":\"No type\"}]}"));

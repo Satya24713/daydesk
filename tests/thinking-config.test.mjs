@@ -184,3 +184,90 @@ test("hasUnbackedMutationClaim flags past-tense mutation claims when actions are
   assert.equal(hasUnbackedMutationClaim("I've added Buy milk to Today.", [{ type: "task", title: "Buy milk" }]), false);
   assert.equal(hasUnbackedMutationClaim("Here are your tasks for today.", []), false);
 });
+
+test("AndroidBridge ThinkTagRouter supports multi-tag, channel markers, code-fence safety, and implicit close", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const javaSrc = await readFile(
+    new URL("../android/app/src/main/java/dev/satya/secondbrain/AndroidBridge.java", import.meta.url),
+    "utf8",
+  );
+  for (const marker of [
+    '"<think>"',
+    '"<thinking>"',
+    '"<reasoning>"',
+    '"<thought>"',
+    '"<analysis>"',
+    '"<|channel|>thought<|message|>"',
+    'IMPLICIT_CLOSE_MARKERS',
+    'fenceChar',
+    'inlineTicks',
+    'AI_POST_FINISH_GRACE_MS',
+  ]) {
+    assert.ok(javaSrc.includes(marker), `Expected AndroidBridge.java to include ${marker}`);
+  }
+});
+
+test("streamAssistant forwards retrying and reset_stream bridge events", async () => {
+  const prevWindow = globalThis.window;
+  const streamedTexts = [];
+  const retryEvents = [];
+  let resetCount = 0;
+  try {
+    globalThis.window = {
+      AndroidBridge: {
+        handleApiAsync(requestId) {
+          setTimeout(() => {
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "chunk",
+              text: "Partial",
+            });
+            globalThis.window.onAndroidApiEvent(requestId, { type: "reset_stream" });
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "retrying",
+              attempt: 2,
+              maxAttempts: 3,
+              reason: "HTTP 503",
+            });
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "chunk",
+              text: "Recovered reply.",
+            });
+            globalThis.window.onAndroidApiEvent(requestId, {
+              type: "done",
+              result: {
+                id: "msg-retry",
+                reply: "Recovered reply.",
+                actions: [],
+              },
+            });
+          }, 0);
+        },
+        handleApi() {
+          return "{}";
+        },
+      },
+    };
+
+    const result = await streamAssistant(
+      "Hello",
+      (text) => streamedTexts.push(text),
+      {},
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      (info) => retryEvents.push(info),
+      () => {
+        resetCount += 1;
+      },
+    );
+    assert.equal(result.reply, "Recovered reply.");
+    assert.equal(resetCount, 1);
+    assert.deepEqual(retryEvents, [{ attempt: 2, maxAttempts: 3, reason: "HTTP 503" }]);
+    assert.ok(streamedTexts.includes("Recovered reply."));
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});

@@ -240,17 +240,65 @@ test("Long task requests keep waiting past 45s when progress arrives and renew t
   assert.equal(progress, 1);
 });
 
-test("A silent native request times out at 45s and late callbacks are ignored", async (t) => {
+test("Native chat defers stall timeout to StreamWatchdog past 45s and still enforces 300s ceiling", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let id;
   globalThis.window = { AndroidBridge: { handleApiAsync(requestId) { id = requestId; } } };
   let chunks = 0;
+  let settled = false;
   const pending = streamAssistant("Create tasks", () => chunks++);
+  pending.then(() => { settled = true; }, () => { settled = true; });
+  t.mock.timers.tick(60000);
+  await Promise.resolve();
+  assert.equal(settled, false);
   const rejection = assert.rejects(pending, /timed out/);
-  t.mock.timers.tick(45000);
+  t.mock.timers.tick(240000);
   await rejection;
   window.onAndroidApiEvent(id, { type: "chunk", text: '{"reply":"late"}' });
   assert.equal(chunks, 0);
+});
+
+test("Plain Markdown streaming works directly alongside JSON-envelope fallback and forwards phase/tool events", async () => {
+  let requestId;
+  globalThis.window = {
+    AndroidBridge: {
+      handleApiAsync(id) {
+        requestId = id;
+      },
+    },
+  };
+  const updates = [];
+  const phases = [];
+  const toolEvents = [];
+  const pending = streamAssistant(
+    "Check my tasks",
+    (text) => updates.push(text),
+    {},
+    undefined,
+    undefined,
+    undefined,
+    (phase) => phases.push(phase),
+    (ev) => toolEvents.push(ev),
+  );
+  window.onAndroidApiEvent(requestId, { type: "phase", phase: "thinking" });
+  window.onAndroidApiEvent(requestId, { type: "phase", phase: "tool_running" });
+  window.onAndroidApiEvent(requestId, { type: "tool_start", id: "c1", name: "tasks_query", label: "Checking tasks…" });
+  window.onAndroidApiEvent(requestId, { type: "tool_done", id: "c1", name: "tasks_query", label: "Checked tasks", detail: "3 tasks" });
+  window.onAndroidApiEvent(requestId, { type: "phase", phase: "answering" });
+  window.onAndroidApiEvent(requestId, { type: "chunk", text: "You have **3 tasks** " });
+  window.onAndroidApiEvent(requestId, { type: "chunk", text: "due today." });
+  window.onAndroidApiEvent(requestId, {
+    type: "done",
+    result: { id: "plain-1", reply: "You have **3 tasks** due today.", actions: [] },
+  });
+  const res = await pending;
+  assert.equal(res.reply, "You have **3 tasks** due today.");
+  assert.deepEqual(updates, ["You have **3 tasks** ", "You have **3 tasks** due today."]);
+  assert.deepEqual(phases, ["thinking", "tool_running", "answering"]);
+  assert.equal(toolEvents.length, 2);
+  assert.equal(toolEvents[0].status, "running");
+  assert.equal(toolEvents[1].status, "done");
+  assert.equal(toolEvents[1].detail, "3 tasks");
 });
 
 test("Continuous progress cannot exceed the 300s active-stream ceiling", async (t) => {

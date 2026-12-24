@@ -21,14 +21,24 @@ import {
   hasNativeBridge,
   mergeTaskTrackerLinksApi,
   setTaskTrackerLinkApi,
+  renderPdfAttachment,
   streamAssistant,
   type AiModelOption,
 } from "@/lib/client";
+import {
+  MAX_ATTACHED_FILES,
+  MAX_PDF_PAGES,
+  classifyAttachmentFile,
+  validatePdfAttachment,
+  validateTextAttachment,
+  type AttachedFileItem,
+} from "@/lib/attachments";
 import { haptic, initGlobalHaptics } from "@/lib/haptics";
-import { StreamChannel } from "@/lib/stream-channel";
+import { findTrailingEmptyStoppedTurn, StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
 import { createLatestRequest } from "@/lib/request-order";
 import { dayKey, safeTimeZone } from "@/lib/dates";
 import { safeMessages } from "@/lib/assistant-contract";
+import { MAX_IMAGE_BASE64_CHARS, validateEncodedImageAttachment } from "@/lib/validation";
 import type { AppData, Task, Journal, Message } from "@/lib/types";
 import {
   clearLegacyLocalStorageTaskTrackerLinks,
@@ -286,24 +296,37 @@ function compressImageDataUrl(dataUrl: string): Promise<CompressedImageResult | 
     const img = new Image();
     img.onerror = () => resolve(null);
     img.onload = () => {
-      const maxDim = 1600;
-      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-      const w = Math.max(1, Math.round(img.width * scale));
-      const h = Math.max(1, Math.round(img.height * scale));
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return resolve(null);
-      ctx.drawImage(img, 0, 0, w, h);
-      const compressed = canvas.toDataURL("image/jpeg", 0.82);
-      const cIdx = compressed.indexOf(",");
-      if (cIdx < 0) return resolve(null);
-      resolve({
-        mimeType: "image/jpeg",
-        data: compressed.slice(cIdx + 1),
-        previewUrl: compressed,
-      });
+      const steps: Array<[number, number]> = [
+        [1600, 0.82],
+        [1280, 0.72],
+        [1024, 0.62],
+        [800, 0.52],
+      ];
+      let lastResult: CompressedImageResult | null = null;
+      for (const [maxDim, quality] of steps) {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(null);
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL("image/jpeg", quality);
+        const cIdx = compressed.indexOf(",");
+        if (cIdx < 0) return resolve(null);
+        const data = compressed.slice(cIdx + 1);
+        lastResult = {
+          mimeType: "image/jpeg",
+          data,
+          previewUrl: compressed,
+        };
+        if (data.length <= MAX_IMAGE_BASE64_CHARS) {
+          return resolve(lastResult);
+        }
+      }
+      resolve(lastResult);
     };
     img.src = dataUrl;
   });
@@ -317,10 +340,18 @@ function compressAttachedImageFile(file: File): Promise<CompressedImageResult | 
       const dataUrl = typeof reader.result === "string" ? reader.result : "";
       const comma = dataUrl.indexOf(",");
       if (comma < 0) return resolve(null);
-      if (file.type === "image/gif" || file.size <= 1.5 * 1024 * 1024) {
+      const rawData = dataUrl.slice(comma + 1);
+      if (file.type === "image/gif") {
         return resolve({
           mimeType: file.type,
-          data: dataUrl.slice(comma + 1),
+          data: rawData,
+          previewUrl: dataUrl,
+        });
+      }
+      if (file.size <= 512 * 1024 && rawData.length <= MAX_IMAGE_BASE64_CHARS) {
+        return resolve({
+          mimeType: file.type,
+          data: rawData,
           previewUrl: dataUrl,
         });
       }
@@ -382,6 +413,7 @@ export default function Workspace() {
   const [prompt, setPrompt] = useState("");
   const [attachedMemories, setAttachedMemories] = useState<string[]>([]);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFileItem[]>([]);
   const [aiModels, setAiModels] = useState<AiModelOption[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>(loadSavedModel);
   const [thinkingEnabled, setThinkingEnabled] = useState<boolean>(() => {
@@ -392,6 +424,7 @@ export default function Workspace() {
     }
   });
   const [thinkingByMessageId, setThinkingByMessageId] = useState<Record<string, string>>({});
+  const [toolEventsByMessageId, setToolEventsByMessageId] = useState<Record<string, ToolActivityEvent[]>>({});
   const [streamChannel] = useState(() => new StreamChannel());
   const [aiBusy, setAiBusy] = useState(false);
   const [pendingChat, setPendingChat] = useState<Message[]>([]);
@@ -403,6 +436,7 @@ export default function Workspace() {
   const aiConfiguredRef = useRef(false);
   const lastSentPromptRef = useRef("");
   const lastSentImagesRef = useRef<AttachedImage[]>([]);
+  const lastSentFilesRef = useRef<AttachedFileItem[]>([]);
   const lastSentMemoriesRef = useRef<string[]>([]);
   const [beginWorkspaceLoad] = useState(createLatestRequest);
   const [busyLock] = useState(createBusyLock);
@@ -602,7 +636,11 @@ export default function Workspace() {
       const shouldRehydrateArchive = archiveDoneRef.current && nextArchivedCount > 0;
       archiveDoneRef.current = false;
       setData((prev) => {
-        const nextMessages = recovery ? [] : safeMessages(next.messages);
+        const nextMessages = recovery
+          ? []
+          : aiBusyRef.current && prev
+            ? prev.messages
+            : safeMessages(next.messages);
         if (!prev?.journal.length || !next.journal.length) {
           return { ...next, messages: nextMessages };
         }
@@ -843,10 +881,25 @@ export default function Workspace() {
     sendPromptImmediately(promptText);
   }, [data?.metricEntries, dismissRitual, metrics, now, overdueTasks, ritualMode, sendPromptImmediately, today, todayTasks, tz]);
 
-  const chatMessages = useMemo(
-    () => [...(data?.messages || []), ...pendingChat],
-    [data?.messages, pendingChat],
-  );
+  const chatMessages = useMemo(() => {
+    const persisted = data?.messages || [];
+    if (!pendingChat.length) return persisted;
+    const persistedIds = new Set(persisted.map((m) => m.id));
+    const tailUser = [...persisted].reverse().find((m) => m.role === "user");
+    const filteredPending = pendingChat.filter((m) => {
+      if (persistedIds.has(m.id)) return false;
+      if (m.role === "user" && tailUser && tailUser.content.trim() === m.content.trim()) {
+        const tailIdx = persisted.lastIndexOf(tailUser);
+        const tailAfter = persisted.slice(tailIdx + 1);
+        const onlyEmptyOrStreamingAfter = tailAfter.every(
+          (after) => after.role === "assistant" && (!after.content || after.status === "streaming"),
+        );
+        if (onlyEmptyOrStreamingAfter) return false;
+      }
+      return true;
+    });
+    return [...persisted, ...filteredPending];
+  }, [data?.messages, pendingChat]);
   const lastAssistantId = useMemo(() => {
     for (let i = chatMessages.length - 1; i >= 0; i--) {
       if (chatMessages[i].role === "assistant") return chatMessages[i].id;
@@ -1298,6 +1351,11 @@ export default function Workspace() {
           toast.error(`Could not read ${file.name}.`);
           continue;
         }
+        const check = validateEncodedImageAttachment(encoded.mimeType, encoded.data, file.name);
+        if (!check.ok) {
+          toast.error(check.error);
+          continue;
+        }
         setAttachedImages((prev) => {
           if (prev.length >= MAX_ATTACHED_IMAGES) return prev;
           return [
@@ -1323,6 +1381,104 @@ export default function Workspace() {
     });
   }, []);
 
+  const handleAddFiles = useCallback((files: FileList) => {
+    const picked = Array.from(files);
+    const readAsBase64 = (file: File): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+        reader.onload = () => {
+          const raw = typeof reader.result === "string" ? reader.result : "";
+          const idx = raw.indexOf(",");
+          resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+        };
+        reader.readAsDataURL(file);
+      });
+
+    void (async () => {
+      for (const file of picked) {
+        const kind = classifyAttachmentFile(file.name, file.type);
+        if (kind === "image") {
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          handleAddImages(dt.files);
+          continue;
+        }
+        if (kind === "unsupported") {
+          toast.error(`${file.name} is not a supported text, code, or PDF file.`);
+          continue;
+        }
+        if (kind === "text") {
+          try {
+            const text = await file.text();
+            const check = validateTextAttachment(file.name, text, file.size);
+            if (!check.ok) {
+              toast.error(check.error);
+              continue;
+            }
+            setAttachedFiles((prev) => {
+              if (prev.length >= MAX_ATTACHED_FILES) return prev;
+              return [
+                ...prev,
+                {
+                  id: crypto.randomUUID(),
+                  name: check.name,
+                  kind: "text",
+                  mimeType: file.type || "text/plain",
+                  sizeBytes: check.sizeBytes,
+                  textContent: check.content,
+                },
+              ];
+            });
+          } catch {
+            toast.error(`Could not read ${file.name}.`);
+          }
+          continue;
+        }
+        // PDF attachment
+        const pdfCheck = validatePdfAttachment(file.name, file.size);
+        if (!pdfCheck.ok) {
+          toast.error(pdfCheck.error);
+          continue;
+        }
+        try {
+          const base64 = await readAsBase64(file);
+          const rendered = await renderPdfAttachment(base64, MAX_PDF_PAGES);
+          if (!rendered.pages.length) {
+            toast.error(`Could not render any pages from ${pdfCheck.name}.`);
+            continue;
+          }
+          if (rendered.pageCount > rendered.renderedPages) {
+            toast.info(
+              `${pdfCheck.name}: attached first ${rendered.renderedPages} of ${rendered.pageCount} pages.`,
+            );
+          }
+          setAttachedFiles((prev) => {
+            if (prev.length >= MAX_ATTACHED_FILES) return prev;
+            return [
+              ...prev,
+              {
+                id: crypto.randomUUID(),
+                name: pdfCheck.name,
+                kind: "pdf",
+                mimeType: "application/pdf",
+                sizeBytes: file.size,
+                pageCount: rendered.renderedPages,
+                renderedPages: rendered.pages,
+              },
+            ];
+          });
+        } catch (err) {
+          toast.error((err as Error).message || `Could not attach ${pdfCheck.name}.`);
+        }
+      }
+    })();
+  }, [handleAddImages]);
+
+  const handleDetachFile = useCallback((id: string) => {
+    setAttachedFiles((prev) => prev.filter((f) => f.id !== id));
+  }, []);
+
   const clearChat = useCallback(async () => {
     if (recovery || aiRequest.current || clearingAi || aiBusy) return;
     aiRequest.current = true;
@@ -1345,6 +1501,7 @@ export default function Workspace() {
       setDeselectedActions({});
       setAppliedSnapshots({});
       setThinkingByMessageId({});
+      setToolEventsByMessageId({});
       setAttachedMemories([]);
       setAttachedImages((prev) => {
         prev.forEach((img) => {
@@ -1475,9 +1632,11 @@ export default function Workspace() {
     const wasBusy = aiRequest.current || aiBusyRef.current;
     const cancelledText = wasBusy ? lastSentPromptRef.current.trim() : "";
     const cancelledImages = wasBusy ? lastSentImagesRef.current : [];
+    const cancelledFiles = wasBusy ? lastSentFilesRef.current : [];
     const cancelledMemories = wasBusy ? lastSentMemoriesRef.current : [];
     lastSentPromptRef.current = "";
     lastSentImagesRef.current = [];
+    lastSentFilesRef.current = [];
     lastSentMemoriesRef.current = [];
     aiCancelledRef.current = true;
     const controller = aiAbortRef.current;
@@ -1500,10 +1659,18 @@ export default function Workspace() {
     if (cancelledImages.length) {
       setAttachedImages((prev) => (prev.length ? prev : cancelledImages));
     }
+    if (cancelledFiles.length) {
+      setAttachedFiles((prev) => (prev.length ? prev : cancelledFiles));
+    }
     if (cancelledMemories.length) {
       setAttachedMemories((prev) => (prev.length ? prev : cancelledMemories));
     }
-  }, [streamChannel]);
+    if (wasBusy && typeof window !== "undefined" && window.AndroidBridge) {
+      window.setTimeout(() => {
+        void load();
+      }, 280);
+    }
+  }, [streamChannel, load]);
 
   async function sendPromptText(
     rawText: string,
@@ -1512,17 +1679,66 @@ export default function Workspace() {
     const isResend = Boolean(options?.isResend);
     const trimmed = rawText.trim();
     const prevAttachedImages = isResend ? [] : attachedImages;
+    const prevAttachedFiles = isResend ? [] : attachedFiles;
     const prevAttachedMemories = isResend ? [] : attachedMemories;
-    const imagesToSend = prevAttachedImages.map(({ mimeType, data: imgData }) => ({ mimeType, data: imgData }));
+    const pdfPageImages = prevAttachedFiles.flatMap((f) =>
+      f.kind === "pdf" && f.renderedPages
+        ? f.renderedPages.map(({ mimeType, data: pageData }) => ({ mimeType, data: pageData }))
+        : [],
+    );
+    const imagesToSend = [
+      ...prevAttachedImages.map(({ mimeType, data: imgData }) => ({ mimeType, data: imgData })),
+      ...pdfPageImages,
+    ].slice(0, 8);
+    const documentsToSend = prevAttachedFiles
+      .filter((f) => f.kind === "text" && f.textContent)
+      .map((f) => ({ name: f.name, content: f.textContent! }));
     const sentImagePreviews = prevAttachedImages.map(({ name, previewUrl }) => ({ name, previewUrl }));
-    if ((!trimmed && !imagesToSend.length) || aiRequest.current || aiBusyRef.current || clearingAi || !data?.aiConfigured) {
+    const sentDocChips = prevAttachedFiles.map(({ name, kind, pageCount }) => ({
+      name,
+      kind,
+      ...(pageCount ? { pageCount } : {}),
+    }));
+    if (
+      (!trimmed && !imagesToSend.length && !documentsToSend.length) ||
+      aiRequest.current ||
+      aiBusyRef.current ||
+      clearingAi ||
+      !data?.aiConfigured
+    ) {
       return;
     }
 
-    const displayText = trimmed || `Attached ${imagesToSend.length} photo${imagesToSend.length === 1 ? "" : "s"}`;
+    const displayText =
+      trimmed ||
+      (prevAttachedFiles.length
+        ? `Attached ${prevAttachedFiles.map((f) => f.name).join(", ")}`
+        : `Attached ${imagesToSend.length} photo${imagesToSend.length === 1 ? "" : "s"}`);
+    if (!isResend && trimmed && !truncatingRef.current) {
+      const orphanStopped = findTrailingEmptyStoppedTurn(data.messages || [], trimmed);
+      if (orphanStopped) {
+        truncatingRef.current = true;
+        beginWorkspaceLoad();
+        try {
+          await api("assistant/truncate", "POST", { messageId: orphanStopped.id });
+          setData((current) => {
+            if (!current) return current;
+            const idx = current.messages.findIndex((m) => m.id === orphanStopped.id);
+            if (idx === -1) return current;
+            return { ...current, messages: current.messages.slice(0, idx) };
+          });
+        } catch {
+          // Proceed with send even if truncate fails.
+        } finally {
+          truncatingRef.current = false;
+        }
+      }
+    }
+
     aiCancelledRef.current = false;
     lastSentPromptRef.current = trimmed;
     lastSentImagesRef.current = prevAttachedImages;
+    lastSentFilesRef.current = prevAttachedFiles;
     lastSentMemoriesRef.current = options?.memoryIds ? [] : prevAttachedMemories;
 
     const controller = new AbortController();
@@ -1535,6 +1751,7 @@ export default function Workspace() {
     if (!isResend) {
       setPrompt("");
       setAttachedImages([]);
+      setAttachedFiles([]);
       setAttachedMemories([]);
     }
     followChat.current = true;
@@ -1543,7 +1760,15 @@ export default function Workspace() {
     const sourceMemoryIds = options?.memoryIds ?? (isResend ? [] : prevAttachedMemories);
     const { validMemoryIds, sentMemories } = resolveAttachedMemoriesForSend(sourceMemoryIds, data.memories);
     const sentAt = new Date().toISOString();
-    const { optimisticUser, optimisticReply } = buildOptimisticChatTurn(displayText, sentAt, sentImagePreviews, sentMemories);
+    const { optimisticUser: baseOptimisticUser, optimisticReply } = buildOptimisticChatTurn(
+      displayText,
+      sentAt,
+      sentImagePreviews,
+      sentMemories,
+    );
+    const optimisticUser = sentDocChips.length
+      ? { ...baseOptimisticUser, documents: sentDocChips }
+      : baseOptimisticUser;
     setLiveMessageIds((prev) => new Set(prev).add(optimisticUser.id).add(optimisticReply.id));
     setPendingChat([optimisticUser, optimisticReply]);
     streamChannel.start();
@@ -1562,6 +1787,7 @@ export default function Workspace() {
           model: selectedModel,
           thinking: thinkingEnabled,
           ...(imagesToSend.length ? { images: imagesToSend } : {}),
+          ...(documentsToSend.length ? { documents: documentsToSend } : {}),
           ui_context: buildAssistantUiContext({
             view,
             tag,
@@ -1584,12 +1810,30 @@ export default function Workspace() {
           streamChannel.appendThinking(thinkingDelta);
         },
         controller.signal,
+        (phase) => {
+          if (isCurrent()) streamChannel.setPhase(phase);
+        },
+        (toolEvent) => {
+          if (isCurrent()) streamChannel.upsertToolEvent(toolEvent);
+        },
+        (retryInfo) => {
+          if (isCurrent()) streamChannel.setRetrying(retryInfo);
+        },
+        () => {
+          if (!isCurrent()) return;
+          streamedThinking = "";
+          streamChannel.resetStream();
+        },
       );
       if (!isCurrent()) return;
+      const finalToolEvents = streamChannel.getSnapshot().toolEvents;
       streamChannel.finish();
       const finalThinking = result.thinking || (streamedThinking.trim() ? streamedThinking : undefined);
       if (finalThinking) {
         setThinkingByMessageId((prev) => ({ ...prev, [result.id]: finalThinking }));
+      }
+      if (finalToolEvents.length > 0) {
+        setToolEventsByMessageId((prev) => ({ ...prev, [result.id]: finalToolEvents }));
       }
       const actions = result.actions || result.proposal || [];
       if (actions.length) {
@@ -1612,12 +1856,16 @@ export default function Workspace() {
         if (prevAttachedImages.length) {
           setAttachedImages((prev) => (prev.length ? prev : prevAttachedImages));
         }
+        if (prevAttachedFiles.length) {
+          setAttachedFiles((prev) => (prev.length ? prev : prevAttachedFiles));
+        }
       }
     } finally {
       if (aiAbortRef.current === controller) {
         aiAbortRef.current = null;
         lastSentPromptRef.current = "";
         lastSentImagesRef.current = [];
+        lastSentFilesRef.current = [];
         lastSentMemoriesRef.current = [];
         streamChannel.finish();
         aiRequest.current = false;
@@ -1635,6 +1883,57 @@ export default function Workspace() {
     if (aiBusyRef.current || aiRequest.current) return;
     void sendPromptText(prompt);
   }
+
+  const handleRetryPrompt = useCallback(async () => {
+    const trimmed = prompt.trim();
+    if (!trimmed || !data?.aiConfigured || aiRequest.current || aiBusyRef.current || truncatingRef.current) return;
+    const findTrailingFailedUser = (msgs: Message[]) => {
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const m = msgs[i];
+        if (m.role === "user") {
+          if (m.content.trim() !== trimmed) return null;
+          const after = msgs.slice(i + 1);
+          const isFailedTail =
+            after.length === 0 ||
+            after.every(
+              (a) =>
+                a.role === "assistant" &&
+                (a.status === "error" || a.status === "stopped" || !a.content),
+            );
+          return isFailedTail ? { id: m.id, index: i } : null;
+        }
+      }
+      return null;
+    };
+
+    let failedUser = findTrailingFailedUser(data?.messages || []);
+    if (!failedUser) {
+      try {
+        const fresh = await api<AppData>("workspace");
+        failedUser = findTrailingFailedUser(safeMessages(fresh.messages));
+      } catch {
+        // Proceed with normal send if workspace lookup fails.
+      }
+    }
+    if (failedUser) {
+      truncatingRef.current = true;
+      beginWorkspaceLoad();
+      try {
+        await api("assistant/truncate", "POST", { messageId: failedUser.id });
+        setData((current) => {
+          if (!current) return current;
+          const idx = current.messages.findIndex((m) => m.id === failedUser!.id);
+          if (idx === -1) return current;
+          return { ...current, messages: current.messages.slice(0, idx) };
+        });
+      } catch {
+        // Ignore truncate failure and proceed with send.
+      } finally {
+        truncatingRef.current = false;
+      }
+    }
+    void sendPromptTextRef.current(trimmed, { isResend: true });
+  }, [prompt, data?.aiConfigured, data?.messages, beginWorkspaceLoad]);
 
   const handleCopyReply = useCallback(async (id: string, text: string) => {
     const ok = await copyTextToClipboard(text);
@@ -2042,10 +2341,12 @@ export default function Workspace() {
             prompt={prompt}
             attachedMemories={attachedMemories}
             attachedImages={attachedImages}
+            attachedFiles={attachedFiles}
             models={aiModels}
             selectedModel={selectedModel}
             thinkingEnabled={thinkingEnabled}
             thinkingByMessageId={thinkingByMessageId}
+            toolEventsByMessageId={toolEventsByMessageId}
             streamChannel={streamChannel}
             busyIds={busyIds}
             liveMessageIds={liveMessageIds}
@@ -2075,7 +2376,7 @@ export default function Workspace() {
             onStopVoice={voice.stopVoice}
             onVoiceDone={voice.handleVoiceDone}
             onVoiceSend={voice.handleVoiceSend}
-            onRetryPrompt={() => void sendPromptText(prompt)}
+            onRetryPrompt={() => void handleRetryPrompt()}
             onStartPrompt={startPrompt}
             onClearAsk={() => {
               setConfirmClear(true);
@@ -2111,6 +2412,8 @@ export default function Workspace() {
             }
             onAddImages={handleAddImages}
             onDetachImage={handleDetachImage}
+            onAddFiles={handleAddFiles}
+            onDetachFile={handleDetachFile}
             onSelectModel={handleSelectModel}
             onToggleThinking={handleToggleThinking}
             onCopy={handleCopyReply}

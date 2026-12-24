@@ -387,9 +387,7 @@
   transition: transform var(--motion-base) var(--motion-ease-spring);
 }
 
-.ai-drawer[data-busy="true"] .ai-drawer-title svg {
-  animation: aiGlowHalo var(--motion-ambient) var(--motion-ease-inout) infinite;
-}
+/* Header sparkle icon stays static during streaming. */
 
 .ai-msg-avatar {
   position: relative;

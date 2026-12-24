@@ -7,7 +7,7 @@ import {
   safeMessages,
   safeWorkspaceData,
 } from "../lib/assistant-contract.ts";
-import { aiResultSchema } from "../lib/validation.ts";
+import { aiResultSchema, MAX_IMAGE_BASE64_CHARS, validateEncodedImageAttachment } from "../lib/validation.ts";
 import {
   dayKey,
   formatDue,
@@ -375,4 +375,82 @@ test("Metric proposals preserve icon and pinned fields and recall allows up to 1
     }).success,
     false,
   );
+});
+
+test("memory_update validates replace, append, patch, and pinned modes with backend parity", () => {
+  // Valid patch
+  const validPatch = readProposal([
+    {
+      type: "memory_update",
+      id: "mem-1",
+      mode: "patch",
+      old_string: "Morning study",
+      new_string: "Evening study",
+    },
+  ]);
+  assert.equal(validPatch.error, undefined);
+  assert.equal(validPatch.actions[0].mode, "patch");
+  assert.equal(validPatch.actions[0].old_string, "Morning study");
+  assert.equal(validPatch.actions[0].new_string, "Evening study");
+
+  // Patch missing old_string fails
+  const badPatch = readProposal([
+    {
+      type: "memory_update",
+      id: "mem-1",
+      mode: "patch",
+      new_string: "Evening study",
+    },
+  ]);
+  assert.ok(badPatch.error);
+
+  // Valid append
+  const validAppend = readProposal([
+    {
+      type: "memory_update",
+      id: "mem-1",
+      mode: "append",
+      content: "- Prefers dark mode",
+    },
+  ]);
+  assert.equal(validAppend.error, undefined);
+  assert.equal(validAppend.actions[0].mode, "append");
+
+  // Append missing content fails
+  const badAppend = readProposal([
+    {
+      type: "memory_update",
+      id: "mem-1",
+      mode: "append",
+    },
+  ]);
+  assert.ok(badAppend.error);
+
+  // Valid replace (explicit and default) + pinned
+  const validReplace = readProposal([
+    {
+      type: "memory_update",
+      id: "mem-1",
+      mode: "replace",
+      content: "# Updated",
+      pinned: true,
+    },
+  ]);
+  assert.equal(validReplace.error, undefined);
+  assert.equal(validReplace.actions[0].pinned, true);
+});
+
+test("validateEncodedImageAttachment enforces 6,000,000-char base64 cap and MIME parity with AndroidBridge", () => {
+  assert.deepEqual(validateEncodedImageAttachment("image/jpeg", "abcd", "photo.jpg"), { ok: true });
+  assert.deepEqual(validateEncodedImageAttachment("image/gif", "a".repeat(MAX_IMAGE_BASE64_CHARS), "anim.gif"), { ok: true });
+
+  const oversized = validateEncodedImageAttachment("image/gif", "a".repeat(MAX_IMAGE_BASE64_CHARS + 1), "huge.gif");
+  assert.equal(oversized.ok, false);
+  assert.match(oversized.error, /huge\.gif is too large/i);
+
+  const badMime = validateEncodedImageAttachment("image/svg+xml", "abcd", "icon.svg");
+  assert.equal(badMime.ok, false);
+
+  const empty = validateEncodedImageAttachment("image/png", "   ", "blank.png");
+  assert.equal(empty.ok, false);
 });

@@ -290,7 +290,7 @@ final class AssistantValidation {
     }
 
     private static void validateTaskAction(JSONObject action, boolean update, String timezone) throws Exception {
-        aliasDate(action, "due_at", "due_at_local", "due_date_local", "dueDate", "due");
+        aliasDate(action, "due_at", "due_at_local", "due_date_local", "dueDate", "due", "scheduled_at", "due_date", "start_at", "datetime");
         aliasDate(action, "notes", "description");
         aliasDate(action, "metric_id", "linked_metric_id", "tracker_id");
         keys(action, "type", "id", "title", "notes", "tag", "kind", "priority", "due_at", "done", "metric_id");
@@ -395,22 +395,65 @@ final class AssistantValidation {
     }
 
     private static void validateMemoryAction(JSONObject action, boolean update) throws Exception {
-        keys(action, "type", "id", "title", "filename", "content", "summary");
-        if (!update) action.remove("id");
-        string(action, "title", 240, !update, true);
-        string(action, "filename", 120, !update, true);
+        if (!update) {
+            keys(action, "type", "title", "filename", "content", "summary", "pinned");
+            action.remove("id");
+            string(action, "title", 240, true, true);
+            string(action, "filename", 120, true, true);
+            if (action.has("filename") && !action.getString("filename").matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.md$")) {
+                throw new Exception("Invalid Markdown filename");
+            }
+            string(action, "content", 20000, true, true);
+            optionalText(action, "summary", 500);
+            coerceBoolean(action, "pinned");
+            if (action.has("pinned") && action.isNull("pinned")) action.remove("pinned");
+            if (action.has("pinned") && !(action.opt("pinned") instanceof Boolean)) throw new Exception("pinned must be boolean");
+            return;
+        }
+        keys(action, "type", "id", "title", "filename", "content", "summary", "pinned", "mode", "old_string", "new_string");
+        string(action, "title", 240, false, true);
+        string(action, "filename", 120, false, true);
         if (action.has("filename") && !action.getString("filename").matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.md$")) {
             throw new Exception("Invalid Markdown filename");
         }
-        string(action, "content", 20000, !update, true);
         optionalText(action, "summary", 500);
+        coerceBoolean(action, "pinned");
+        if (action.has("pinned") && action.isNull("pinned")) action.remove("pinned");
+        if (action.has("pinned") && !(action.opt("pinned") instanceof Boolean)) throw new Exception("pinned must be boolean");
+
+        if (action.has("mode") && !action.isNull("mode")) {
+            choice(action, "mode", "replace|append|patch", null);
+        } else {
+            action.remove("mode");
+        }
+        String mode = action.optString("mode", "replace");
+        if ("patch".equals(mode)) {
+            string(action, "old_string", 10000, true, true);
+            if (action.has("new_string") && action.isNull("new_string")) action.put("new_string", "");
+            string(action, "new_string", 20000, false, false);
+            if (!action.has("new_string")) action.put("new_string", "");
+            action.remove("content");
+        } else if ("append".equals(mode)) {
+            string(action, "content", 20000, true, true);
+            action.remove("old_string");
+            action.remove("new_string");
+        } else {
+            string(action, "content", 20000, false, true);
+            action.remove("old_string");
+            action.remove("new_string");
+        }
     }
 
     private static void aliasDate(JSONObject value, String target, String... aliases) throws Exception {
-        if (value.has(target) && !value.isNull(target)) return;
+        if (value.has(target) && !value.isNull(target)) {
+            Object existing = value.opt(target);
+            if (!(existing instanceof String) || !((String) existing).trim().isEmpty()) return;
+        }
         for (String alias : aliases) {
             if (value.has(alias) && !value.isNull(alias)) {
-                value.put(target, value.opt(alias));
+                Object candidate = value.opt(alias);
+                if (candidate instanceof String && ((String) candidate).trim().isEmpty()) continue;
+                value.put(target, candidate);
                 return;
             }
         }

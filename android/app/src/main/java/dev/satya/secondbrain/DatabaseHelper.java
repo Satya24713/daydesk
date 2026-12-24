@@ -25,7 +25,9 @@ import java.util.regex.Pattern;
 
 public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "second_brain.db";
-    static final int DATABASE_VERSION = 9;
+    static final int DATABASE_VERSION = 12;
+    static final int MAX_HISTORY_DOC_CHARS = 16_384;
+    static final int MAX_HISTORY_DOCS = 3;
     private static final int TASK_DONE_WINDOW_DAYS = 14;
     private static final int JOURNAL_WINDOW_LIMIT = 30;
     private static final int METRIC_ENTRIES_WINDOW_DAYS = 35;
@@ -136,6 +138,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "proposal TEXT, " +
                 "applied INTEGER NOT NULL DEFAULT 0, " +
                 "thinking TEXT, " +
+                "status TEXT NOT NULL DEFAULT 'complete', " +
+                "attachments_json TEXT, " +
                 "created_at TEXT NOT NULL)");
 
         createMetricsAndMemoriesTables(db);
@@ -155,6 +159,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         seedDefaultAutomationsIfEmpty(db);
         upgradeToV8(db);
         upgradeToV9(db);
+        upgradeToV10(db);
+        upgradeToV11(db);
+        upgradeToV12(db);
 
         // Initialize default user
         ContentValues userValues = new ContentValues();
@@ -203,6 +210,15 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 9) {
             upgradeToV9(db);
+        }
+        if (oldVersion < 10) {
+            upgradeToV10(db);
+        }
+        if (oldVersion < 11) {
+            upgradeToV11(db);
+        }
+        if (oldVersion < 12) {
+            upgradeToV12(db);
         }
     }
 
@@ -323,6 +339,30 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "FOREIGN KEY(metric_id) REFERENCES metrics(id) ON DELETE CASCADE)");
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_task_tracker_links_user_metric " +
                 "ON task_tracker_links(user_id, metric_id)");
+    }
+
+    private void upgradeToV10(SQLiteDatabase db) {
+        try {
+            db.execSQL("ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v10 schema.
+        }
+    }
+
+    private void upgradeToV11(SQLiteDatabase db) {
+        try {
+            db.execSQL("ALTER TABLE messages ADD COLUMN status TEXT NOT NULL DEFAULT 'complete'");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v11 schema.
+        }
+    }
+
+    private void upgradeToV12(SQLiteDatabase db) {
+        try {
+            db.execSQL("ALTER TABLE messages ADD COLUMN attachments_json TEXT");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v12 schema.
+        }
     }
 
     private boolean rowExistsForUser(SQLiteDatabase db, String table, String id) {
@@ -527,6 +567,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "title TEXT NOT NULL, " +
                 "summary TEXT NOT NULL DEFAULT '', " +
                 "content TEXT NOT NULL DEFAULT '', " +
+                "pinned INTEGER NOT NULL DEFAULT 0, " +
                 "created_at TEXT NOT NULL, " +
                 "updated_at TEXT NOT NULL)");
     }
@@ -708,7 +749,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
     private JSONArray listMemories(SQLiteDatabase db, boolean includeContent) throws Exception {
         return queryObjects(db,
-                "SELECT id,filename,title,summary," + (includeContent ? "content," : "") + "created_at,updated_at FROM memories WHERE user_id = ? ORDER BY updated_at DESC",
+                "SELECT id,filename,title,summary," + (includeContent ? "content," : "") + "pinned,created_at,updated_at FROM memories WHERE user_id = ? ORDER BY pinned DESC, updated_at DESC",
                 new String[]{DEFAULT_USER_ID});
     }
 
@@ -751,6 +792,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public JSONObject getWorkspaceData(boolean hasGeminiKey, boolean hasOpenAiKey, String aiBaseUrl, boolean windowed) {
+        return getWorkspaceData(hasGeminiKey, hasOpenAiKey, aiBaseUrl, windowed, false);
+    }
+
+    public JSONObject getWorkspaceData(boolean hasGeminiKey, boolean hasOpenAiKey, String aiBaseUrl, boolean windowed, boolean excludeStreamingMessages) {
         boolean hasKey = hasGeminiKey || hasOpenAiKey;
         try {
             SQLiteDatabase db = getReadableDatabase();
@@ -763,7 +808,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 result.put("profile", readWorkspaceProfile(db));
                 result.put("tasks", readWorkspaceTasks(db, windowed, taskCutoff));
                 result.put("journal", readWorkspaceJournal(db, windowed));
-                result.put("messages", readWorkspaceMessages(db, windowed));
+                result.put("messages", readWorkspaceMessages(db, windowed, excludeStreamingMessages));
                 result.put("trackers", new JSONArray());
                 result.put("metrics", listMetrics(db));
                 result.put("metricEntries", windowed
@@ -851,11 +896,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return journal;
     }
 
-    private JSONArray readWorkspaceMessages(SQLiteDatabase db, boolean windowed) throws Exception {
+    private JSONArray readWorkspaceMessages(SQLiteDatabase db, boolean windowed, boolean excludeStreaming) throws Exception {
         ArrayList<JSONObject> list = new ArrayList<>();
+        String streamingFilter = excludeStreaming ? " AND COALESCE(status, 'complete') != 'streaming'" : "";
         String messageSql = windowed
-                ? "SELECT id, role, content, proposal, applied, created_at, thinking FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 40"
-                : "SELECT id, role, content, proposal, applied, created_at, thinking FROM messages WHERE user_id = ? ORDER BY created_at DESC";
+                ? "SELECT id, role, content, proposal, applied, created_at, thinking, COALESCE(status, 'complete') FROM messages WHERE user_id = ?" + streamingFilter + " ORDER BY created_at DESC LIMIT 40"
+                : "SELECT id, role, content, proposal, applied, created_at, thinking, COALESCE(status, 'complete') FROM messages WHERE user_id = ?" + streamingFilter + " ORDER BY created_at DESC";
         try (Cursor mCursor = db.rawQuery(messageSql, new String[]{DEFAULT_USER_ID})) {
             while (mCursor.moveToNext()) {
                 list.add(readMessageRow(mCursor));
@@ -890,6 +936,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 m.put("thinking", thought);
             }
         }
+        String status = mCursor.getColumnCount() > 7 && !mCursor.isNull(7) ? mCursor.getString(7) : "complete";
+        if (status == null || status.trim().isEmpty()) status = "complete";
+        m.put("status", status);
         return m;
     }
 
@@ -1677,6 +1726,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         if (create || json.has("filename")) cv.put("filename", validateMemoryFilename(json));
         if (create || json.has("summary")) cv.put("summary", limitedText(json, "summary", 500));
         if (create || json.has("content")) cv.put("content", validateMemoryContent(json));
+        if (json.has("pinned") && !json.isNull("pinned")) {
+            cv.put("pinned", json.optBoolean("pinned", json.optInt("pinned", 0) != 0) ? 1 : 0);
+        } else if (create) {
+            cv.put("pinned", 0);
+        }
         cv.put("updated_at", nowIso());
         return cv;
     }
@@ -1728,9 +1782,20 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public JSONObject getMemory(String id) throws Exception {
-        JSONArray rows = queryObjects("SELECT id,filename,title,summary,content,created_at,updated_at FROM memories WHERE id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
+        JSONArray rows = queryObjects("SELECT id,filename,title,summary,content,pinned,created_at,updated_at FROM memories WHERE id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
         if (rows.length() == 0) throw new Exception("This memory file could not be found.");
         return rows.getJSONObject(0);
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        if (haystack == null || needle == null || needle.isEmpty()) return 0;
+        int count = 0;
+        int idx = 0;
+        while ((idx = haystack.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
     }
 
     public synchronized JSONObject updateMemory(String id, JSONObject json) throws Exception {
@@ -1738,7 +1803,36 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         db.beginTransaction();
         try {
             requireExists(db, "memories", id);
-            ContentValues cv = memoryValues(json, false);
+            String mode = json.optString("mode", "replace").trim().toLowerCase(Locale.US);
+            if (mode.isEmpty()) mode = "replace";
+
+            JSONObject effective = new JSONObject(json.toString());
+            if ("append".equals(mode) || "patch".equals(mode)) {
+                String existingContent = "";
+                try (Cursor c = db.rawQuery("SELECT content FROM memories WHERE id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID})) {
+                    if (c.moveToFirst() && !c.isNull(0)) existingContent = c.getString(0);
+                }
+                if ("append".equals(mode)) {
+                    String addition = json.optString("content", "");
+                    if (addition.trim().isEmpty()) throw new Exception("content is required for append mode.");
+                    String merged = existingContent.isEmpty() ? addition : (existingContent + "\n" + addition);
+                    if (merged.length() > 20000) throw new Exception("Memory content exceeds the 20,000 character limit.");
+                    effective.put("content", merged);
+                } else {
+                    String oldStr = json.optString("old_string", "");
+                    if (oldStr.isEmpty()) throw new Exception("old_string is required for patch mode.");
+                    String newStr = json.isNull("new_string") ? "" : json.optString("new_string", "");
+                    int matches = countOccurrences(existingContent, oldStr);
+                    if (matches == 0) throw new Exception("old_string not found in memory.");
+                    if (matches > 1) throw new Exception("old_string matches " + matches + " times in memory; it must be unique.");
+                    int pos = existingContent.indexOf(oldStr);
+                    String patched = existingContent.substring(0, pos) + newStr + existingContent.substring(pos + oldStr.length());
+                    if (patched.length() > 20000) throw new Exception("Memory content exceeds the 20,000 character limit.");
+                    effective.put("content", patched);
+                }
+            }
+
+            ContentValues cv = memoryValues(effective, false);
             if (cv.containsKey("filename")) requireAvailableMemoryFilename(db, cv.getAsString("filename"), id);
             db.update("memories", cv, "id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
             db.setTransactionSuccessful();
@@ -1936,20 +2030,181 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     private String insertMessage(SQLiteDatabase db, String role, String content, String proposalJson, String createdAt, String thinking) {
+        return insertMessage(db, role, content, proposalJson, createdAt, thinking, "complete");
+    }
+
+    private String insertMessage(SQLiteDatabase db, String role, String content, String proposalJson, String createdAt, String thinking, String status) {
+        return insertMessage(db, role, content, proposalJson, createdAt, thinking, status, null);
+    }
+
+    private String insertMessage(SQLiteDatabase db, String role, String content, String proposalJson, String createdAt, String thinking, String status, String attachmentsJson) {
         String id = UUID.randomUUID().toString();
         ContentValues cv = new ContentValues();
         cv.put("id", id);
         cv.put("user_id", DEFAULT_USER_ID);
         cv.put("role", role);
-        cv.put("content", content);
+        cv.put("content", content == null ? "" : content);
         cv.put("proposal", proposalJson);
         cv.put("applied", 0);
         if (thinking != null && !thinking.trim().isEmpty()) {
             cv.put("thinking", thinking);
         }
+        cv.put("status", normalizeMessageStatus(status));
+        if (attachmentsJson != null && !attachmentsJson.trim().isEmpty()) {
+            cv.put("attachments_json", attachmentsJson);
+        }
         cv.put("created_at", createdAt);
         db.insertOrThrow("messages", null, cv);
         return id;
+    }
+
+    static String serializeAttachedDocumentsForHistory(JSONArray documents) {
+        if (documents == null || documents.length() == 0) return null;
+        JSONArray bounded = new JSONArray();
+        int count = Math.min(documents.length(), MAX_HISTORY_DOCS);
+        for (int i = 0; i < count; i++) {
+            JSONObject doc = documents.optJSONObject(i);
+            if (doc == null) continue;
+            String name = doc.optString("name", "").trim();
+            String content = doc.optString("content", "");
+            if (content.trim().isEmpty()) continue;
+            if (name.isEmpty()) name = "attachment-" + (i + 1) + ".txt";
+            if (name.length() > 160) name = name.substring(0, 160);
+            if (content.length() > MAX_HISTORY_DOC_CHARS) {
+                content = content.substring(0, MAX_HISTORY_DOC_CHARS) + "\n…[truncated]";
+            }
+            try {
+                bounded.put(new JSONObject().put("name", name).put("content", content));
+            } catch (Exception ignored) { }
+        }
+        return bounded.length() > 0 ? bounded.toString() : null;
+    }
+
+    static String normalizeMessageStatus(String status) {
+        if ("streaming".equals(status) || "stopped".equals(status) || "error".equals(status)) {
+            return status;
+        }
+        return "complete";
+    }
+
+    /**
+     * Equivalent to Agora's RunRecoveryPolicy.recoverMessageStatus:
+     * any assistant message left in 'streaming' when no generation is active transitions to 'stopped'.
+     */
+    public synchronized int recoverInterruptedStreamingMessages() {
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            ContentValues cv = new ContentValues();
+            cv.put("status", "stopped");
+            return db.update(
+                "messages",
+                cv,
+                "user_id = ? AND role = 'assistant' AND status = 'streaming'",
+                new String[]{DEFAULT_USER_ID}
+            );
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    public synchronized JSONObject beginStreamingTurn(String userMessage, String sentAt) throws Exception {
+        return beginStreamingTurn(userMessage, sentAt, null);
+    }
+
+    public synchronized JSONObject beginStreamingTurn(String userMessage, String sentAt, JSONArray documents) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        String userCreatedAt = validTimestamp(sentAt);
+        long sentMillis = parseUtcMillis(userCreatedAt);
+        String attachmentsJson = serializeAttachedDocumentsForHistory(documents);
+        db.beginTransaction();
+        try {
+            String userId = insertMessage(db, "user", userMessage, null, userCreatedAt, null, "complete", attachmentsJson);
+            String assistantCreatedAt = formatUtc(Math.max(System.currentTimeMillis(), sentMillis) + 1);
+            String assistantId = insertMessage(db, "assistant", "", null, assistantCreatedAt, null, "streaming", null);
+            db.setTransactionSuccessful();
+            return new JSONObject().put("userId", userId).put("assistantId", assistantId);
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized int deleteStreamingTurn(String userId, String assistantId) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            int deleted = 0;
+            if (assistantId != null && !assistantId.trim().isEmpty()) {
+                deleted += db.delete("messages", "id = ? AND user_id = ?", new String[]{assistantId, DEFAULT_USER_ID});
+            }
+            if (userId != null && !userId.trim().isEmpty()) {
+                deleted += db.delete("messages", "id = ? AND user_id = ?", new String[]{userId, DEFAULT_USER_ID});
+            }
+            db.setTransactionSuccessful();
+            return deleted;
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized boolean checkpointStreamingMessage(String assistantId, String partialReply, String partialThinking) {
+        if (assistantId == null || assistantId.trim().isEmpty()) return false;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            ContentValues cv = new ContentValues();
+            cv.put("content", partialReply == null ? "" : partialReply);
+            if (partialThinking != null && !partialThinking.trim().isEmpty()) {
+                cv.put("thinking", partialThinking);
+            }
+            int rows = db.update(
+                "messages",
+                cv,
+                "id = ? AND user_id = ? AND status = 'streaming'",
+                new String[]{assistantId, DEFAULT_USER_ID}
+            );
+            return rows > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public synchronized JSONObject finalizeStreamingMessage(
+            String assistantId,
+            String status,
+            String reply,
+            JSONArray actions,
+            String thinking) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        String normalizedStatus = normalizeMessageStatus(status);
+        String safeReply = reply == null ? "" : reply;
+        JSONArray safeActions = actions != null ? actions : new JSONArray();
+        if ("complete".equals(normalizedStatus)) {
+            String profileTz = getProfileTimezone(db);
+            safeActions = AssistantValidation.result(
+                new JSONObject().put("reply", safeReply).put("actions", safeActions),
+                profileTz
+            ).getJSONArray("actions");
+        }
+        String cleanThinking = (thinking != null && !thinking.trim().isEmpty()) ? thinking : null;
+        ContentValues cv = new ContentValues();
+        cv.put("content", safeReply);
+        cv.put("proposal", safeActions.length() > 0 ? safeActions.toString() : "[]");
+        cv.put("status", normalizedStatus);
+        if (cleanThinking != null) {
+            cv.put("thinking", cleanThinking);
+        }
+        db.update(
+            "messages",
+            cv,
+            "id = ? AND user_id = ?",
+            new String[]{assistantId, DEFAULT_USER_ID}
+        );
+        JSONObject result = new JSONObject()
+            .put("id", assistantId)
+            .put("reply", safeReply)
+            .put("actions", safeActions)
+            .put("status", normalizedStatus);
+        if (cleanThinking != null) result.put("thinking", cleanThinking);
+        return result;
     }
 
     public synchronized String saveMessage(String role, String content, String proposalJson) {
@@ -2427,7 +2682,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     private static JSONArray loadAiHistory(SQLiteDatabase db) throws Exception {
         JSONArray history = new JSONArray();
         ArrayList<JSONObject> hList = new ArrayList<>();
-        try (Cursor h = db.rawQuery("SELECT role, substr(content, 1, 1500), proposal, applied, created_at FROM messages WHERE user_id = ? ORDER BY created_at DESC LIMIT 12", new String[]{DEFAULT_USER_ID})) {
+        try (Cursor h = db.rawQuery("SELECT role, substr(content, 1, 1500), proposal, applied, created_at, attachments_json FROM messages WHERE user_id = ? AND COALESCE(status, 'complete') != 'streaming' ORDER BY created_at DESC LIMIT 12", new String[]{DEFAULT_USER_ID})) {
             while (h.moveToNext()) {
                 JSONObject item = new JSONObject();
                 item.put("role", h.getString(0));
@@ -2436,6 +2691,15 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 if (!proposalSummary.isEmpty()) item.put("proposal_summary", proposalSummary);
                 item.put("applied", h.getInt(3) == 1);
                 item.put("sent_at", h.getString(4));
+                if (!h.isNull(5)) {
+                    String rawAttachments = h.getString(5);
+                    if (rawAttachments != null && !rawAttachments.trim().isEmpty()) {
+                        try {
+                            JSONArray docs = new JSONArray(rawAttachments);
+                            if (docs.length() > 0) item.put("attached_documents", docs);
+                        } catch (Exception ignored) { }
+                    }
+                }
                 hList.add(item);
             }
         }
@@ -2457,6 +2721,33 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return entryTotals;
     }
 
+    private static final int ACTIVE_MEMORY_MAX_CHARS = 4096;
+
+    private static String loadActiveMemory(SQLiteDatabase db) {
+        StringBuilder sb = new StringBuilder();
+        try (Cursor c = db.rawQuery(
+                "SELECT filename, title, content FROM memories WHERE user_id = ? AND (pinned = 1 OR lower(filename) = 'active_memory.md') ORDER BY updated_at DESC",
+                new String[]{DEFAULT_USER_ID})) {
+            while (c.moveToNext()) {
+                String filename = c.isNull(0) ? "" : c.getString(0);
+                String title = c.isNull(1) ? "" : c.getString(1);
+                String content = c.isNull(2) ? "" : c.getString(2).trim();
+                if (content.isEmpty()) continue;
+                String header = "# " + (title.isEmpty() ? filename : title) + (filename.isEmpty() ? "" : " (" + filename + ")") + "\n";
+                String block = (sb.length() > 0 ? "\n\n" : "") + header + content;
+                int remaining = ACTIVE_MEMORY_MAX_CHARS - sb.length();
+                if (remaining <= 0) break;
+                if (block.length() <= remaining) {
+                    sb.append(block);
+                } else {
+                    sb.append(block, 0, remaining);
+                    break;
+                }
+            }
+        } catch (Exception ignored) { }
+        return sb.toString().trim();
+    }
+
     public JSONObject getAiContext() throws Exception {
         JSONObject ctx = new JSONObject();
         SQLiteDatabase db = getReadableDatabase();
@@ -2475,12 +2766,141 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             ctx.put("metricEntryTotals", loadAiMetricEntryTotals(db, activeMetricIds));
             ctx.put("metricEntries", queryRecentEntriesPerMetric(db, activeMetricIds, 25, 250));
             ctx.put("memoryCatalog", listMemories(db, false));
+            String activeMemory = loadActiveMemory(db);
+            if (!activeMemory.isEmpty()) {
+                ctx.put("active_memory", activeMemory);
+            }
 
             db.setTransactionSuccessful();
             return ctx;
         } finally {
             db.endTransaction();
         }
+    }
+
+    /** Native AI read tool: query tasks filtered by status ("open"|"done"|"all"), local date range (YYYY-MM-DD), and tag. */
+    public JSONObject queryTasksForAi(String status, String dateFrom, String dateTo, String tag, String timezone) throws Exception {
+        String normStatus = status == null ? "open" : status.trim().toLowerCase(Locale.US);
+        String normFrom = dateFrom == null ? "" : dateFrom.trim();
+        String normTo = dateTo == null ? "" : dateTo.trim();
+        String normTag = tag == null ? "" : tag.trim();
+
+        StringBuilder sql = new StringBuilder(
+                "SELECT id, title, substr(notes, 1, 500) AS notes, tag, kind, priority, due_at, done, completed_at " +
+                "FROM tasks WHERE user_id = ?");
+        List<String> args = new ArrayList<>();
+        args.add(DEFAULT_USER_ID);
+        if ("open".equals(normStatus)) {
+            sql.append(" AND done = 0");
+        } else if ("done".equals(normStatus)) {
+            sql.append(" AND done = 1");
+        }
+        if (!normTag.isEmpty()) {
+            sql.append(" AND LOWER(tag) = LOWER(?)");
+            args.add(normTag);
+        }
+        sql.append(" ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, ");
+        sql.append("CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 200");
+
+        JSONArray all = queryObjects(getReadableDatabase(), sql.toString(), args.toArray(new String[0]));
+        AssistantTime.localizeTaskTimes(all, timezone);
+
+        JSONArray filtered = new JSONArray();
+        for (int i = 0; i < all.length() && filtered.length() < 50; i++) {
+            JSONObject t = all.optJSONObject(i);
+            if (t == null) continue;
+            t.put("done", t.optInt("done", 0) != 0);
+            if (!normFrom.isEmpty() || !normTo.isEmpty()) {
+                String d = t.isNull("due_date_local") ? "" : t.optString("due_date_local", "");
+                if (d.isEmpty()) continue;
+                if (!normFrom.isEmpty() && d.compareTo(normFrom) < 0) continue;
+                if (!normTo.isEmpty() && d.compareTo(normTo) > 0) continue;
+            }
+            filtered.put(t);
+        }
+        return new JSONObject()
+                .put("tasks", filtered)
+                .put("count", filtered.length())
+                .put("truncated", all.length() > filtered.length() && normFrom.isEmpty() && normTo.isEmpty());
+    }
+
+    /** Native AI read tool: fetch tracker metadata and recent entries for a specific metric ID. */
+    public JSONObject queryTrackerHistoryForAi(String metricId, int days, String timezone) throws Exception {
+        String id = metricId == null ? "" : metricId.trim();
+        if (id.isEmpty()) throw new Exception("metric_id is required.");
+        int safeDays = days <= 0 ? 14 : Math.min(90, days);
+        SQLiteDatabase db = getReadableDatabase();
+        JSONArray metrics = queryObjects(db,
+                "SELECT id,title,type,unit,goal,frequency,aggregation,category,tags,substr(notes, 1, 400) AS notes,icon,pinned FROM metrics WHERE id = ? AND user_id = ?",
+                new String[]{id, DEFAULT_USER_ID});
+        if (metrics.length() == 0) {
+            throw new Exception("Tracker metric not found: " + id);
+        }
+        JSONArray entries = listMetricEntriesWindow(id, safeDays);
+        AssistantTime.localizeEntryTimes(entries, timezone);
+        JSONArray capped = new JSONArray();
+        for (int i = 0; i < entries.length() && i < 60; i++) {
+            capped.put(entries.getJSONObject(i));
+        }
+        return new JSONObject()
+                .put("metric", metrics.getJSONObject(0))
+                .put("days", safeDays)
+                .put("entries", capped)
+                .put("count", capped.length());
+    }
+
+    /** Native AI read tool: search past journal entries by keyword or fetch recent entries when query is empty. */
+    public JSONObject searchJournalForAi(String query, int limit, String timezone) throws Exception {
+        int safeLimit = limit <= 0 ? 10 : Math.min(25, limit);
+        String trimmed = query == null ? "" : query.trim();
+        JSONArray rawEntries;
+        if (trimmed.isEmpty()) {
+            rawEntries = queryObjects(getReadableDatabase(),
+                    "SELECT id, substr(body, 1, 1500) AS body, substr(summary, 1, 600) AS summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
+                    new String[]{DEFAULT_USER_ID, String.valueOf(safeLimit)});
+        } else {
+            JSONObject found = searchWorkspaceFts(trimmed, "note", safeLimit);
+            JSONArray notes = found.optJSONArray("notes");
+            rawEntries = new JSONArray();
+            if (notes != null) {
+                for (int i = 0; i < notes.length() && i < safeLimit; i++) {
+                    JSONObject n = notes.optJSONObject(i);
+                    if (n == null) continue;
+                    String body = n.optString("body", "");
+                    if (body.length() > 1500) body = body.substring(0, 1500) + "...";
+                    rawEntries.put(new JSONObject()
+                            .put("id", n.optString("id", ""))
+                            .put("body", body)
+                            .put("summary", n.isNull("summary") ? JSONObject.NULL : n.opt("summary"))
+                            .put("created_at", n.optString("created_at", "")));
+                }
+            }
+        }
+        AssistantTime.localizeJournalTimes(rawEntries, timezone);
+        return new JSONObject()
+                .put("entries", rawEntries)
+                .put("count", rawEntries.length());
+    }
+
+    /** Native AI read tool: read full content of up to 10 memories by ID. */
+    public JSONObject readMemoriesForAi(JSONArray ids) throws Exception {
+        JSONArray loaded = new JSONArray();
+        JSONArray missing = new JSONArray();
+        if (ids != null) {
+            int max = Math.min(10, ids.length());
+            for (int i = 0; i < max; i++) {
+                String id = ids.optString(i, "").trim();
+                if (id.isEmpty()) continue;
+                try {
+                    loaded.put(getMemory(id));
+                } catch (Exception notFound) {
+                    missing.put(id);
+                }
+            }
+        }
+        return new JSONObject()
+                .put("memories", loaded)
+                .put("missing_ids", missing);
     }
 
     public JSONObject getTaskById(String taskId) {

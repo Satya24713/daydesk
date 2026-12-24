@@ -11,9 +11,30 @@ type AssistantResult = {
   proposal?: Action[];
   proposal_error?: string;
 };
+type BridgeStreamPhase = "thinking" | "answering" | "tool_running";
+
+export type BridgeToolActivityEvent = {
+  id: string;
+  name: string;
+  label: string;
+  status: "running" | "done" | "error";
+  detail?: string;
+};
+
+export type BridgeRetryingEvent = {
+  attempt: number;
+  maxAttempts: number;
+  reason?: string;
+};
+
 type BridgeEvent =
   | { type: "chunk"; text: string }
   | { type: "thinking"; text: string }
+  | { type: "phase"; phase: BridgeStreamPhase }
+  | { type: "retrying"; attempt: number; maxAttempts: number; reason?: string }
+  | { type: "tool_start"; id: string; name: string; label: string }
+  | { type: "tool_done"; id: string; name: string; label: string; detail?: string }
+  | { type: "tool_error"; id: string; name: string; label: string; detail?: string }
   | { type: "reset_stream" }
   | { type: "progress" }
   | { type: "done"; result: unknown }
@@ -39,6 +60,15 @@ function isBridgeEvent(value: unknown): value is BridgeEvent {
   if (ev.type === "progress" || ev.type === "done" || ev.type === "reset_stream") return true;
   if (ev.type === "chunk" || ev.type === "thinking") {
     return typeof ev.text === "string";
+  }
+  if (ev.type === "phase") {
+    return ev.phase === "thinking" || ev.phase === "answering" || ev.phase === "tool_running";
+  }
+  if (ev.type === "retrying") {
+    return typeof ev.attempt === "number" && typeof ev.maxAttempts === "number";
+  }
+  if (ev.type === "tool_start" || ev.type === "tool_done" || ev.type === "tool_error") {
+    return typeof ev.id === "string" && typeof ev.name === "string" && typeof ev.label === "string";
   }
   if (ev.type === "error") {
     return typeof ev.error === "string" || ev.error === undefined;
@@ -114,6 +144,9 @@ function nativeRequest<T>(
   onThinking?: (text: string) => void,
   signal?: AbortSignal,
   onResetStream?: () => void,
+  onPhase?: (phase: BridgeStreamPhase) => void,
+  onToolEvent?: (event: BridgeToolActivityEvent) => void,
+  onRetrying?: (event: BridgeRetryingEvent) => void,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const id = safeRequestId();
@@ -170,10 +203,14 @@ function nativeRequest<T>(
         ),
       );
     };
+    // For chat streams, native StreamWatchdog is the single stall-timeout authority;
+    // JS only enforces the 300s ceiling so backgrounding does not falsely abort healthy streams
+    // or drop queued done/error events in pendingEvents.
     const deadline = setTimeout(timedOut, chat ? 300000 : 240000);
     const touch = () => {
+      if (chat) return;
       clearTimeout(timer);
-      timer = setTimeout(timedOut, chat ? 45000 : 180000);
+      timer = setTimeout(timedOut, 180000);
     };
     touch();
     if (window.onAndroidApiEvent !== dispatchBridgeEvent) {
@@ -187,6 +224,30 @@ function nativeRequest<T>(
       }
       if (event.type === "reset_stream") {
         onResetStream?.();
+        return;
+      }
+      if (event.type === "phase") {
+        onPhase?.(event.phase);
+        return;
+      }
+      if (event.type === "retrying") {
+        onRetrying?.({
+          attempt: event.attempt,
+          maxAttempts: event.maxAttempts,
+          reason: event.reason,
+        });
+        return;
+      }
+      if (event.type === "tool_start") {
+        onToolEvent?.({ id: event.id, name: event.name, label: event.label, status: "running" });
+        return;
+      }
+      if (event.type === "tool_done") {
+        onToolEvent?.({ id: event.id, name: event.name, label: event.label, status: "done", detail: event.detail });
+        return;
+      }
+      if (event.type === "tool_error") {
+        onToolEvent?.({ id: event.id, name: event.name, label: event.label, status: "error", detail: event.detail });
         return;
       }
       if (event.type === "thinking") {
@@ -243,6 +304,17 @@ export type ChatImagePayload = {
   data: string;
 };
 
+export type ChatDocumentPayload = {
+  name: string;
+  content: string;
+};
+
+export type RenderedPdfResult = {
+  pageCount: number;
+  renderedPages: number;
+  pages: { page: number; mimeType: string; data: string }[];
+};
+
 async function consumeAssistantSseStream(
   body: ReadableStream<Uint8Array>,
   handlers: {
@@ -250,6 +322,9 @@ async function consumeAssistantSseStream(
     onProgress?: () => void;
     onThinking?: (text: string) => void;
     onResetStream: () => void;
+    onPhase?: (phase: BridgeStreamPhase) => void;
+    onToolEvent?: (event: BridgeToolActivityEvent) => void;
+    onRetrying?: (event: BridgeRetryingEvent) => void;
   },
 ): Promise<AssistantResult> {
   for await (const event of readSSE(body)) {
@@ -264,7 +339,21 @@ async function consumeAssistantSseStream(
     if (!isBridgeEvent(parsed)) continue;
     if (parsed.type === "progress") handlers.onProgress?.();
     else if (parsed.type === "reset_stream") handlers.onResetStream();
-    else if (parsed.type === "thinking") handlers.onThinking?.(parsed.text);
+    else if (parsed.type === "phase") handlers.onPhase?.(parsed.phase);
+    else if (parsed.type === "retrying") {
+      handlers.onRetrying?.({
+        attempt: parsed.attempt,
+        maxAttempts: parsed.maxAttempts,
+        reason: parsed.reason,
+      });
+    }
+    else if (parsed.type === "tool_start") {
+      handlers.onToolEvent?.({ id: parsed.id, name: parsed.name, label: parsed.label, status: "running" });
+    } else if (parsed.type === "tool_done") {
+      handlers.onToolEvent?.({ id: parsed.id, name: parsed.name, label: parsed.label, status: "done", detail: parsed.detail });
+    } else if (parsed.type === "tool_error") {
+      handlers.onToolEvent?.({ id: parsed.id, name: parsed.name, label: parsed.label, status: "error", detail: parsed.detail });
+    } else if (parsed.type === "thinking") handlers.onThinking?.(parsed.text);
     else if (parsed.type === "chunk") handlers.onChunk(parsed.text);
     else if (parsed.type === "error") {
       throw new Error(parsed.error || "Could not complete the reply. Please try again.");
@@ -283,11 +372,16 @@ export async function streamAssistant(
     model?: string;
     thinking?: boolean;
     images?: ChatImagePayload[];
+    documents?: ChatDocumentPayload[];
     ui_context?: AssistantUiContext;
   } = {},
   onProgress?: () => void,
   onThinking?: (text: string) => void,
   signal?: AbortSignal,
+  onPhase?: (phase: BridgeStreamPhase) => void,
+  onToolEvent?: (event: BridgeToolActivityEvent) => void,
+  onRetrying?: (event: BridgeRetryingEvent) => void,
+  onReset?: () => void,
 ): Promise<AssistantResult> {
   const payload = {
     message,
@@ -298,6 +392,7 @@ export async function streamAssistant(
   let replyParser = createReplyStreamParser();
   const onResetStream = () => {
     replyParser = createReplyStreamParser();
+    onReset?.();
     onText("");
   };
   const onChunk = (chunk: string) => {
@@ -315,6 +410,9 @@ export async function streamAssistant(
         onThinking,
         signal,
         onResetStream,
+        onPhase,
+        onToolEvent,
+        onRetrying,
       ),
     );
   }
@@ -342,6 +440,23 @@ export async function streamAssistant(
     onProgress,
     onThinking,
     onResetStream,
+    onPhase,
+    onToolEvent,
+    onRetrying,
+  });
+}
+
+
+export async function renderPdfAttachment(
+  base64Data: string,
+  maxPages = 6,
+): Promise<RenderedPdfResult> {
+  if (typeof window === "undefined" || !window.AndroidBridge?.handleApiAsync) {
+    throw new Error("PDF page rendering requires the Daydesk Android app.");
+  }
+  return api<RenderedPdfResult>("attachments/render-pdf", "POST", {
+    data: base64Data,
+    maxPages,
   });
 }
 

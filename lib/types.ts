@@ -5,6 +5,7 @@ export type Memory = {
   title: string;
   summary: string;
   content?: string;
+  pinned?: boolean;
   created_at: string;
   updated_at: string;
 };
@@ -71,6 +72,9 @@ export type Action = {
   end_at?: string | null;
   filename?: string;
   content?: string;
+  mode?: "replace" | "append" | "patch";
+  old_string?: string;
+  new_string?: string;
   title?: string;
   notes?: string;
   tag?: string;
@@ -90,7 +94,9 @@ export type Message = {
   role: "user" | "assistant";
   content: string;
   thinking?: string;
+  status?: "complete" | "streaming" | "stopped" | "error";
   images?: { name: string; previewUrl: string }[];
+  documents?: { name: string; kind?: "text" | "pdf"; pageCount?: number }[];
   memories?: { id: string; title: string }[];
   proposal: Action[] | null;
   proposal_error?: string;
@@ -110,6 +116,7 @@ export type AppData = {
   geminiConfigured?: boolean;
   openAiConfigured?: boolean;
   aiBaseUrl?: string;
+  customInstructions?: string;
   keyStorageReady: boolean;
   windowMeta?: {
     archivedTaskCount: number;

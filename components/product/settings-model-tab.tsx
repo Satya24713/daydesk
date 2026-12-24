@@ -2,12 +2,13 @@
 import { useState } from "react";
 import { Check, ChevronDown, ExternalLink, Eye, EyeOff, Sparkles } from "lucide-react";
 import { api, type AiModelOption } from "@/lib/client";
+import { MAX_CUSTOM_INSTRUCTIONS_LEN, validateCustomInstructions } from "@/lib/attachments";
 import type { AppData } from "@/lib/types";
 import { SheetSelect } from "@/components/ui/native-pickers";
 
 const OPENAI_BASE_URL_PLACEHOLDER = "https://api.example.com/v1";
 
-type ModelCardId = "gemini" | "openai" | "advanced";
+type ModelCardId = "gemini" | "openai" | "advanced" | "instructions";
 
 function DisconnectRow({
   prompt,
@@ -490,8 +491,12 @@ export function SettingsModelTab({
       gemini: activeProvider === "gemini",
       openai: activeProvider === "openai",
       advanced: false,
+      instructions: Boolean(data.customInstructions?.trim()),
     };
   });
+  const [draftInstructions, setDraftInstructions] = useState<string | null>(null);
+  const currentInstructions = draftInstructions ?? (data.customInstructions || "");
+  const isInstructionsDirty = currentInstructions.trim() !== (data.customInstructions || "").trim();
 
   function toggleModelCard(id: ModelCardId) {
     setExpandedModelCard((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -600,6 +605,93 @@ export function SettingsModelTab({
               onChange={(val) => onSelectModel?.(val)}
               options={modelOptions}
             />
+          </div>
+        )}
+      </div>
+
+      <div className="st-card">
+        <button
+          type="button"
+          className="st-accordion-head"
+          aria-expanded={expandedModelCard.instructions}
+          onClick={() => toggleModelCard("instructions")}
+        >
+          <div>
+            <h3 className="st-card-title">Custom Instructions</h3>
+            <p className="st-card-desc">
+              Standing tone, focus areas, or formatting preferences for Daydesk AI.
+            </p>
+          </div>
+          <div className="st-accordion-right">
+            <span
+              className={`st-status-pill ${
+                (data.customInstructions || "").trim() ? "connected" : "disconnected"
+              }`}
+            >
+              {(data.customInstructions || "").trim() ? "Active" : "Default"}
+            </span>
+            <ChevronDown
+              size={16}
+              className={`st-accordion-chevron ${expandedModelCard.instructions ? "is-open" : ""}`}
+              aria-hidden="true"
+            />
+          </div>
+        </button>
+        {expandedModelCard.instructions && (
+          <div className="st-field">
+            <label className="st-label" htmlFor="stCustomInstructions">
+              Instructions ({currentInstructions.length.toLocaleString()} / {MAX_CUSTOM_INSTRUCTIONS_LEN.toLocaleString()})
+            </label>
+            <textarea
+              id="stCustomInstructions"
+              className="st-textarea"
+              rows={4}
+              maxLength={MAX_CUSTOM_INSTRUCTIONS_LEN}
+              placeholder="e.g. Keep replies concise in 3 bullets max. Prioritize deep work before noon. Always flag overdue tasks first."
+              value={currentInstructions}
+              onChange={(e) => setDraftInstructions(e.target.value)}
+            />
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 8 }}>
+              <span className="st-card-desc" style={{ margin: 0 }}>
+                Safety rules and action schemas always take precedence.
+              </span>
+              <button
+                type="button"
+                className="st-btn st-btn-primary st-btn-sm"
+                disabled={Boolean(busy) || !isInstructionsDirty}
+                onClick={async () => {
+                  const check = validateCustomInstructions(currentInstructions);
+                  if (!check.ok) {
+                    setError(check.error);
+                    return;
+                  }
+                  setBusy("instructions");
+                  setError("");
+                  try {
+                    const savedRes = await api<{ ok?: boolean; customInstructions?: string }>(
+                      "settings/custom-instructions",
+                      "PUT",
+                      {
+                        customInstructions: check.value,
+                      },
+                    );
+                    const persistedValue =
+                      typeof savedRes?.customInstructions === "string"
+                        ? savedRes.customInstructions
+                        : check.value;
+                    setDraftInstructions(persistedValue);
+                    await onSaved(persistedValue ? "Custom instructions saved." : "Custom instructions cleared.");
+                    setDraftInstructions(null);
+                  } catch (e) {
+                    setError((e as Error).message || "Could not save custom instructions.");
+                  } finally {
+                    setBusy("");
+                  }
+                }}
+              >
+                {busy === "instructions" ? "Saving…" : "Save"}
+              </button>
+            </div>
           </div>
         )}
       </div>

@@ -25,9 +25,13 @@ final class AssistantTime {
             ? TimeZone.getDefault().getID()
             : AssistantValidation.timezone(timezone.trim());
 
-        if (trimmed.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})$")) {
-            DatabaseHelper.validTimestamp(trimmed);
-            return trimmed;
+        Matcher zoned = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2})[T ](\\d{2}:\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?(Z|[+-]\\d{2}:\\d{2})$").matcher(trimmed);
+        if (zoned.matches()) {
+            String sec = zoned.group(3) != null ? zoned.group(3) : "00";
+            String frac = zoned.group(4) != null ? "." + zoned.group(4) : "";
+            String normalizedZoned = zoned.group(1) + "T" + zoned.group(2) + ":" + sec + frac + zoned.group(5);
+            DatabaseHelper.validTimestamp(normalizedZoned);
+            return normalizedZoned;
         }
 
         String localClock;

@@ -222,6 +222,7 @@ function parseSafeMemories(raw: unknown): Memory[] {
       title: m.title as string,
       summary: str(m.summary),
       ...(typeof m.content === "string" ? { content: m.content } : {}),
+      ...(m.pinned !== undefined ? { pinned: Boolean(m.pinned) } : {}),
       created_at: str(m.created_at),
       updated_at: str(m.updated_at),
     }));
@@ -294,6 +295,8 @@ export function safeWorkspaceData(value: unknown): AppData {
     openAiConfigured:
       value.openAiConfigured !== undefined ? Boolean(value.openAiConfigured) : undefined,
     aiBaseUrl: typeof value.aiBaseUrl === "string" ? value.aiBaseUrl : undefined,
+    customInstructions:
+      typeof value.customInstructions === "string" ? value.customInstructions : "",
     keyStorageReady: Boolean(value.keyStorageReady),
     ...(windowMeta ? { windowMeta } : {}),
   };

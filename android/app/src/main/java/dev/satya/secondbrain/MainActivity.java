@@ -753,12 +753,19 @@ public class MainActivity extends AppCompatActivity {
 
     private static boolean acceptsImages(WebChromeClient.FileChooserParams params) {
         if (params == null || params.getAcceptTypes() == null) return false;
-        for (String type : params.getAcceptTypes()) {
-            if (type != null && type.trim().toLowerCase(java.util.Locale.US).startsWith("image/")) {
-                return true;
+        boolean sawAny = false;
+        for (String raw : params.getAcceptTypes()) {
+            if (raw == null) continue;
+            for (String part : raw.split(",")) {
+                String type = part.trim().toLowerCase(java.util.Locale.US);
+                if (type.isEmpty()) continue;
+                sawAny = true;
+                if (!type.startsWith("image/")) {
+                    return false;
+                }
             }
         }
-        return false;
+        return sawAny;
     }
 
     private static Intent buildFilePickerIntent(boolean wantsImages, boolean allowMultiple) {

@@ -90,7 +90,14 @@ const baseActionSchema = z.discriminatedUnion("type", [
   memorySchema.extend({ type: z.literal("memory") }),
   memorySchema
     .partial()
-    .extend({ type: z.literal("memory_update"), id: text(100).min(1) }),
+    .extend({
+      type: z.literal("memory_update"),
+      id: text(100).min(1),
+      mode: z.enum(["replace", "append", "patch"]).optional(),
+      old_string: z.string().max(10000).optional(),
+      new_string: z.string().max(20000).optional(),
+    })
+    .strict(),
   z.object({ type: z.literal("memory_delete"), id: text(100).min(1) }).strict(),
   taskSchema.extend({
     type: z.literal("task"),
@@ -173,7 +180,54 @@ const validatedActionSchema = baseActionSchema.superRefine((action, ctx) => {
       path: ["end_at"],
     });
   }
+  if (action.type === "memory_update") {
+    const mode = action.mode ?? "replace";
+    if (mode === "patch") {
+      if (!action.old_string || !action.old_string.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "old_string is required for patch mode.",
+          path: ["old_string"],
+        });
+      }
+    } else if (mode === "append") {
+      if (!action.content || !action.content.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "content is required for append mode.",
+          path: ["content"],
+        });
+      }
+    }
+  }
 });
+
+export const MAX_IMAGE_BASE64_CHARS = 6_000_000;
+const ALLOWED_IMAGE_MIMES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+]);
+
+export function validateEncodedImageAttachment(
+  mimeType: string,
+  base64Data: string,
+  fileName = "Image",
+): { ok: true } | { ok: false; error: string } {
+  const mime = (mimeType || "").trim().toLowerCase();
+  if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+    return { ok: false, error: "Use JPEG, PNG, WebP, or GIF images." };
+  }
+  const data = (base64Data || "").trim();
+  if (!data) {
+    return { ok: false, error: `Could not read ${fileName}.` };
+  }
+  if (data.length > MAX_IMAGE_BASE64_CHARS) {
+    return { ok: false, error: `${fileName} is too large (max 4 MB).` };
+  }
+  return { ok: true };
+}
 
 export const actionSchema = z
   .unknown()

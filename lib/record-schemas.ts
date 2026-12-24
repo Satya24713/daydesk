@@ -133,5 +133,6 @@ export const memorySchema = z
       .string()
       .max(20000)
       .refine((v) => v.trim().length > 0, "Add some memory content."),
+    pinned: z.boolean().optional(),
   })
   .strict();

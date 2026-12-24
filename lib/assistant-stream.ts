@@ -77,6 +77,7 @@ function trimTrailingHighSurrogate(decoded: string): string {
 
 export function createReplyStreamParser(): ReplyStreamParser {
   let raw = "";
+  let mode: "unknown" | "json" | "plain" = "unknown";
   let depth = 0;
   let scanPos = 0;
   let valueStart = -1;
@@ -84,6 +85,14 @@ export function createReplyStreamParser(): ReplyStreamParser {
   let decoded = "";
   let finished = false;
   let invalid = false;
+
+  const detectMode = (): "unknown" | "json" | "plain" => {
+    if (mode !== "unknown") return mode;
+    const firstNonWs = skipJsonWhitespace(raw, 0);
+    if (firstNonWs >= raw.length) return "unknown";
+    mode = raw[firstNonWs] === "{" ? "json" : "plain";
+    return mode;
+  };
 
   const findReplyValueStart = () => {
     while (scanPos < raw.length) {
@@ -150,14 +159,24 @@ export function createReplyStreamParser(): ReplyStreamParser {
     }
   };
 
-  const current = () => trimTrailingHighSurrogate(decoded);
+  const current = () =>
+    mode === "plain" ? trimTrailingHighSurrogate(raw) : trimTrailingHighSurrogate(decoded);
 
   return {
     push(chunk: string): string {
-      if (!chunk || finished || invalid) return current();
+      if (!chunk) return current();
+      if (mode === "plain") {
+        raw += chunk;
+        return current();
+      }
+      if (finished || invalid) return current();
       raw += chunk;
-      if (valueStart === -1) findReplyValueStart();
-      if (valueStart !== -1) decodeAvailable();
+      const resolved = detectMode();
+      if (resolved === "plain") return current();
+      if (resolved === "json") {
+        if (valueStart === -1) findReplyValueStart();
+        if (valueStart !== -1) decodeAvailable();
+      }
       return current();
     },
     current,
