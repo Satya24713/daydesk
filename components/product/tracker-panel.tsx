@@ -449,6 +449,16 @@ const TrackerHeatmap = memo(function TrackerHeatmap({
   chartUnit: string;
   showYear: boolean;
 }) {
+  let absMax = Math.max(maxValue, 0);
+  for (const group of heatmapMonths) {
+    for (const p of group.days) {
+      if (p.value !== null && Math.abs(p.value) > absMax) {
+        absMax = Math.abs(p.value);
+      }
+    }
+  }
+  const scaleMax = absMax > 0 ? absMax : 1;
+
   return (
     <>
       <div
@@ -480,7 +490,9 @@ const TrackerHeatmap = memo(function TrackerHeatmap({
                     background:
                       p.value === null
                         ? "#eff1f5"
-                        : `rgba(78, 102, 224, ${0.18 + (Math.max(0, p.value) / maxValue) * 0.82})`,
+                        : p.value < 0
+                          ? `rgba(217, 79, 79, ${0.18 + (Math.abs(p.value) / scaleMax) * 0.82})`
+                          : `rgba(78, 102, 224, ${0.18 + (p.value / scaleMax) * 0.82})`,
                   }}
                 >
                   <span>{Number(p.date.slice(-2))}</span>

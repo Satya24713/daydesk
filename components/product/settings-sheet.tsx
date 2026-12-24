@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { api, type AiModelOption } from "@/lib/client";
 import { exportWorkspaceBackup, readBackupZip } from "@/lib/backup";
+import { replaceTaskTrackerLinks } from "@/lib/task-tracker-links";
 import { MOTION_DURATION } from "@/lib/motion";
 import { useSheetDrag } from "@/lib/use-sheet-drag";
 import type { AppData, Memory, Profile } from "@/lib/types";
@@ -319,6 +320,15 @@ export function SettingsSheet({
       const bytes = new Uint8Array(await file.arrayBuffer());
       const payload = await readBackupZip(bytes);
       await api("backup/import", "POST", payload);
+      if (
+        payload.taskTrackerLinks &&
+        typeof payload.taskTrackerLinks === "object" &&
+        !Array.isArray(payload.taskTrackerLinks)
+      ) {
+        replaceTaskTrackerLinks(
+          payload.taskTrackerLinks as Record<string, unknown>,
+        );
+      }
       setConfirmImport(null);
       await onSaved("Backup restored");
     } catch (err) {

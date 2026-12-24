@@ -73,6 +73,7 @@ export function UpcomingCalendar({
     <section
       className="month-calendar"
       aria-label="Upcoming task calendar"
+      data-no-pager
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >

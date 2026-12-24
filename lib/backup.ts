@@ -1,4 +1,5 @@
 import type { AppData, Memory } from "./types";
+import { loadTaskTrackerLinks } from "./task-tracker-links.ts";
 
 export type ZipEntry = {
   name: string;
@@ -377,6 +378,7 @@ export async function exportWorkspaceBackup(
     }),
   );
 
+  const taskTrackerLinks = loadTaskTrackerLinks();
   const entries: ZipEntry[] = [
     {
       name: "manifest.json",
@@ -384,7 +386,11 @@ export async function exportWorkspaceBackup(
     },
     {
       name: "workspace.json",
-      content: JSON.stringify({ ...data, memories: fullMemories }, null, 2),
+      content: JSON.stringify(
+        { ...data, memories: fullMemories, taskTrackerLinks },
+        null,
+        2,
+      ),
     },
     ...fullMemories.map((m) => ({
       name: `memories/${m.filename || `${m.id}.md`}`,

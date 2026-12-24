@@ -53,3 +53,19 @@ export function setLinkedTrackerId(taskId: string, metricId: string): void {
     // Ignore storage quota or restriction errors.
   }
 }
+
+export function replaceTaskTrackerLinks(links: Record<string, unknown>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const clean: Record<string, string> = Object.create(null);
+    for (const [k, v] of Object.entries(links)) {
+      if (typeof v === "string" && v) clean[k] = v;
+    }
+    const serialized = JSON.stringify(clean);
+    window.localStorage.setItem(TASK_TRACKER_LINKS_KEY, serialized);
+    cachedRaw = serialized;
+    cachedLinks = { ...clean };
+  } catch {
+    // Ignore storage quota or restriction errors.
+  }
+}

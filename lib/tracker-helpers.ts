@@ -263,11 +263,17 @@ export function computeChartYDomain(
 ): [number, number] {
   if (isYesNoPercent) return [0, 108];
   if (isYesNoBinary) return [0, 1.15];
+  let dataMin = 0;
   let dataMax = 0;
   for (const p of series) {
-    if (p.value !== null && p.value > dataMax) dataMax = p.value;
+    if (p.value === null) continue;
+    if (p.value < dataMin) dataMin = p.value;
+    if (p.value > dataMax) dataMax = p.value;
   }
   const upper = Math.max(dataMax, chartGoal ?? 0);
+  if (dataMin < 0) {
+    return [dataMin * 1.15, upper > 0 ? upper * 1.15 : 0];
+  }
   return [0, upper > 0 ? upper * 1.15 : 1];
 }
 
