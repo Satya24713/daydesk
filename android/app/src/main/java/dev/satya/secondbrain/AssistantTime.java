@@ -68,12 +68,11 @@ final class AssistantTime {
     }
 
     static void addContext(JSONObject context) throws Exception {
-        JSONObject working = new JSONObject(context.toString());
-        JSONObject profile = working.optJSONObject("profile");
+        JSONObject profile = context.optJSONObject("profile");
         String profileZone = profile == null ? "" : profile.optString("timezone", "").trim();
-        String timezone = AssistantValidation.timezone(profileZone.isEmpty() ? working.optString("timezone", TimeZone.getDefault().getID()) : profileZone);
-        String now = DatabaseHelper.validTimestamp(working.getString("now"));
-        String sent = DatabaseHelper.validTimestamp(working.optString("message_sent_at", now));
+        String timezone = AssistantValidation.timezone(profileZone.isEmpty() ? context.optString("timezone", TimeZone.getDefault().getID()) : profileZone);
+        String now = DatabaseHelper.validTimestamp(context.getString("now"));
+        String sent = DatabaseHelper.validTimestamp(context.optString("message_sent_at", now));
         String messageLocal = localDateTime(sent, timezone);
         String currentLocal = localDateTime(now, timezone);
         TimeZone tz = TimeZone.getTimeZone(timezone);
@@ -83,7 +82,7 @@ final class AssistantTime {
         Date sentDate = utc.parse(sent);
         SimpleDateFormat weekdayFmt = new SimpleDateFormat("EEEE", Locale.US);
         weekdayFmt.setTimeZone(tz);
-        SimpleDateFormat displayFmt = new SimpleDateFormat("EEEE, MMMM d, yyyy 'at' h:mm a", Locale.US);
+        SimpleDateFormat displayFmt = new SimpleDateFormat("EEE, MMM d, yyyy 'at' h:mm a", Locale.US);
         displayFmt.setTimeZone(tz);
         SimpleDateFormat dayFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
         dayFmt.setTimeZone(tz);
@@ -96,25 +95,6 @@ final class AssistantTime {
         cal.add(Calendar.DAY_OF_YEAR, -1);
         String yesterdayDate = dayFmt.format(cal.getTime());
         String yesterdayWeekday = weekdayFmt.format(cal.getTime());
-        working.put("now", now).put("message_sent_at", sent).put("timezone", timezone)
-            .put("current_local_datetime", currentLocal)
-            .put("current_local_weekday", weekdayFmt.format(nowDate))
-            .put("current_local_display", displayFmt.format(nowDate))
-            .put("message_local_datetime", messageLocal)
-            .put("message_local_date", messageLocal.substring(0, 10))
-            .put("message_local_weekday", weekdayFmt.format(sentDate))
-            .put("tomorrow_local_date", tomorrowDate)
-            .put("tomorrow_local_weekday", tomorrowWeekday)
-            .put("yesterday_local_date", yesterdayDate)
-            .put("yesterday_local_weekday", yesterdayWeekday);
-        localizeTaskTimes(working.optJSONArray("tasks"), timezone);
-        localizeTaskTimes(working.optJSONArray("open_tasks"), timezone);
-        localizeTaskTimes(working.optJSONArray("followups"), timezone);
-        localizeEntryTimes(working.optJSONArray("metricEntries"), timezone);
-        localizeJournalTimes(working.optJSONArray("journal"), timezone);
-        addTaskBuckets(working, messageLocal.substring(0, 10));
-        addTrackerSummaries(working, messageLocal.substring(0, 10));
-        // Mirror enriched fields back to caller while preserving open_tasks and metricEntryTotals for multi-round calls.
         context.put("now", now).put("message_sent_at", sent).put("timezone", timezone)
             .put("current_local_datetime", currentLocal)
             .put("current_local_weekday", weekdayFmt.format(nowDate))
@@ -127,12 +107,12 @@ final class AssistantTime {
             .put("yesterday_local_date", yesterdayDate)
             .put("yesterday_local_weekday", yesterdayWeekday);
         localizeTaskTimes(context.optJSONArray("tasks"), timezone);
+        localizeTaskTimes(context.optJSONArray("open_tasks"), timezone);
         localizeTaskTimes(context.optJSONArray("followups"), timezone);
         localizeEntryTimes(context.optJSONArray("metricEntries"), timezone);
         localizeJournalTimes(context.optJSONArray("journal"), timezone);
-        if (working.has("task_counts")) context.put("task_counts", working.getJSONObject("task_counts"));
-        if (working.has("task_buckets")) context.put("task_buckets", working.getJSONObject("task_buckets"));
-        if (working.has("tracker_summaries")) context.put("tracker_summaries", working.getJSONArray("tracker_summaries"));
+        addTaskBuckets(context, messageLocal.substring(0, 10));
+        addTrackerSummaries(context, messageLocal.substring(0, 10));
     }
 
     private static String clockLabel(String localIso) {
@@ -250,7 +230,6 @@ final class AssistantTime {
             .put("today_done", todayDone)
             .put("upcoming", upcoming)
             .put("unscheduled", unscheduled));
-        context.remove("open_tasks");
     }
 
     private static void addTrackerSummaries(JSONObject context, String todayLocal) throws Exception {
@@ -267,11 +246,19 @@ final class AssistantTime {
         String weekStart = dayFmt.format(cal.getTime());
         int elapsedWeekDays = daysSinceMonday + 1;
 
+        Map<String, String> metricFreq = new HashMap<>();
+        for (int i = 0; i < metrics.length(); i++) {
+            JSONObject m = metrics.optJSONObject(i);
+            if (m != null) {
+                metricFreq.put(m.optString("id", ""), m.optString("frequency", "daily"));
+            }
+        }
+
         Map<String, double[]> sums = new HashMap<>(); // [todaySum, todayCount, todayMax, weekSum, weekCount, weekMax, todayPos, weekPos]
         Map<String, Double> latestVal = new HashMap<>();
         Map<String, String> latestKey = new HashMap<>();
         Map<String, String> latestLocal = new HashMap<>();
-        Map<String, Set<String>> positiveDates = new HashMap<>();
+        Map<String, Map<String, Double>> periodTotals = new HashMap<>();
 
         if (entries != null) {
             for (int i = 0; i < entries.length(); i++) {
@@ -306,8 +293,14 @@ final class AssistantTime {
                     if (val > acc[5]) acc[5] = val;
                     if (val > 0) acc[7] += 1;
                 }
-                if (val > 0 && !effectiveDate.isEmpty()) {
-                    positiveDates.computeIfAbsent(mid, k -> new HashSet<>()).add(effectiveDate);
+                if (!effectiveDate.isEmpty()) {
+                    String freq = metricFreq.getOrDefault(mid, "daily");
+                    String bucket = TrackerStats.periodKey(effectiveDate, freq);
+                    if (!bucket.isEmpty()) {
+                        Map<String, Double> byPeriod = periodTotals.computeIfAbsent(mid, k -> new HashMap<>());
+                        Double prev = byPeriod.get(bucket);
+                        byPeriod.put(bucket, (prev == null ? 0.0 : prev) + val);
+                    }
                 }
             }
         }
@@ -321,7 +314,9 @@ final class AssistantTime {
             String freq = m.optString("frequency", "daily");
             double[] acc = sums.get(id);
             Double goal = m.isNull("goal") ? null : m.optDouble("goal");
-            Double streakVal = "streak".equals(agg) ? (double) computeStreak(positiveDates.get(id), freq, todayLocal) : null;
+            Double streakVal = "streak".equals(agg)
+                ? (double) TrackerStats.computePeriodStreak(periodTotals.get(id), goal, freq, todayLocal)
+                : null;
             Double todayVal = computeAgg(agg, acc, true, latestVal.get(id), streakVal);
             Double weekVal = computeAgg(agg, acc, false, latestVal.get(id), streakVal);
             JSONObject s = new JSONObject()
@@ -355,7 +350,6 @@ final class AssistantTime {
             summaries.put(s);
         }
         context.put("tracker_summaries", summaries);
-        context.remove("metricEntryTotals");
     }
 
     private static Double computeAgg(String agg, double[] acc, boolean isToday, Double latest, Double streak) {
@@ -374,70 +368,6 @@ final class AssistantTime {
             case "percentage": return (pos / count) * 100.0;
             default: return sum;
         }
-    }
-
-    private static int computeStreak(Set<String> dates, String freq, String todayLocal) throws Exception {
-        if (dates == null || dates.isEmpty() || todayLocal == null || todayLocal.isEmpty()) return 0;
-        TimeZone tz = TimeZone.getTimeZone("UTC");
-        SimpleDateFormat dayFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-        dayFmt.setTimeZone(tz);
-        Date todayDate = dayFmt.parse(todayLocal);
-        if (todayDate == null) return 0;
-        Calendar cal = Calendar.getInstance(tz);
-        cal.setTime(todayDate);
-        if ("monthly".equals(freq)) {
-            Set<String> months = new HashSet<>();
-            for (String d : dates) {
-                if (d.length() >= 7) months.add(d.substring(0, 7));
-            }
-            SimpleDateFormat monthFmt = new SimpleDateFormat("yyyy-MM", Locale.US);
-            monthFmt.setTimeZone(tz);
-            if (!months.contains(monthFmt.format(cal.getTime()))) {
-                cal.add(Calendar.MONTH, -1);
-            }
-            int streak = 0;
-            while (months.contains(monthFmt.format(cal.getTime()))) {
-                streak++;
-                cal.add(Calendar.MONTH, -1);
-            }
-            return streak;
-        }
-        if ("weekly".equals(freq)) {
-            Set<String> weeks = new HashSet<>();
-            Calendar parseCal = Calendar.getInstance(tz);
-            for (String d : dates) {
-                try {
-                    Date parsed = dayFmt.parse(d);
-                    if (parsed == null) continue;
-                    parseCal.setTime(parsed);
-                    int dow = parseCal.get(Calendar.DAY_OF_WEEK);
-                    int sinceMon = (dow == Calendar.SUNDAY) ? 6 : (dow - Calendar.MONDAY);
-                    parseCal.add(Calendar.DAY_OF_YEAR, -sinceMon);
-                    weeks.add(dayFmt.format(parseCal.getTime()));
-                } catch (Exception ignored) { }
-            }
-            int dow = cal.get(Calendar.DAY_OF_WEEK);
-            int sinceMon = (dow == Calendar.SUNDAY) ? 6 : (dow - Calendar.MONDAY);
-            cal.add(Calendar.DAY_OF_YEAR, -sinceMon);
-            if (!weeks.contains(dayFmt.format(cal.getTime()))) {
-                cal.add(Calendar.DAY_OF_YEAR, -7);
-            }
-            int streak = 0;
-            while (weeks.contains(dayFmt.format(cal.getTime()))) {
-                streak++;
-                cal.add(Calendar.DAY_OF_YEAR, -7);
-            }
-            return streak;
-        }
-        if (!dates.contains(dayFmt.format(cal.getTime()))) {
-            cal.add(Calendar.DAY_OF_YEAR, -1);
-        }
-        int streak = 0;
-        while (dates.contains(dayFmt.format(cal.getTime()))) {
-            streak++;
-            cal.add(Calendar.DAY_OF_YEAR, -1);
-        }
-        return streak;
     }
 
     private static double round2(double value) {
