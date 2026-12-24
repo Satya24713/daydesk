@@ -25,6 +25,24 @@ public class GeminiConnectionTest extends InstrumentationTestCase {
         checkTaskReply(true);
     }
 
+    public void testConsumeEventTreatsJsonNullFinishReasonAsIncomplete() throws Exception {
+        StringBuilder raw = new StringBuilder();
+        StringBuilder streamed = new StringBuilder();
+        AndroidBridge.ChunkListener listener = new AndroidBridge.ChunkListener() {
+            public void accept(String text) { streamed.append(text); }
+        };
+        String intermediateChunk = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello \"}]},\"finishReason\":null}]}";
+        String finalChunk = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"world\"}]},\"finishReason\":\"STOP\"}]}";
+
+        String firstFinish = AndroidBridge.consumeEvent(intermediateChunk, raw, listener);
+        assertEquals("JSON null finishReason must not coerce to literal 'null'", "", firstFinish);
+
+        String secondFinish = AndroidBridge.consumeEvent(finalChunk, raw, listener);
+        assertEquals("STOP", secondFinish);
+        assertEquals("Hello world", raw.toString());
+        assertEquals("Hello world", streamed.toString());
+    }
+
     private static String loadSavedGeminiKey(Context context) throws Exception {
         SharedPreferences prefs = context.getSharedPreferences("second_brain_prefs", Context.MODE_PRIVATE);
         String encrypted = prefs.getString("gemini_api_key_enc", "");

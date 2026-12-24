@@ -127,4 +127,44 @@ public class AssistantTimeTest extends InstrumentationTestCase {
         AssistantTime.preserveRequestedTaskTime(missing, "Call at 2:30 AM", "America/New_York");
         assertEquals(original, missing.toString());
     }
+
+    public void testAddContextPreservesOpenTasksAndMetricEntryTotalsAcrossRounds() throws Exception {
+        JSONArray openTasks = new JSONArray()
+            .put(new JSONObject().put("id", "open-1").put("title", "Open today task").put("done", false).put("due_at", "2026-09-30T10:00:00Z"))
+            .put(new JSONObject().put("id", "open-2").put("title", "Open unscheduled task").put("done", false).put("due_at", JSONObject.NULL));
+        JSONArray tasksSubset = new JSONArray()
+            .put(new JSONObject().put("id", "done-1").put("title", "Done today task").put("done", true).put("due_at", "2026-09-30T08:00:00Z"));
+        JSONArray metrics = new JSONArray()
+            .put(new JSONObject().put("id", "m-water").put("title", "Water").put("type", "quantity").put("unit", "ml")
+                .put("frequency", "daily").put("aggregation", "sum").put("goal", 2000));
+        JSONArray entries = new JSONArray()
+            .put(new JSONObject().put("id", "e-1").put("metric_id", "m-water").put("value", 500).put("recorded_at", "2026-09-30T08:00:00Z"));
+        JSONObject context = new JSONObject()
+            .put("timezone", "Asia/Kolkata")
+            .put("now", "2026-09-30T10:00:00Z")
+            .put("message_sent_at", "2026-09-30T10:00:00Z")
+            .put("tasks", tasksSubset)
+            .put("open_tasks", openTasks)
+            .put("metrics", metrics)
+            .put("metricEntries", entries)
+            .put("metricEntryTotals", new JSONObject().put("m-water", 42));
+
+        // Round 1 (initial call)
+        AssistantTime.addContext(context);
+        assertTrue("open_tasks must remain on caller context", context.has("open_tasks"));
+        assertTrue("metricEntryTotals must remain on caller context", context.has("metricEntryTotals"));
+        assertEquals(1, context.getJSONObject("task_counts").getInt("today_open"));
+        assertEquals(1, context.getJSONObject("task_counts").getInt("unscheduled"));
+        assertEquals(1, context.getJSONObject("task_counts").getInt("today_done"));
+        assertEquals(42, context.getJSONArray("tracker_summaries").getJSONObject(0).getInt("entry_count_total"));
+
+        // Round 2 (memory recall or validation self-repair retry reusing the same contextObj)
+        AssistantTime.addContext(context);
+        assertTrue("open_tasks must survive Round 2", context.has("open_tasks"));
+        assertTrue("metricEntryTotals must survive Round 2", context.has("metricEntryTotals"));
+        assertEquals(1, context.getJSONObject("task_counts").getInt("today_open"));
+        assertEquals(1, context.getJSONObject("task_counts").getInt("unscheduled"));
+        assertEquals(1, context.getJSONObject("task_counts").getInt("today_done"));
+        assertEquals(42, context.getJSONArray("tracker_summaries").getJSONObject(0).getInt("entry_count_total"));
+    }
 }

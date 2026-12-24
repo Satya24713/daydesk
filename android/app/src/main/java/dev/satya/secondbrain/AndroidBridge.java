@@ -1998,6 +1998,8 @@ public class AndroidBridge {
     private static JSONObject compactPromptContext(JSONObject rawContext) throws Exception {
         JSONObject compact = new JSONObject(rawContext.toString());
         compact.remove("history");
+        compact.remove("open_tasks");
+        compact.remove("metricEntryTotals");
         // Deduplicate tasks vs task_buckets: keep compact recent_done + open task notes instead of duplicating all 100 tasks.
         if (compact.has("task_buckets") && compact.has("tasks")) {
             JSONArray tasks = compact.optJSONArray("tasks");
@@ -2520,7 +2522,7 @@ public class AndroidBridge {
         return parseModelJson(raw.toString(), timezone);
     }
 
-    private static String consumeEvent(String event, StringBuilder raw, ChunkListener listener) throws Exception {
+    static String consumeEvent(String event, StringBuilder raw, ChunkListener listener) throws Exception {
         JSONObject packet = new JSONObject(event);
         JSONObject feedback = packet.optJSONObject("promptFeedback");
         if (packet.has("error") || (feedback != null && feedback.has("blockReason")))
@@ -2549,7 +2551,7 @@ public class AndroidBridge {
                 listener.accept(text);
             }
         }
-        return candidate.optString("finishReason", "");
+        return candidate.isNull("finishReason") ? "" : candidate.optString("finishReason", "");
     }
 
     private static String stripTrailingJsonCommas(String input) {

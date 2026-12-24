@@ -68,11 +68,12 @@ final class AssistantTime {
     }
 
     static void addContext(JSONObject context) throws Exception {
-        JSONObject profile = context.optJSONObject("profile");
+        JSONObject working = new JSONObject(context.toString());
+        JSONObject profile = working.optJSONObject("profile");
         String profileZone = profile == null ? "" : profile.optString("timezone", "").trim();
-        String timezone = AssistantValidation.timezone(profileZone.isEmpty() ? context.optString("timezone", TimeZone.getDefault().getID()) : profileZone);
-        String now = DatabaseHelper.validTimestamp(context.getString("now"));
-        String sent = DatabaseHelper.validTimestamp(context.optString("message_sent_at", now));
+        String timezone = AssistantValidation.timezone(profileZone.isEmpty() ? working.optString("timezone", TimeZone.getDefault().getID()) : profileZone);
+        String now = DatabaseHelper.validTimestamp(working.getString("now"));
+        String sent = DatabaseHelper.validTimestamp(working.optString("message_sent_at", now));
         String messageLocal = localDateTime(sent, timezone);
         String currentLocal = localDateTime(now, timezone);
         TimeZone tz = TimeZone.getTimeZone(timezone);
@@ -95,6 +96,25 @@ final class AssistantTime {
         cal.add(Calendar.DAY_OF_YEAR, -1);
         String yesterdayDate = dayFmt.format(cal.getTime());
         String yesterdayWeekday = weekdayFmt.format(cal.getTime());
+        working.put("now", now).put("message_sent_at", sent).put("timezone", timezone)
+            .put("current_local_datetime", currentLocal)
+            .put("current_local_weekday", weekdayFmt.format(nowDate))
+            .put("current_local_display", displayFmt.format(nowDate))
+            .put("message_local_datetime", messageLocal)
+            .put("message_local_date", messageLocal.substring(0, 10))
+            .put("message_local_weekday", weekdayFmt.format(sentDate))
+            .put("tomorrow_local_date", tomorrowDate)
+            .put("tomorrow_local_weekday", tomorrowWeekday)
+            .put("yesterday_local_date", yesterdayDate)
+            .put("yesterday_local_weekday", yesterdayWeekday);
+        localizeTaskTimes(working.optJSONArray("tasks"), timezone);
+        localizeTaskTimes(working.optJSONArray("open_tasks"), timezone);
+        localizeTaskTimes(working.optJSONArray("followups"), timezone);
+        localizeEntryTimes(working.optJSONArray("metricEntries"), timezone);
+        localizeJournalTimes(working.optJSONArray("journal"), timezone);
+        addTaskBuckets(working, messageLocal.substring(0, 10));
+        addTrackerSummaries(working, messageLocal.substring(0, 10));
+        // Mirror enriched fields back to caller while preserving open_tasks and metricEntryTotals for multi-round calls.
         context.put("now", now).put("message_sent_at", sent).put("timezone", timezone)
             .put("current_local_datetime", currentLocal)
             .put("current_local_weekday", weekdayFmt.format(nowDate))
@@ -107,12 +127,12 @@ final class AssistantTime {
             .put("yesterday_local_date", yesterdayDate)
             .put("yesterday_local_weekday", yesterdayWeekday);
         localizeTaskTimes(context.optJSONArray("tasks"), timezone);
-        localizeTaskTimes(context.optJSONArray("open_tasks"), timezone);
         localizeTaskTimes(context.optJSONArray("followups"), timezone);
         localizeEntryTimes(context.optJSONArray("metricEntries"), timezone);
         localizeJournalTimes(context.optJSONArray("journal"), timezone);
-        addTaskBuckets(context, messageLocal.substring(0, 10));
-        addTrackerSummaries(context, messageLocal.substring(0, 10));
+        if (working.has("task_counts")) context.put("task_counts", working.getJSONObject("task_counts"));
+        if (working.has("task_buckets")) context.put("task_buckets", working.getJSONObject("task_buckets"));
+        if (working.has("tracker_summaries")) context.put("tracker_summaries", working.getJSONArray("tracker_summaries"));
     }
 
     private static String clockLabel(String localIso) {
