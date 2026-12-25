@@ -1,7 +1,7 @@
 # Daydesk
 
 [![CI](https://github.com/Satya24713/daydesk/actions/workflows/ci.yml/badge.svg)](https://github.com/Satya24713/daydesk/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Copyright](https://img.shields.io/badge/Copyright-All%20Rights%20Reserved-red.svg)](LICENSE)
 
 Local-first Android productivity workspace and AI companion. Tasks, journal entries, habit & metric trackers, personal Markdown context, scheduled briefings, and an on-device SQLite v13 database — all running without a hosted backend, accounts, or cloud sync.
 
@@ -163,4 +163,6 @@ Configure release signing in `.android-signing/signing.properties` with the keys
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Copyright (c) 2026 Satya. All rights reserved. See [LICENSE](LICENSE).
+
+Third-party UI patterns and fonts remain under their respective licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
