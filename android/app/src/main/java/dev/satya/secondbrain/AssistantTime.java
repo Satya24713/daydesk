@@ -6,10 +6,8 @@ import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -63,11 +61,9 @@ final class AssistantTime {
 
     static String localDateTime(String timestamp, String timezone) throws Exception {
         String normalized = DatabaseHelper.validTimestamp(timestamp);
-        SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        utc.setTimeZone(TimeZone.getTimeZone("UTC"));
         SimpleDateFormat local = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
         local.setTimeZone(TimeZone.getTimeZone(AssistantValidation.timezone(timezone)));
-        String result = local.format(utc.parse(normalized));
+        String result = local.format(new Date(DatabaseHelper.parseUtcMillis(normalized)));
         return result.endsWith("Z") ? result.substring(0, result.length() - 1) + "+00:00" : result;
     }
 
@@ -80,10 +76,8 @@ final class AssistantTime {
         String messageLocal = localDateTime(sent, timezone);
         String currentLocal = localDateTime(now, timezone);
         TimeZone tz = TimeZone.getTimeZone(timezone);
-        SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        utc.setTimeZone(TimeZone.getTimeZone("UTC"));
-        Date nowDate = utc.parse(now);
-        Date sentDate = utc.parse(sent);
+        Date nowDate = new Date(DatabaseHelper.parseUtcMillis(now));
+        Date sentDate = new Date(DatabaseHelper.parseUtcMillis(sent));
         SimpleDateFormat weekdayFmt = new SimpleDateFormat("EEEE", Locale.US);
         weekdayFmt.setTimeZone(tz);
         SimpleDateFormat displayFmt = new SimpleDateFormat("EEE, MMM d, yyyy 'at' h:mm a", Locale.US);
@@ -470,15 +464,17 @@ final class AssistantTime {
         String due;
         try { due = DatabaseHelper.validTimestamp(match.getString("due_at")); }
         catch (Exception invalidDate) { return null; }
-        SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        parser.setTimeZone(TimeZone.getTimeZone("UTC"));
-        Date date = parser.parse(due);
+        Date date = new Date(DatabaseHelper.parseUtcMillis(due));
+        return "“" + title + "” is scheduled for " + formatLongDayAndClock(date, timezone) + " (" + timezone + ").";
+    }
+
+    static String formatLongDayAndClock(Date date, String timezone) throws Exception {
         TimeZone zone = TimeZone.getTimeZone(AssistantValidation.timezone(timezone));
         SimpleDateFormat day = new SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.US);
         SimpleDateFormat clock = new SimpleDateFormat("h:mm a", Locale.US);
         day.setTimeZone(zone);
         clock.setTimeZone(zone);
-        return "“" + title + "” is scheduled for " + day.format(date) + " at " + clock.format(date) + " (" + timezone + ").";
+        return day.format(date) + " at " + clock.format(date);
     }
 
     private static String requestedClock(String message) {
@@ -516,13 +512,11 @@ final class AssistantTime {
         Date parsed;
         try { parsed = parser.parse(local); }
         catch (java.text.ParseException invalidClock) { return; }
-        SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        utc.setTimeZone(TimeZone.getTimeZone("UTC"));
-        String corrected = utc.format(parsed);
+        String corrected = DatabaseHelper.formatUtc(parsed.getTime());
         if (!localDateTime(corrected, timezone).substring(0, 19).equals(local)) return;
         // A repeated daylight-saving clock has two possible instants; keep the original proposal.
         for (long shift : new long[]{-3600000L, 3600000L}) {
-            if (localDateTime(utc.format(new Date(parsed.getTime() + shift)), timezone).substring(0, 19).equals(local)) return;
+            if (localDateTime(DatabaseHelper.formatUtc(parsed.getTime() + shift), timezone).substring(0, 19).equals(local)) return;
         }
         task.put("due_at", corrected);
     }

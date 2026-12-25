@@ -6,8 +6,8 @@ Security fixes are applied to the latest release of Daydesk on the `main` branch
 
 | Version | Supported |
 | ------- | --------- |
-| `2.7.x` | Yes       |
-| `< 2.7` | No        |
+| `2.10.x` | Yes       |
+| `< 2.10` | No        |
 
 ## Reporting a Vulnerability
 
@@ -26,6 +26,7 @@ You can expect an acknowledgment within 72 hours and updates as the issue is inv
 
 ## Scope & Local-First Privacy Notes
 
-- Daydesk stores user data locally in SQLite on the device; ZIP backups are user-initiated.
-- AI provider API keys are user-supplied and should never be committed to source control.
+- Daydesk stores user data locally in SQLite v13 on the device (`android:allowBackup="false"`); ZIP backups are user-initiated.
+- AI provider API keys are user-supplied, encrypted locally with Android Keystore AES-256-GCM, and never committed to source control.
+- Cleartext HTTP traffic is disabled in release builds (`android:usesCleartextTraffic="false"`); localhost HTTP is permitted only in debug builds (`BuildConfig.DEBUG`).
 - Release signing credentials (`.android-signing/`, `signing.properties`, `*.jks`) are strictly local and gitignored.

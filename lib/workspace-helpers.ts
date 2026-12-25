@@ -5,8 +5,9 @@ import {
   safeTimeZone,
   zonedInput,
 } from "./dates.ts";
+import { readStorage } from "./storage.ts";
 import { priorityRank, tagColors, taskVisibleOnView } from "./task-display.ts";
-import type { Journal, Task } from "./types";
+import type { Task } from "./types";
 
 export const HORIZONS = ["all", "7days", "unscheduled"] as const;
 export type Horizon = (typeof HORIZONS)[number];
@@ -31,12 +32,7 @@ export interface UpcomingGroup {
 }
 
 export function loadSavedModel(): string {
-  if (typeof window === "undefined") return "auto";
-  try {
-    return window.localStorage.getItem(MODEL_STORAGE_KEY) || "auto";
-  } catch {
-    return "auto";
-  }
+  return readStorage(MODEL_STORAGE_KEY) || "auto";
 }
 
 export function createBusyLock() {
@@ -326,19 +322,6 @@ export function groupUpcomingTasks({
     else map.set(key, { label, relative, items: [task] });
   }
   return Array.from(map.values());
-}
-
-export function filterJournalEntries(
-  entries: Journal[],
-  filter: string,
-): Journal[] {
-  const q = filter.trim().toLowerCase();
-  if (!q) return entries;
-  return entries.filter(
-    (entry) =>
-      entry.body.toLowerCase().includes(q) ||
-      (entry.summary || "").toLowerCase().includes(q),
-  );
 }
 
 export function computeSnoozeTarget(

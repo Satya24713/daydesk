@@ -1,3 +1,5 @@
+import { readStorage, removeStorage, writeStorage } from "./storage.ts";
+
 export const TASK_TRACKER_LINKS_KEY = "daydesk_task_tracker_links";
 
 let cachedLinks: Record<string, string> | null = null;
@@ -23,10 +25,9 @@ export function hydrateTaskTrackerLinks(links: unknown): Record<string, string> 
 }
 
 export function readLegacyLocalStorageTaskTrackerLinks(): Record<string, string> {
-  if (typeof window === "undefined") return {};
+  const raw = readStorage(TASK_TRACKER_LINKS_KEY);
+  if (!raw) return {};
   try {
-    const raw = window.localStorage.getItem(TASK_TRACKER_LINKS_KEY);
-    if (!raw) return {};
     return { ...sanitizeTaskTrackerLinks(JSON.parse(raw)) };
   } catch {
     return {};
@@ -34,31 +35,25 @@ export function readLegacyLocalStorageTaskTrackerLinks(): Record<string, string>
 }
 
 export function clearLegacyLocalStorageTaskTrackerLinks(): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(TASK_TRACKER_LINKS_KEY);
-    cachedRaw = null;
-    cachedLinks = null;
-  } catch {
-    // Ignore storage restriction errors.
-  }
+  removeStorage(TASK_TRACKER_LINKS_KEY);
+  cachedRaw = null;
+  cachedLinks = null;
 }
 
 export function loadTaskTrackerLinks(): Record<string, string> {
   if (hydratedLinks !== null) {
     return { ...hydratedLinks };
   }
-  if (typeof window === "undefined") return {};
+  const raw = readStorage(TASK_TRACKER_LINKS_KEY);
+  if (!raw) {
+    cachedRaw = null;
+    cachedLinks = {};
+    return {};
+  }
+  if (cachedLinks && raw === cachedRaw) {
+    return { ...cachedLinks };
+  }
   try {
-    const raw = window.localStorage.getItem(TASK_TRACKER_LINKS_KEY);
-    if (!raw) {
-      cachedRaw = null;
-      cachedLinks = {};
-      return {};
-    }
-    if (cachedLinks && raw === cachedRaw) {
-      return { ...cachedLinks };
-    }
     const clean = sanitizeTaskTrackerLinks(JSON.parse(raw));
     cachedRaw = raw;
     cachedLinks = clean;
@@ -86,14 +81,10 @@ export function setLinkedTrackerId(taskId: string, metricId: string): void {
     hydratedLinks = { ...map };
     return;
   }
-  if (typeof window === "undefined") return;
-  try {
-    const serialized = JSON.stringify(map);
-    window.localStorage.setItem(TASK_TRACKER_LINKS_KEY, serialized);
+  const serialized = JSON.stringify(map);
+  if (writeStorage(TASK_TRACKER_LINKS_KEY, serialized)) {
     cachedRaw = serialized;
     cachedLinks = { ...map };
-  } catch {
-    // Ignore storage quota or restriction errors.
   }
 }
 
@@ -103,13 +94,9 @@ export function replaceTaskTrackerLinks(links: unknown): void {
     hydratedLinks = { ...clean };
     return;
   }
-  if (typeof window === "undefined") return;
-  try {
-    const serialized = JSON.stringify(clean);
-    window.localStorage.setItem(TASK_TRACKER_LINKS_KEY, serialized);
+  const serialized = JSON.stringify(clean);
+  if (writeStorage(TASK_TRACKER_LINKS_KEY, serialized)) {
     cachedRaw = serialized;
     cachedLinks = { ...clean };
-  } catch {
-    // Ignore storage quota or restriction errors.
   }
 }

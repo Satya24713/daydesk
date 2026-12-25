@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, Check, X } from "lucide-react";
 
-export type VoiceOrbMode = "idle" | "listening" | "processing";
+type VoiceOrbMode = "idle" | "listening" | "processing";
 
 export type VoiceOrbOverlayProps = {
   open: boolean;

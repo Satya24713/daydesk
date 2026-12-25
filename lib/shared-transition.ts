@@ -1,7 +1,7 @@
 import { useLayoutEffect, type RefObject } from "react";
 import { prefersReducedMotion } from "./motion.ts";
 
-export interface MorphRect {
+interface MorphRect {
   left: number;
   top: number;
   width: number;

@@ -10,20 +10,20 @@ export type SearchTagItem = {
   count: number;
 };
 
-export type SearchResultTask = {
+type SearchResultTask = {
   task: Task;
   schedule: string;
   score: number;
 };
 
-export type SearchResultNote = {
+type SearchResultNote = {
   note: Journal;
   snippet: string;
   meta: string;
   score: number;
 };
 
-export type SearchResultTag = {
+type SearchResultTag = {
   tag: SearchTagItem;
   score: number;
 };

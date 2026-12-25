@@ -166,12 +166,6 @@ export function fromZonedInput(
   return new Date(timestamp).toISOString();
 }
 
-export function daysAway(value: string, timeZone: string) {
-  const a = dayKey(value, timeZone);
-  const b = dayKey(new Date(), timeZone);
-  return Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
-}
-
 export function relativeTaskDate(
   value: string,
   timeZone: string,
@@ -200,4 +194,28 @@ export function relativeTaskDate(
     minute: "2-digit",
   }).format(date);
   return `${completed ? `Completed ${day.toLowerCase()}` : day} · ${time}`;
+}
+
+
+export function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+export function formatClock(iso: string, tz: string) {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "";
+  const safeTz = safeTimeZone(tz);
+  return getFormatter(`clock:${safeTz}`, "en-US", {
+    timeZone: safeTz,
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(d);
+}
+
+export function formatShortDue(iso: string, tz: string, todayIso: string) {
+  const day = dayKey(iso, tz);
+  const clock = formatClock(iso, tz);
+  if (!day) return formatDue(iso, tz);
+  if (day === todayIso) return `Today · ${clock}`;
+  return formatDue(iso, tz);
 }

@@ -5,13 +5,6 @@ import type { CSSProperties } from "react";
  * Keep JS timing (RAF throttles, tactile feedback resets, stagger caps)
  * in sync with the CSS custom properties used by the compositor layer.
  */
-export const MOTION_EASE = {
-  out: "cubic-bezier(0.22, 1, 0.36, 1)",
-  spring: "cubic-bezier(0.34, 1.56, 0.64, 1)",
-  springSoft: "cubic-bezier(0.2, 0.9, 0.25, 1.08)",
-  inOut: "cubic-bezier(0.4, 0, 0.2, 1)",
-} as const;
-
 export const MOTION_DURATION = {
   instant: 110,
   fast: 160,
@@ -23,7 +16,7 @@ export const MOTION_DURATION = {
   regenerateSpin: 520,
 } as const;
 
-export const MOTION_STAGGER = {
+const MOTION_STAGGER = {
   step: 42,
   tight: 28,
   maxIndex: 8,

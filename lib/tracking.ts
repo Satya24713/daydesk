@@ -179,7 +179,7 @@ export function shiftDay(date: string, delta: number) {
     .toISOString()
     .slice(0, 10);
 }
-export function rangeDayCount(range: DateRange): number {
+function rangeDayCount(range: DateRange): number {
   const days =
     Math.round((Date.parse(range.end) - Date.parse(range.start)) / DAY) + 1;
   return Number.isFinite(days) && days >= 1 && days <= 3660 ? days : 0;
@@ -306,7 +306,7 @@ export function aggregateEntries(
       return entries.reduce((s, e) => s + e.value, 0);
   }
 }
-export function bucketKey(day: string, frequency: Metric["frequency"]) {
+function bucketKey(day: string, frequency: Metric["frequency"]) {
   if (frequency === "monthly") return day.slice(0, 7);
   if (frequency === "weekly") return trackingRange("week", day).start;
   return day;

@@ -3,15 +3,15 @@ export const MAX_TEXT_FILE_BYTES = 200 * 1024; // 200 KB
 export const MAX_PDF_FILE_BYTES = 15 * 1024 * 1024; // 15 MB
 export const MAX_PDF_PAGES = 6;
 export const MAX_CUSTOM_INSTRUCTIONS_LEN = 2000;
-export const CONTEXT_INDICATOR_THRESHOLD = 0.6;
-export const IMAGE_TOKEN_BUDGET = 1200;
+const CONTEXT_INDICATOR_THRESHOLD = 0.6;
+const IMAGE_TOKEN_BUDGET = 1200;
 
 export type ChatDocumentPayload = {
   name: string;
   content: string;
 };
 
-export type RenderedPdfPage = {
+type RenderedPdfPage = {
   page: number;
   mimeType: string;
   data: string;
@@ -223,12 +223,12 @@ export function recoverMessageStatus(
   return normalized;
 }
 
-export function estimateTokens(text: string): number {
+function estimateTokens(text: string): number {
   if (!text) return 0;
   return Math.ceil(text.length / 4);
 }
 
-export function estimateModelContextCeiling(modelId?: string | null): number {
+function estimateModelContextCeiling(modelId?: string | null): number {
   const lower = (modelId || "").toLowerCase();
   if (lower.startsWith("gemma-")) return 32_000;
   if (lower.startsWith("gemini-") || lower === "auto" || !lower) return 128_000;

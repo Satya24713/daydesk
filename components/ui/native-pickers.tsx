@@ -17,7 +17,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { dayKey, fromZonedInput, safeTimeZone } from "@/lib/dates";
+import { dayKey, fromZonedInput, pad2, safeTimeZone } from "@/lib/dates";
 import { haptic } from "@/lib/haptics";
 import { useSheetDrag } from "@/lib/use-sheet-drag";
 
@@ -312,10 +312,6 @@ type DateTimeParts = {
 const WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
 const SWIPE_MONTH_THRESHOLD = 48;
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
 function parseYmdHm(value: string, todayYmd: string): DateTimeParts {
   const match = value
     .trim()
@@ -473,7 +469,6 @@ export function WheelColumn<T extends string | number>({
           );
         })}
       </div>
-      {/* Top / Bottom soft drum fades */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-[#f7f7f5] to-transparent"
@@ -635,7 +630,6 @@ export function DateTimeSheetPicker({
 
       <BottomSheet open={open} title={title} onClose={() => setOpen(false)}>
         <div className="overflow-y-auto px-4 py-3 space-y-3.5">
-          {/* Quick Date Chips */}
           <div className="flex flex-wrap gap-1.5">
             {[
               { label: "Today", offset: 0 },
@@ -679,7 +673,6 @@ export function DateTimeSheetPicker({
             )}
           </div>
 
-          {/* Compact Month Calendar */}
           <div
             className="rounded-2xl border border-[#e6e8ed] bg-[#f7f7f5]/60 p-3"
             onTouchStart={(e) => {
@@ -767,9 +760,7 @@ export function DateTimeSheetPicker({
             </div>
           </div>
 
-          {/* Unified 3-Column Vertical Scroll-Snap Time Wheel */}
           <div className="relative flex items-center justify-center rounded-2xl border border-[#e6e8ed] bg-[#f7f7f5] px-4 py-1.5">
-            {/* Centered subtle highlight band */}
             <div
               aria-hidden="true"
               className="pointer-events-none absolute left-3 right-3 top-1/2 -translate-y-1/2 h-[36px] rounded-xl bg-white/90 border border-[#e6e8ed] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"

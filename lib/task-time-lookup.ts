@@ -10,10 +10,6 @@ function words(value: string) {
   return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
-export function isTaskTimeQuestion(message: string) {
-  return /\b(?:time|timing|when)\b/.test(words(message));
-}
-
 /** Answer only a simple time question naming one exact pending task.
  * Other requests, including edits, conversions, and ambiguous titles, use the AI.
  */

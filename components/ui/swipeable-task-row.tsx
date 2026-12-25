@@ -139,7 +139,6 @@ export function SwipeableTaskRow({
 
   return (
     <div data-swipe-row className="relative overflow-hidden select-none">
-      {/* Background action layers */}
       {showRightAction && (
         <div
           aria-hidden="true"
@@ -177,7 +176,6 @@ export function SwipeableTaskRow({
         </div>
       )}
 
-      {/* Foreground swipeable card */}
       <div
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

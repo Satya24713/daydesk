@@ -46,14 +46,15 @@ type ResultAction =
   | { kind: "note"; note: Journal }
   | { kind: "tag"; tag: string };
 
+import { readStorage, writeStorage } from "@/lib/storage";
+
 const RECENT_SEARCHES_KEY = "daydesk:recent-searches";
 const MAX_RECENT_SEARCHES = 5;
 
 function loadRecentSearches(): string[] {
-  if (typeof window === "undefined") return [];
+  const raw = readStorage(RECENT_SEARCHES_KEY);
+  if (!raw) return [];
   try {
-    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
-    if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
@@ -65,15 +66,10 @@ function loadRecentSearches(): string[] {
 }
 
 function saveRecentSearches(items: string[]) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(
-      RECENT_SEARCHES_KEY,
-      JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)),
-    );
-  } catch {
-    // ignore storage quota / privacy mode errors
-  }
+  writeStorage(
+    RECENT_SEARCHES_KEY,
+    JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)),
+  );
 }
 
 function normalizeRemoteTasks(tasks: RemoteFtsPayload["tasks"]) {

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { metricSchema, entrySchema, memorySchema, isValidTimeIntervalUnit } from "./record-schemas.ts";
 const text = (max: number) => z.string().trim().max(max);
-export const dueSchema = z
+const dueSchema = z
   .string()
   .datetime({ offset: true })
   .refine((value) => Number.isFinite(Date.parse(value)), "Invalid date.")
@@ -42,7 +42,7 @@ export const profileSchema = z
     onboarded: z.boolean().optional(),
   })
   .strict();
-export const journalSchema = z.object({ body: text(12000).min(1) }).strict();
+const journalSchema = z.object({ body: text(12000).min(1) }).strict();
 const baseActionSchema = z.discriminatedUnion("type", [
   taskPatch.extend({
     type: z.literal("task_update"),

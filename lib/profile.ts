@@ -1,5 +1,5 @@
 export const PROFILE_MD_MAX_CHARS = 2000;
-export const PROFILE_MINIMAL_THRESHOLD = 120;
+const PROFILE_MINIMAL_THRESHOLD = 120;
 
 export const PROFILE_MD_TEMPLATE = [
   "## About Me",
@@ -12,7 +12,7 @@ export const PROFILE_MD_TEMPLATE = [
   "",
 ].join("\n");
 
-export type ProfileState = "empty" | "minimal" | "populated";
+type ProfileState = "empty" | "minimal" | "populated";
 
 export type ProfileClassification = {
   state: ProfileState;
@@ -24,7 +24,7 @@ export type ProfileClassification = {
  * Strips Markdown headings, HTML comments, horizontal rules, and blank lines
  * to measure real user-written content in Profile.md.
  */
-export function stripProfileBoilerplate(profileMd: string | null | undefined): string {
+function stripProfileBoilerplate(profileMd: string | null | undefined): string {
   if (!profileMd) return "";
   const withoutComments = profileMd.replace(/<!--[\s\S]*?-->/g, "");
   const lines = withoutComments
@@ -100,7 +100,7 @@ export function migrateLegacyProfileToMarkdown(legacy: {
   return built.length > PROFILE_MD_MAX_CHARS ? built.slice(0, PROFILE_MD_MAX_CHARS).trimEnd() : built;
 }
 
-export function normalizeSectionHeading(section: string): string {
+function normalizeSectionHeading(section: string): string {
   return section.trim().replace(/^#{1,6}\s+/, "").trim();
 }
 

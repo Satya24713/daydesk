@@ -1,0 +1,1011 @@
+package dev.satya.secondbrain;
+
+import android.content.SharedPreferences;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.TimeZone;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/** Runs native function-calling loops (Gemini & OpenAI-compatible) for {@link AndroidBridge}. */
+final class NativeToolExecutor {
+    private static final int MAX_NATIVE_TOOL_ROUNDS = 5;
+    private static final long TOOL_REJECTION_TTL_MS = 6L * 60L * 60L * 1000L;
+    private static final ConcurrentHashMap<String, Long> toolRejectedModels = new ConcurrentHashMap<>();
+
+    private final DatabaseHelper dbHelper;
+    private final SharedPreferences prefs;
+    private final AndroidBridge bridge;
+
+    NativeToolExecutor(DatabaseHelper dbHelper, SharedPreferences prefs, AndroidBridge bridge) {
+        this.dbHelper = dbHelper;
+        this.prefs = prefs;
+        this.bridge = bridge;
+    }
+
+    static boolean isToolRejectionFresh(String cacheKey) {
+        Long rejectedAt = toolRejectedModels.get(cacheKey);
+        if (rejectedAt == null) return false;
+        if (System.currentTimeMillis() - rejectedAt < TOOL_REJECTION_TTL_MS) return true;
+        toolRejectedModels.remove(cacheKey, rejectedAt);
+        return false;
+    }
+
+    static void recordToolRejection(String cacheKey) {
+        if (cacheKey != null && !cacheKey.isEmpty()) {
+            toolRejectedModels.put(cacheKey, System.currentTimeMillis());
+        }
+    }
+
+    static boolean looksLikeToolRejection(int statusCode, String errBody) {
+        if (statusCode < 400 || statusCode >= 500 || statusCode == 401 || statusCode == 403 || statusCode == 429) {
+            return false;
+        }
+        String lower = errBody == null ? "" : errBody.toLowerCase(Locale.US);
+        return lower.contains("tool") || lower.contains("function") || lower.contains("declaration")
+                || lower.contains("not support") || lower.contains("unsupported");
+    }
+
+    static boolean shouldAttemptNativeTools(boolean useGemini, String requestedModel, String baseUrl) {
+        String lowerModel = requestedModel == null ? "" : requestedModel.toLowerCase(Locale.US);
+        if (useGemini && lowerModel.startsWith("gemma-")) return false;
+        String cacheKey = (useGemini ? "gemini:" : ("openai:" + (baseUrl == null ? "" : baseUrl) + ":")) + lowerModel;
+        return !isToolRejectionFresh(cacheKey);
+    }
+
+
+
+    JSONObject executeNativeToolCall(
+            AndroidBridge.NativeToolCall call,
+            String userPrompt,
+            String timezone,
+            JSONArray[] stagedActionsHolder,
+            AndroidBridge.ChunkListener listener) throws Exception {
+        String label = AndroidBridge.toolRunningLabel(call.name);
+        listener.phase("tool_running");
+        listener.toolStart(call.id, call.name, label);
+
+        if (call.malformed) {
+            String reason = call.malformedReason != null ? call.malformedReason : "Malformed tool call arguments";
+            listener.toolError(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), reason);
+            return NativeToolValidation.buildErrorPayload(call.name, reason, null);
+        }
+
+        JSONObject args;
+        try {
+            String rawArgs = call.argumentsJson == null || call.argumentsJson.trim().isEmpty() ? "{}" : call.argumentsJson;
+            args = new JSONObject(rawArgs);
+        } catch (org.json.JSONException e) {
+            String err = "Tool arguments must be a valid JSON object: " + e.getMessage();
+            listener.toolError(call.id, call.name, "Invalid tool arguments", err);
+            return NativeToolValidation.buildErrorPayload(call.name, err, null);
+        }
+
+        NativeToolValidation.ValidationResult validation = NativeToolValidation.validate(call.name, args);
+        if (!validation.ok) {
+            String pillLabel = validation.unknownTool ? "Unknown tool" : "Retrying tool…";
+            listener.toolError(call.id, call.name, pillLabel, validation.uiDetail);
+            return validation.errorPayload;
+        }
+
+        try {
+            switch (call.name) {
+                case "memory_read": {
+                    JSONObject res = dbHelper.readMemoriesForAi(validation.ids);
+                    int count = res.optJSONArray("memories") != null ? res.optJSONArray("memories").length() : 0;
+                    listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), count + (count == 1 ? " memory" : " memories"));
+                    return res.put("ok", true);
+                }
+                case "tasks_query": {
+                    JSONObject res = dbHelper.queryTasksForAi(validation.status, validation.dateFrom, validation.dateTo, validation.tag, timezone);
+                    int count = res.optInt("count", 0);
+                    listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), count + (count == 1 ? " task" : " tasks"));
+                    return res.put("ok", true);
+                }
+                case "tracker_history": {
+                    JSONObject res = dbHelper.queryTrackerHistoryForAi(validation.metricId, validation.days, timezone);
+                    int count = res.optInt("count", 0);
+                    listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), count + (count == 1 ? " entry" : " entries"));
+                    return res.put("ok", true);
+                }
+                case "workspace_search": {
+                    JSONObject res = dbHelper.searchWorkspaceForAi(validation.query, validation.scope, validation.dateFrom, validation.dateTo, validation.limit, timezone);
+                    int count = res.optInt("count", 0);
+                    listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), count + (count == 1 ? " match" : " matches"));
+                    return res.put("ok", true);
+                }
+                case "workspace_recap": {
+                    JSONObject res = dbHelper.queryWorkspaceRecapForAi(validation.dateFrom, validation.dateTo, timezone);
+                    JSONObject counts = res.optJSONObject("counts");
+                    int tCount = counts != null ? counts.optInt("tasks", 0) : 0;
+                    int jCount = counts != null ? counts.optInt("journal", 0) : 0;
+                    int mCount = counts != null ? counts.optInt("trackers", 0) : 0;
+                    listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name),
+                            tCount + " tasks · " + jCount + " journal · " + mCount + " trackers");
+                    return res.put("ok", true);
+                }
+                case "automations_list": {
+                    JSONArray automations = dbHelper.listAutomations();
+                    int count = automations.length();
+                    listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name),
+                            count + (count == 1 ? " automation" : " automations"));
+                    return new JSONObject()
+                            .put("ok", true)
+                            .put("automations", automations)
+                            .put("count", count);
+                }
+                case "propose_workspace_changes": {
+                    JSONArray validated;
+                    try {
+                        validated = AssistantValidation.actions(validation.actions, timezone);
+                    } catch (AssistantValidation.PlanValidationException valErr) {
+                        String err = "Action validation failed: " + valErr.detail;
+                        listener.toolError(call.id, call.name, "Retrying plan…", valErr.detail);
+                        return NativeToolValidation.buildErrorPayload(
+                                call.name,
+                                err,
+                                "Fix the invalid action fields and call propose_workspace_changes again.");
+                    }
+                    java.util.List<String> missingIds = dbHelper.findMissingActionIds(validated);
+                    if (!missingIds.isEmpty()) {
+                        String err = "Referenced non-existent IDs: " + missingIds + ".";
+                        listener.toolError(call.id, call.name, "Retrying plan…", "Missing IDs: " + missingIds);
+                        return NativeToolValidation.buildErrorPayload(
+                                call.name,
+                                err,
+                                "Copy exact IDs from <workspace_context> or read tools and call propose_workspace_changes again.");
+                    }
+                    AssistantTime.preserveRequestedTaskTime(validated, userPrompt, timezone);
+                    boolean replacedPrevious = stagedActionsHolder[0] != null && stagedActionsHolder[0].length() > 0;
+                    stagedActionsHolder[0] = validated;
+                    int count = validated.length();
+                    listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), count + (count == 1 ? " change" : " changes"));
+                    String note = replacedPrevious
+                            ? "Proposal staged for user review (replaced the earlier proposal from this turn). Do not auto-apply; now reply concisely in plain Markdown describing all staged changes prospectively."
+                            : "Proposal staged for user review. Do not auto-apply; now reply concisely in plain Markdown describing the proposed changes prospectively.";
+                    return new JSONObject()
+                            .put("ok", true)
+                            .put("staged_count", count)
+                            .put("note", note);
+                }
+                default: {
+                    String err = "Unknown tool: " + call.name;
+                    listener.toolError(call.id, call.name, "Unknown tool", err);
+                    return NativeToolValidation.buildErrorPayload(call.name, err, null);
+                }
+            }
+        } catch (Exception ex) {
+            String err = ex.getMessage() != null ? ex.getMessage() : "Tool execution failed";
+            listener.toolError(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), err);
+            String hint = "tracker_history".equals(call.name) && err.startsWith("Tracker metric not found:")
+                    ? "Copy the exact metric_id from pinned_tracker_summaries or other_trackers in <workspace_context> and call tracker_history again."
+                    : null;
+            return NativeToolValidation.buildErrorPayload(call.name, err, hint);
+        }
+    }
+
+    JSONObject runNativeToolLoop(
+            boolean useGemini,
+            String geminiKey,
+            String baseUrl,
+            String openAiKey,
+            String userPrompt,
+            JSONObject contextObj,
+            AndroidBridge.ChunkListener activeListener,
+            long deadlineAt,
+            int expectedGen,
+            int expectedAssistantGen,
+            String requestedModel,
+            JSONArray images,
+            boolean thinkingEnabled) throws Exception {
+        AndroidBridge.CancelCheck cancelCheck = () -> bridge.closed || bridge.bridgeGeneration.get() != expectedGen || bridge.assistantGeneration.get() != expectedAssistantGen;
+        String timezone = contextObj.optString("timezone", TimeZone.getDefault().getID());
+        JSONObject slimContext = AndroidBridge.compactPromptContextForNativeTools(contextObj);
+        JSONArray history = contextObj.optJSONArray("history");
+        String finalUserTurn = AssistantPromptSupport.buildUserTurnWithContext(userPrompt, slimContext);
+        JSONArray[] stagedActionsHolder = new JSONArray[] { new JSONArray() };
+
+        if (useGemini) {
+            return runGeminiNativeToolLoop(geminiKey, userPrompt, timezone, history, finalUserTurn, images, requestedModel, thinkingEnabled, stagedActionsHolder, activeListener, deadlineAt, cancelCheck);
+        }
+        return runOpenAiNativeToolLoop(baseUrl, openAiKey, userPrompt, timezone, history, finalUserTurn, images, requestedModel, thinkingEnabled, stagedActionsHolder, activeListener, deadlineAt, cancelCheck);
+    }
+
+    private JSONObject runGeminiNativeToolLoop(
+            String key,
+            String userPrompt,
+            String timezone,
+            JSONArray history,
+            String finalUserTurn,
+            JSONArray images,
+            String requestedModel,
+            boolean thinkingEnabled,
+            JSONArray[] stagedActionsHolder,
+            AndroidBridge.ChunkListener listener,
+            long deadlineAt,
+            AndroidBridge.CancelCheck cancelCheck) throws Exception {
+        String modelHint = (requestedModel == null || requestedModel.isEmpty() || "auto".equalsIgnoreCase(requestedModel))
+                ? AndroidBridge.CANDIDATE_MODELS[0] : requestedModel;
+        String effectiveSystemPrompt = AndroidBridge.buildEffectiveSystemPrompt(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT, bridge.getCustomInstructions());
+        int historyBudget = AndroidBridge.computeHistoryTokenBudget(modelHint, effectiveSystemPrompt, finalUserTurn, images, 12000, true);
+        JSONArray budgetedHistory = AndroidBridge.trimHistoryToBudget(history, timezone, historyBudget);
+        JSONArray contents = new JSONArray();
+        String lastRole = null;
+        if (budgetedHistory != null) {
+            history = budgetedHistory;
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject h = history.optJSONObject(i);
+                if (h == null) continue;
+                boolean isAssistant = "assistant".equals(h.optString("role"));
+                String role = isAssistant ? "model" : "user";
+                String text = AssistantPromptSupport.formatHistoryTurn(h, isAssistant, timezone);
+                if (text.isEmpty()) continue;
+                if (contents.length() == 0 && "model".equals(role)) continue;
+                if (role.equals(lastRole)) {
+                    JSONObject prev = contents.getJSONObject(contents.length() - 1);
+                    JSONArray prevParts = prev.getJSONArray("parts");
+                    prevParts.getJSONObject(0).put("text", prevParts.getJSONObject(0).getString("text") + "\n\n" + text);
+                } else {
+                    contents.put(new JSONObject().put("role", role)
+                            .put("parts", new JSONArray().put(new JSONObject().put("text", text))));
+                    lastRole = role;
+                }
+            }
+        }
+        if ("user".equals(lastRole)) {
+            JSONObject prev = contents.getJSONObject(contents.length() - 1);
+            JSONArray prevParts = prev.getJSONArray("parts");
+            prevParts.getJSONObject(0).put("text", prevParts.getJSONObject(0).getString("text") + "\n\n" + finalUserTurn);
+        } else {
+            contents.put(new JSONObject().put("role", "user")
+                    .put("parts", new JSONArray().put(new JSONObject().put("text", finalUserTurn))));
+        }
+        JSONObject baseRoot = new JSONObject()
+                .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", effectiveSystemPrompt))))
+                .put("contents", contents)
+                .put("tools", AndroidBridge.buildGeminiTools())
+                .put("generationConfig", new JSONObject().put("temperature", 0.35).put("maxOutputTokens", 12000));
+        AndroidBridge.attachGeminiImages(baseRoot, images);
+
+        boolean isAuto = requestedModel == null || requestedModel.isEmpty() || "auto".equalsIgnoreCase(requestedModel);
+        String[] modelsToTry = AndroidBridge.resolveGeminiModelsToTry(requestedModel, isAuto);
+        String pinnedModel = null;
+
+        StringBuilder accumulatedReply = new StringBuilder();
+        boolean anyThinking = false;
+
+        for (int round = 0; round <= MAX_NATIVE_TOOL_ROUNDS; round++) {
+            boolean allowTools = round < MAX_NATIVE_TOOL_ROUNDS;
+            if (!allowTools) baseRoot.remove("tools");
+            AndroidBridge.NativeStreamTurn turn = streamGeminiNativeRound(baseRoot, key, modelsToTry, pinnedModel, isAuto, thinkingEnabled, listener, deadlineAt, cancelCheck, round == 0);
+            pinnedModel = turn.modelUsed;
+            if (turn.sawThinking) anyThinking = true;
+            if (turn.toolCalls.isEmpty()) {
+                String finalReply = (accumulatedReply.length() > 0 && !turn.reply.isEmpty())
+                        ? (accumulatedReply.toString().trim() + "\n\n" + turn.reply.trim())
+                        : (accumulatedReply.length() > 0 ? accumulatedReply.toString().trim() : turn.reply.trim());
+                if (finalReply.isEmpty() && stagedActionsHolder[0].length() > 0) {
+                    finalReply = "I've prepared the requested changes for your review.";
+                }
+                if (finalReply.isEmpty() && anyThinking) {
+                    throw new Exception("The model stopped after reasoning without producing an answer. Retry, or lower or disable thinking for this model.");
+                }
+                if (finalReply.isEmpty()) {
+                    throw new Exception(AssistantValidation.INVALID_PLAN);
+                }
+                return new JSONObject()
+                        .put("reply", finalReply)
+                        .put("actions", stagedActionsHolder[0])
+                        .put("recall", new JSONArray());
+            }
+            if (!turn.reply.trim().isEmpty()) {
+                if (accumulatedReply.length() > 0) accumulatedReply.append("\n\n");
+                accumulatedReply.append(turn.reply.trim());
+            }
+            JSONArray modelParts = new JSONArray();
+            if (!turn.reply.isEmpty()) modelParts.put(new JSONObject().put("text", turn.reply));
+            JSONArray responseParts = new JSONArray();
+            for (AndroidBridge.NativeToolCall tc : turn.toolCalls) {
+                JSONObject fcArgs;
+                try {
+                    fcArgs = new JSONObject(tc.argumentsJson == null || tc.argumentsJson.isEmpty() ? "{}" : tc.argumentsJson);
+                } catch (Exception ignored) {
+                    fcArgs = new JSONObject();
+                }
+                JSONObject fcPart = new JSONObject().put("functionCall", new JSONObject().put("name", tc.name).put("args", fcArgs));
+                if (tc.thoughtSignature != null && !tc.thoughtSignature.isEmpty()) {
+                    fcPart.put("thoughtSignature", tc.thoughtSignature);
+                }
+                modelParts.put(fcPart);
+                JSONObject toolRes = executeNativeToolCall(tc, userPrompt, timezone, stagedActionsHolder, listener);
+                responseParts.put(new JSONObject().put("functionResponse", new JSONObject()
+                        .put("name", tc.name)
+                        .put("response", toolRes)));
+            }
+            contents.put(new JSONObject().put("role", "model").put("parts", modelParts));
+            contents.put(new JSONObject().put("role", "user").put("parts", responseParts));
+        }
+        throw new Exception("The model could not finish its tool calls. Please try again.");
+    }
+
+    private AndroidBridge.NativeStreamTurn streamGeminiNativeRound(
+            JSONObject baseRoot,
+            String key,
+            String[] modelsToTry,
+            String pinnedModel,
+            boolean isAuto,
+            boolean thinkingEnabled,
+            AndroidBridge.ChunkListener listener,
+            long deadlineAt,
+            AndroidBridge.CancelCheck cancelCheck,
+            boolean allowToolFallback) throws Exception {
+        String[] candidates = pinnedModel != null ? new String[] { pinnedModel } : modelsToTry;
+        int start = (pinnedModel == null && isAuto && AndroidBridge.preferredModelIndex >= 0 && AndroidBridge.preferredModelIndex < candidates.length) ? AndroidBridge.preferredModelIndex : 0;
+        String lastError = null;
+        int maxAttempts = GeminiFailure.MAX_SAME_MODEL_ATTEMPTS;
+
+        for (int offset = 0; offset < candidates.length; offset++) {
+            int modelIdx = (start + offset) % candidates.length;
+            String model = candidates[modelIdx];
+            if (model.toLowerCase(Locale.US).startsWith("gemma-")) {
+                if (allowToolFallback) throw new AndroidBridge.ToolsUnsupportedException("Gemma model uses JSON fallback");
+                continue;
+            }
+            boolean hasMore = offset < candidates.length - 1;
+            boolean omitThinking = false;
+            boolean reasoningRecovered = false;
+            int attempt = 0;
+
+            while (attempt < maxAttempts) {
+                attempt++;
+                JSONObject req = new JSONObject(baseRoot.toString());
+                JSONObject gc = req.optJSONObject("generationConfig");
+                if (gc != null && model.toLowerCase(Locale.US).startsWith("gemini-")) {
+                    if (omitThinking) {
+                        AndroidBridge.stripGeminiThinkingConfig(req);
+                    } else {
+                        gc.put("thinkingConfig", AndroidBridge.geminiThinkingConfig(model, thinkingEnabled));
+                    }
+                }
+                byte[] postBytes = req.toString().getBytes(StandardCharsets.UTF_8);
+                HttpURLConnection conn = null;
+                AndroidBridge.StreamWatchdog watchdog = null;
+                try {
+                    int initialWait = AndroidBridge.computeInitialWaitMs(deadlineAt, cancelCheck);
+                    conn = AndroidBridge.openGeminiStreamConnection(model, key, initialWait, bridge.activeAssistantConn, cancelCheck);
+                    watchdog = new AndroidBridge.StreamWatchdog(bridge.deadlines, conn, deadlineAt);
+                    watchdog.start();
+                    try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
+                    int statusCode = conn.getResponseCode();
+                    if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                    if (statusCode != 200) {
+                        String retryAfter = conn.getHeaderField("Retry-After");
+                        GeminiFailure failure = GeminiFailure.read(statusCode, conn.getErrorStream(), key);
+                        if (!omitThinking && !reasoningRecovered
+                                && GeminiFailure.rejectsReasoningParameters(statusCode, failure.rawBody)) {
+                            omitThinking = true;
+                            reasoningRecovered = true;
+                            attempt--;
+                            continue;
+                        }
+                        if (allowToolFallback && looksLikeToolRejection(statusCode, failure.message)) {
+                            throw new AndroidBridge.ToolsUnsupportedException(failure.message);
+                        }
+                        lastError = model + " -> " + failure.message;
+                        if (GeminiFailure.shouldRetryHttpStatus(statusCode, failure.rawBody) && attempt < maxAttempts) {
+                            long now = android.os.SystemClock.elapsedRealtime();
+                            long delayMs = GeminiFailure.computeRetryDelayMillis(attempt, retryAfter, now, deadlineAt);
+                            if (delayMs > 0L) {
+                                listener.retrying(attempt + 1, maxAttempts, "HTTP " + statusCode);
+                                AndroidBridge.sleepCancellable(delayMs, cancelCheck);
+                                continue;
+                            }
+                        }
+                        if (AndroidBridge.isRetryableGeminiStatus(statusCode) && hasMore) {
+                            if (isAuto) AndroidBridge.preferredModelIndex = (modelIdx + 1) % AndroidBridge.CANDIDATE_MODELS.length;
+                            break;
+                        }
+                        throw new Exception(lastError);
+                    }
+                    AndroidBridge.ChunkListener watched = AndroidBridge.wrapWatchedListener(watchdog, listener);
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                        AndroidBridge.NativeStreamTurn turn = readGeminiNativeStream(reader, watched, cancelCheck, conn, model);
+                        if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                        if (isAuto && pinnedModel == null) AndroidBridge.preferredModelIndex = modelIdx;
+                        return turn;
+                    }
+                } catch (AndroidBridge.CancelledByReloadException | AndroidBridge.ToolsUnsupportedException pass) {
+                    throw pass;
+                } catch (IOException networkError) {
+                    if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (GeminiFailure.isTransientTransportError(networkError) && attempt < maxAttempts && now < deadlineAt - 2000L) {
+                        if (watchdog != null && watchdog.hasSeenData()) listener.resetStream();
+                        listener.retrying(attempt + 1, maxAttempts, "connection interrupted");
+                        AndroidBridge.sleepCancellable(GeminiFailure.computeRetryDelayMillis(attempt, null, now, deadlineAt), cancelCheck);
+                        continue;
+                    }
+                    if (AndroidBridge.handleStreamIoError("Gemini", networkError, watchdog, deadlineAt, hasMore, cancelCheck)) {
+                        lastError = model + " -> stalled waiting for first chunk";
+                        if (isAuto) AndroidBridge.preferredModelIndex = (modelIdx + 1) % AndroidBridge.CANDIDATE_MODELS.length;
+                        break;
+                    }
+                } catch (Exception parseOrStreamErr) {
+                    if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (AndroidBridge.isRetryableSseOrIncompleteError(parseOrStreamErr) && attempt < maxAttempts && now < deadlineAt - 2000L) {
+                        if (watchdog != null && watchdog.hasSeenData()) listener.resetStream();
+                        listener.retrying(attempt + 1, maxAttempts, "incomplete stream");
+                        AndroidBridge.sleepCancellable(GeminiFailure.computeRetryDelayMillis(attempt, null, now, deadlineAt), cancelCheck);
+                        continue;
+                    }
+                    throw parseOrStreamErr;
+                } finally {
+                    AndroidBridge.cleanupStreamConnection(watchdog, conn, bridge.activeAssistantConn);
+                }
+            }
+        }
+        throw new Exception(lastError != null ? lastError : "No Gemini model responded.");
+    }
+
+    static AndroidBridge.NativeStreamTurn readGeminiNativeStream(
+            BufferedReader reader,
+            AndroidBridge.ChunkListener listener,
+            AndroidBridge.CancelCheck cancelCheck,
+            HttpURLConnection conn,
+            String modelUsed) throws Exception {
+        StringBuilder raw = new StringBuilder();
+        StringBuilder event = new StringBuilder();
+        java.util.List<AndroidBridge.NativeToolCall> toolCalls = new java.util.ArrayList<>();
+        boolean[] sawThinking = new boolean[] { false };
+        String[] currentSignature = new String[] { null };
+        String finish = "";
+        boolean sawDone = false;
+        Long terminalDeadlineNanos = null;
+
+        while (true) {
+            if (terminalDeadlineNanos != null) {
+                long remainingNanos = terminalDeadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) break;
+                if (conn != null) {
+                    int remainingMs = (int) Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+                    try { conn.setReadTimeout(remainingMs); } catch (Exception ignored) { }
+                }
+            }
+            String line;
+            try {
+                line = reader.readLine();
+            } catch (java.net.SocketTimeoutException timeout) {
+                if (terminalDeadlineNanos != null) break;
+                throw timeout;
+            }
+            if (line == null) break;
+            if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+            listener.progress();
+            if (line.isEmpty() && event.length() > 0) {
+                String data = event.toString().trim();
+                event.setLength(0);
+                if ("[DONE]".equals(data)) { sawDone = true; break; }
+                String chunkFinish = consumeGeminiNativeEvent(data, raw, toolCalls, sawThinking, currentSignature, listener);
+                if (!chunkFinish.isEmpty()) {
+                    finish = chunkFinish;
+                    break;
+                }
+            } else if (line.startsWith("data:")) {
+                if (event.length() > 0) event.append('\n');
+                event.append(line.substring(5).trim());
+            }
+        }
+        if (event.length() > 0) {
+            String data = event.toString().trim();
+            if ("[DONE]".equals(data)) sawDone = true;
+            else {
+                String chunkFinish = consumeGeminiNativeEvent(data, raw, toolCalls, sawThinking, currentSignature, listener);
+                if (!chunkFinish.isEmpty()) finish = chunkFinish;
+            }
+        }
+        if ("MAX_TOKENS".equals(finish)) throw new Exception("The reply exceeded the model output limit. Please try a smaller request.");
+        if (!sawDone && finish.isEmpty() && toolCalls.isEmpty()) {
+            throw new Exception("The reply was interrupted. Please try again.");
+        }
+        return new AndroidBridge.NativeStreamTurn(raw.toString(), toolCalls, sawThinking[0], modelUsed);
+    }
+
+    static String consumeGeminiNativeEvent(
+            String event,
+            StringBuilder raw,
+            java.util.List<AndroidBridge.NativeToolCall> toolCalls,
+            boolean[] sawThinking,
+            String[] currentSignature,
+            AndroidBridge.ChunkListener listener) throws Exception {
+        JSONObject packet;
+        try {
+            packet = new JSONObject(event);
+        } catch (org.json.JSONException malformed) {
+            android.util.Log.w("DaydeskAI", "Malformed Gemini native SSE payload: " + malformed.getMessage());
+            throw new Exception("Received malformed streaming data from Gemini. Please try again.");
+        }
+        JSONObject feedback = packet.optJSONObject("promptFeedback");
+        if (packet.has("error") || (feedback != null && feedback.has("blockReason"))) {
+            throw new Exception("Gemini could not complete the reply. Try rephrasing your message.");
+        }
+        JSONArray candidates = packet.optJSONArray("candidates");
+        if (candidates == null || candidates.length() == 0) return "";
+        JSONObject candidate = candidates.getJSONObject(0);
+        JSONObject content = candidate.optJSONObject("content");
+        JSONArray parts = content == null ? null : content.optJSONArray("parts");
+        if (parts != null) {
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject part = parts.getJSONObject(i);
+                String partSig = part.optString("thoughtSignature", "");
+                if (!partSig.isEmpty()) currentSignature[0] = partSig;
+                Object rawThought = part.opt("thought");
+                if (rawThought instanceof String) {
+                    String t = (String) rawThought;
+                    if (!t.isEmpty()) {
+                        sawThinking[0] = true;
+                        listener.phase("thinking");
+                        listener.thinking(t);
+                    }
+                    continue;
+                }
+                if (Boolean.TRUE.equals(rawThought)) {
+                    String t = part.optString("text", "");
+                    if (!t.isEmpty()) {
+                        sawThinking[0] = true;
+                        listener.phase("thinking");
+                        listener.thinking(t);
+                    }
+                    continue;
+                }
+                JSONObject fc = part.optJSONObject("functionCall");
+                if (fc != null) {
+                    String fcName = fc.optString("name", "").trim();
+                    JSONObject fcArgs = fc.optJSONObject("args");
+                    String argsStr = fcArgs != null ? fcArgs.toString() : "{}";
+                    String fcId = fc.optString("id", "").trim();
+                    if (fcId.isEmpty()) {
+                        fcId = (fcName.isEmpty() ? "tool" : fcName) + "_" + toolCalls.size();
+                    }
+                    String sig = !partSig.isEmpty() ? partSig : currentSignature[0];
+                    boolean malformed = fcName.isEmpty();
+                    listener.phase("tool_running");
+                    if (!fcName.isEmpty()) {
+                        listener.toolStart(fcId, fcName, AndroidBridge.toolPreparingLabel(fcName));
+                    }
+                    toolCalls.add(new AndroidBridge.NativeToolCall(fcId, fcName, argsStr, sig, malformed, malformed ? "Missing tool name" : null));
+                    currentSignature[0] = null;
+                    continue;
+                }
+                String text = part.optString("text", "");
+                if (!text.isEmpty()) {
+                    raw.append(text);
+                    if (raw.length() > 100000) throw new Exception("The reply was too long. Try a smaller request.");
+                    if (!text.trim().isEmpty()) listener.phase("answering");
+                    listener.accept(text);
+                }
+            }
+        }
+        return candidate.isNull("finishReason") ? "" : candidate.optString("finishReason", "");
+    }
+
+    private JSONObject runOpenAiNativeToolLoop(
+            String baseUrl,
+            String key,
+            String userPrompt,
+            String timezone,
+            JSONArray history,
+            String finalUserTurn,
+            JSONArray images,
+            String requestedModel,
+            boolean thinkingEnabled,
+            JSONArray[] stagedActionsHolder,
+            AndroidBridge.ChunkListener listener,
+            long deadlineAt,
+            AndroidBridge.CancelCheck cancelCheck) throws Exception {
+        String[] modelsToTry = AndroidBridge.resolveOpenAiModelsToTry(prefs, requestedModel);
+        String primaryModel = modelsToTry.length > 0 ? modelsToTry[0] : requestedModel;
+        int maxTokens = thinkingEnabled ? 16384 : 8192;
+        String effectiveSystemPrompt = AndroidBridge.buildEffectiveSystemPrompt(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT, bridge.getCustomInstructions());
+        int historyBudget = AndroidBridge.computeHistoryTokenBudget(primaryModel, effectiveSystemPrompt, finalUserTurn, images, maxTokens, true);
+        JSONArray budgetedHistory = AndroidBridge.trimHistoryToBudget(history, timezone, historyBudget);
+        JSONArray messages = new JSONArray();
+        messages.put(new JSONObject().put("role", "system").put("content", effectiveSystemPrompt));
+        String lastRole = AndroidBridge.appendOpenAiHistory(messages, budgetedHistory, timezone);
+        AndroidBridge.appendOpenAiUserTurn(messages, lastRole, finalUserTurn, images);
+
+        String pinnedModel = null;
+        StringBuilder accumulatedReply = new StringBuilder();
+        boolean anyThinking = false;
+
+        for (int round = 0; round <= MAX_NATIVE_TOOL_ROUNDS; round++) {
+            boolean allowTools = round < MAX_NATIVE_TOOL_ROUNDS;
+            boolean allowToolFallback = round == 0 || accumulatedReply.length() == 0;
+            AndroidBridge.NativeStreamTurn turn = streamOpenAiNativeRound(baseUrl, key, modelsToTry, pinnedModel, messages, allowTools, thinkingEnabled, listener, deadlineAt, cancelCheck, allowToolFallback, round);
+            pinnedModel = turn.modelUsed;
+            if (turn.sawThinking) anyThinking = true;
+            if (turn.toolCalls.isEmpty()) {
+                String finalReply = (accumulatedReply.length() > 0 && !turn.reply.isEmpty())
+                        ? (accumulatedReply.toString().trim() + "\n\n" + turn.reply.trim())
+                        : (accumulatedReply.length() > 0 ? accumulatedReply.toString().trim() : turn.reply.trim());
+                if (finalReply.isEmpty() && stagedActionsHolder[0].length() > 0) {
+                    finalReply = "I've prepared the requested changes for your review.";
+                }
+                if (finalReply.isEmpty() && anyThinking) {
+                    throw new Exception("The model stopped after reasoning without producing an answer. Retry, or lower or disable thinking for this model.");
+                }
+                if (finalReply.isEmpty()) {
+                    throw new Exception(AssistantValidation.INVALID_PLAN);
+                }
+                return new JSONObject()
+                        .put("reply", finalReply)
+                        .put("actions", stagedActionsHolder[0])
+                        .put("recall", new JSONArray());
+            }
+            if (!turn.reply.trim().isEmpty()) {
+                if (accumulatedReply.length() > 0) accumulatedReply.append("\n\n");
+                accumulatedReply.append(turn.reply.trim());
+            }
+            messages.put(buildOpenAiAssistantToolCallMessage(turn.reply, turn.toolCalls));
+
+            for (AndroidBridge.NativeToolCall tc : turn.toolCalls) {
+                JSONObject toolRes = executeNativeToolCall(tc, userPrompt, timezone, stagedActionsHolder, listener);
+                messages.put(buildOpenAiToolResultMessage(tc, toolRes));
+            }
+        }
+        throw new Exception("The model could not finish its tool calls. Please try again.");
+    }
+
+    static JSONObject buildOpenAiAssistantToolCallMessage(String reply, java.util.List<AndroidBridge.NativeToolCall> toolCalls) throws Exception {
+        JSONArray assistantToolCalls = new JSONArray();
+        for (AndroidBridge.NativeToolCall tc : toolCalls) {
+            String safeId = (tc.id == null || tc.id.trim().isEmpty()) ? "tool_call" : tc.id.trim();
+            String safeArgs = (tc.argumentsJson == null || tc.argumentsJson.trim().isEmpty()) ? "{}" : tc.argumentsJson;
+            assistantToolCalls.put(new JSONObject()
+                    .put("id", safeId)
+                    .put("type", "function")
+                    .put("function", new JSONObject()
+                            .put("name", tc.name == null ? "" : tc.name)
+                            .put("arguments", safeArgs)));
+        }
+        JSONObject assistantMsg = new JSONObject()
+                .put("role", "assistant")
+                .put("tool_calls", assistantToolCalls);
+        if (reply != null && !reply.trim().isEmpty()) {
+            assistantMsg.put("content", reply);
+        }
+        return assistantMsg;
+    }
+
+    static JSONObject buildOpenAiToolResultMessage(AndroidBridge.NativeToolCall tc, JSONObject toolRes) throws Exception {
+        String safeId = (tc.id == null || tc.id.trim().isEmpty()) ? "tool_call" : tc.id.trim();
+        JSONObject msg = new JSONObject()
+                .put("role", "tool")
+                .put("tool_call_id", safeId)
+                .put("content", toolRes != null ? toolRes.toString() : "{}");
+        if (tc.name != null && !tc.name.trim().isEmpty()) {
+            msg.put("name", tc.name.trim());
+        }
+        return msg;
+    }
+
+    private AndroidBridge.NativeStreamTurn streamOpenAiNativeRound(
+            String baseUrl,
+            String key,
+            String[] modelsToTry,
+            String pinnedModel,
+            JSONArray messages,
+            boolean allowTools,
+            boolean thinkingEnabled,
+            AndroidBridge.ChunkListener listener,
+            long deadlineAt,
+            AndroidBridge.CancelCheck cancelCheck,
+            boolean allowToolFallback,
+            int round) throws Exception {
+        String[] candidates = pinnedModel != null ? new String[] { pinnedModel } : modelsToTry;
+        int maxAttempts = GeminiFailure.MAX_SAME_MODEL_ATTEMPTS;
+
+        for (int idx = 0; idx < candidates.length; idx++) {
+            String model = candidates[idx];
+            boolean hasMore = idx < candidates.length - 1;
+            boolean omitThinking = false;
+            boolean reasoningRecovered = false;
+            int attempt = 0;
+
+            while (attempt < maxAttempts) {
+                attempt++;
+                JSONObject payload = new JSONObject()
+                        .put("model", model)
+                        .put("messages", messages)
+                        .put("temperature", 0.35)
+                        .put("max_tokens", thinkingEnabled ? 16384 : 8192)
+                        .put("stream", true);
+                if (allowTools) payload.put("tools", AndroidBridge.buildOpenAiTools());
+                if (!omitThinking) {
+                    AndroidBridge.applyOpenAiThinkingConfig(payload, baseUrl, model, thinkingEnabled);
+                } else {
+                    AndroidBridge.stripOpenAiThinkingConfig(payload);
+                }
+                boolean sentThinkingParams = payload.has("reasoning")
+                        || payload.has("reasoning_effort")
+                        || payload.has("chat_template_kwargs");
+                byte[] postBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+
+                HttpURLConnection conn = null;
+                AndroidBridge.StreamWatchdog watchdog = null;
+                try {
+                    int initialWait = AndroidBridge.computeInitialWaitMs(deadlineAt, cancelCheck);
+                    conn = AndroidBridge.openOpenAiStreamConnection(baseUrl, key, initialWait, bridge.activeAssistantConn, cancelCheck);
+                    watchdog = new AndroidBridge.StreamWatchdog(bridge.deadlines, conn, deadlineAt);
+                    watchdog.start();
+                    try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
+                    int statusCode = conn.getResponseCode();
+                    if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                    if (statusCode != 200) {
+                        String retryAfter = conn.getHeaderField("Retry-After");
+                        GeminiFailure failure = GeminiFailure.read(statusCode, conn.getErrorStream(), key);
+                        boolean nonPermanentBadRequest = (statusCode == 400 || statusCode == 422)
+                                && !GeminiFailure.isPermanentAccountOrContextError(failure.rawBody);
+                        if (!omitThinking && !reasoningRecovered
+                                && (GeminiFailure.rejectsReasoningParameters(statusCode, failure.rawBody)
+                                        || (sentThinkingParams && nonPermanentBadRequest))) {
+                            omitThinking = true;
+                            reasoningRecovered = true;
+                            attempt--;
+                            continue;
+                        }
+                        if (allowToolFallback && (allowTools || round > 0)
+                                && (looksLikeToolRejection(statusCode, failure.message) || nonPermanentBadRequest)) {
+                            throw new AndroidBridge.ToolsUnsupportedException(failure.message);
+                        }
+                        if (GeminiFailure.shouldRetryHttpStatus(statusCode, failure.rawBody) && attempt < maxAttempts) {
+                            long now = android.os.SystemClock.elapsedRealtime();
+                            long delayMs = GeminiFailure.computeRetryDelayMillis(attempt, retryAfter, now, deadlineAt);
+                            if (delayMs > 0L) {
+                                listener.retrying(attempt + 1, maxAttempts, "HTTP " + statusCode);
+                                AndroidBridge.sleepCancellable(delayMs, cancelCheck);
+                                continue;
+                            }
+                        }
+                        if ((statusCode == 429 || statusCode == 503) && hasMore) {
+                            break;
+                        }
+                        throw new Exception(model + " -> " + failure.message);
+                    }
+                    AndroidBridge.ChunkListener watched = AndroidBridge.wrapWatchedListener(watchdog, listener);
+                    try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                        AndroidBridge.NativeStreamTurn turn = readOpenAiNativeStream(reader, watched, cancelCheck, conn, model, round);
+                        if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                        return turn;
+                    }
+                } catch (AndroidBridge.CancelledByReloadException | AndroidBridge.ToolsUnsupportedException pass) {
+                    throw pass;
+                } catch (IOException networkError) {
+                    if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (GeminiFailure.isTransientTransportError(networkError) && attempt < maxAttempts && now < deadlineAt - 2000L) {
+                        if (watchdog != null && watchdog.hasSeenData()) listener.resetStream();
+                        listener.retrying(attempt + 1, maxAttempts, "connection interrupted");
+                        AndroidBridge.sleepCancellable(GeminiFailure.computeRetryDelayMillis(attempt, null, now, deadlineAt), cancelCheck);
+                        continue;
+                    }
+                    if (AndroidBridge.handleStreamIoError("The model", networkError, watchdog, deadlineAt, hasMore, cancelCheck)) {
+                        break;
+                    }
+                } catch (Exception parseOrStreamErr) {
+                    if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (AndroidBridge.isRetryableSseOrIncompleteError(parseOrStreamErr) && attempt < maxAttempts && now < deadlineAt - 2000L) {
+                        if (watchdog != null && watchdog.hasSeenData()) listener.resetStream();
+                        listener.retrying(attempt + 1, maxAttempts, "incomplete stream");
+                        AndroidBridge.sleepCancellable(GeminiFailure.computeRetryDelayMillis(attempt, null, now, deadlineAt), cancelCheck);
+                        continue;
+                    }
+                    throw parseOrStreamErr;
+                } finally {
+                    AndroidBridge.cleanupStreamConnection(watchdog, conn, bridge.activeAssistantConn);
+                }
+            }
+        }
+        throw new Exception("All OpenAI-compatible models failed. Please try again.");
+    }
+
+    static AndroidBridge.NativeStreamTurn readOpenAiNativeStream(
+            BufferedReader reader,
+            AndroidBridge.ChunkListener listener,
+            AndroidBridge.CancelCheck cancelCheck,
+            HttpURLConnection conn,
+            String modelUsed,
+            int round) throws Exception {
+        StringBuilder raw = new StringBuilder();
+        StringBuilder nonSseHead = new StringBuilder();
+        AndroidBridge.ThinkTagRouter thinkRouter = new AndroidBridge.ThinkTagRouter();
+        boolean[] sawThinking = new boolean[] { false };
+        boolean[] announcedToolPhase = new boolean[] { false };
+        java.util.LinkedHashMap<Integer, String[]> pendingCalls = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<Integer, StringBuilder> pendingArgs = new java.util.LinkedHashMap<>();
+
+        AndroidBridge.ChunkListener trackingListener = new AndroidBridge.ChunkListener() {
+            public void accept(String text) { listener.accept(text); }
+            public void thinking(String text) {
+                if (text != null && !text.isEmpty()) sawThinking[0] = true;
+                listener.thinking(text);
+            }
+            public void resetStream() { listener.resetStream(); }
+            public void progress() { listener.progress(); }
+            public void phase(String phase) { listener.phase(phase); }
+            public void retrying(int attempt, int maxAttempts, String reason) { listener.retrying(attempt, maxAttempts, reason); }
+            public void toolStart(String id, String name, String label) { listener.toolStart(id, name, label); }
+            public void toolDone(String id, String name, String label, String detail) { listener.toolDone(id, name, label, detail); }
+            public void toolError(String id, String name, String label, String detail) { listener.toolError(id, name, label, detail); }
+        };
+
+        String finish = "";
+        boolean sawDone = false;
+        boolean sawData = false;
+        Long terminalDeadlineNanos = null;
+
+        while (true) {
+            if (terminalDeadlineNanos != null) {
+                long remainingNanos = terminalDeadlineNanos - System.nanoTime();
+                if (remainingNanos <= 0L) break;
+                if (conn != null) {
+                    int remainingMs = (int) Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+                    try { conn.setReadTimeout(remainingMs); } catch (Exception ignored) { }
+                }
+            }
+            String line;
+            try {
+                line = reader.readLine();
+            } catch (java.net.SocketTimeoutException timeout) {
+                if (terminalDeadlineNanos != null) break;
+                throw timeout;
+            }
+            if (line == null) break;
+            if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
+            trackingListener.progress();
+            if (!line.startsWith("data:")) {
+                if (!sawData && nonSseHead.length() < 1024 && !line.trim().isEmpty()) {
+                    nonSseHead.append(line.trim()).append(' ');
+                }
+                continue;
+            }
+            sawData = true;
+            String data = line.substring(5).trim();
+            if (data.isEmpty()) continue;
+            if ("[DONE]".equals(data)) { sawDone = true; break; }
+
+            JSONObject packet;
+            try {
+                packet = new JSONObject(data);
+            } catch (org.json.JSONException malformed) {
+                android.util.Log.w("DaydeskAI", "Malformed OpenAI native SSE payload: " + malformed.getMessage());
+                throw new Exception("Received malformed streaming data from the model. Please try again.");
+            }
+            if (packet.has("error")) {
+                JSONObject err = packet.optJSONObject("error");
+                String msg = err != null ? err.optString("message", "") : packet.optString("error", "");
+                throw new Exception(!msg.isEmpty() ? msg : "The model returned an error.");
+            }
+            JSONArray choices = packet.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) continue;
+            JSONObject choice = choices.getJSONObject(0);
+            JSONObject delta = choice.optJSONObject("delta");
+            if (delta != null) {
+                String reasoning = delta.isNull("reasoning_content") ? "" : delta.optString("reasoning_content", "");
+                if (reasoning.isEmpty() && !delta.isNull("reasoning")) {
+                    reasoning = delta.optString("reasoning", "");
+                }
+                if (!reasoning.isEmpty()) {
+                    trackingListener.phase("thinking");
+                    trackingListener.thinking(reasoning);
+                }
+                String text = delta.isNull("content") ? "" : delta.optString("content", "");
+                if (!text.isEmpty()) {
+                    thinkRouter.push(text, raw, trackingListener);
+                }
+                JSONArray tcArr = delta.optJSONArray("tool_calls");
+                if (tcArr != null && tcArr.length() > 0) {
+                    trackingListener.progress();
+                    if (!announcedToolPhase[0]) {
+                        announcedToolPhase[0] = true;
+                        trackingListener.phase("tool_running");
+                    }
+                    for (int i = 0; i < tcArr.length(); i++) {
+                        JSONObject tc = tcArr.optJSONObject(i);
+                        if (tc == null) continue;
+                        int idx = tc.optInt("index", pendingCalls.size());
+                        String[] meta = pendingCalls.get(idx);
+                        if (meta == null) {
+                            meta = new String[] { "", "", "" };
+                            pendingCalls.put(idx, meta);
+                            pendingArgs.put(idx, new StringBuilder());
+                        }
+                        String idPart = tc.isNull("id") ? "" : tc.optString("id", "").trim();
+                        if (!idPart.isEmpty()) meta[0] = idPart;
+                        JSONObject fn = tc.optJSONObject("function");
+                        if (fn != null) {
+                            String namePart = fn.isNull("name") ? "" : fn.optString("name", "").trim();
+                            if (!namePart.isEmpty()) meta[1] = namePart;
+                            String argsPart = fn.isNull("arguments") ? "" : fn.optString("arguments", "");
+                            if (!argsPart.isEmpty()) pendingArgs.get(idx).append(argsPart);
+                        }
+                        if (!meta[1].isEmpty() && meta[2].isEmpty()) {
+                            String pendingId = !meta[0].isEmpty()
+                                    ? meta[0]
+                                    : (meta[1] + "_" + round + "_" + idx);
+                            meta[2] = pendingId;
+                            trackingListener.toolStart(pendingId, meta[1], AndroidBridge.toolPreparingLabel(meta[1]));
+                        }
+                    }
+                }
+            }
+            String finishReason = choice.optString("finish_reason", "");
+            if (!finishReason.isEmpty() && !"null".equals(finishReason)) {
+                finish = finishReason;
+                if (terminalDeadlineNanos == null) {
+                    terminalDeadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(AndroidBridge.AI_POST_FINISH_GRACE_MS);
+                }
+            }
+        }
+        thinkRouter.flush(raw, trackingListener);
+        if ("length".equalsIgnoreCase(finish)) {
+            if (!pendingCalls.isEmpty()) {
+                throw new Exception("The model hit its output limit while drafting a large workspace change. Try breaking the request into smaller parts or disabling thinking.");
+            }
+            throw new Exception("The reply exceeded the model output limit. Please try a smaller request.");
+        }
+        boolean sawTerminal = sawDone || !finish.isEmpty();
+        if (!sawTerminal) {
+            if (!sawData && nonSseHead.length() > 0) {
+                try {
+                    JSONObject body = new JSONObject(nonSseHead.toString().trim());
+                    JSONObject err = body.optJSONObject("error");
+                    String msg = err != null ? err.optString("message", "") : body.optString("error", "");
+                    if (!msg.isEmpty()) throw new Exception(msg);
+                } catch (org.json.JSONException ignored) { }
+            }
+            throw new Exception("The reply was interrupted. Please try again.");
+        }
+
+        java.util.List<AndroidBridge.NativeToolCall> toolCalls = new java.util.ArrayList<>();
+        java.util.HashSet<String> seenIds = new java.util.HashSet<>();
+        int callOrdinal = 0;
+        for (java.util.Map.Entry<Integer, String[]> entry : pendingCalls.entrySet()) {
+            String[] meta = entry.getValue();
+            String name = meta[1] == null ? "" : meta[1].trim();
+            String rawId = meta[0] == null ? "" : meta[0].trim();
+            String announcedId = meta.length > 2 && meta[2] != null ? meta[2].trim() : "";
+            String preferredId = !rawId.isEmpty() ? rawId : announcedId;
+            String id = (!preferredId.isEmpty() && seenIds.add(preferredId))
+                    ? preferredId
+                    : ((name.isEmpty() ? "tool" : name) + "_" + round + "_" + callOrdinal);
+            seenIds.add(id);
+            callOrdinal++;
+            String argsStr = pendingArgs.get(entry.getKey()).toString().trim();
+            if (argsStr.isEmpty()) argsStr = "{}";
+            boolean validObj = false;
+            try {
+                new JSONObject(argsStr);
+                validObj = true;
+            } catch (Exception ignored) { }
+            boolean malformed = name.isEmpty() || !validObj;
+            String reason = name.isEmpty()
+                    ? "Provider ended before tool name was complete"
+                    : (!validObj ? "Provider ended before tool arguments formed a complete JSON object" : null);
+            toolCalls.add(new AndroidBridge.NativeToolCall(id, name, argsStr, null, malformed, reason));
+        }
+
+        return new AndroidBridge.NativeStreamTurn(raw.toString(), toolCalls, sawThinking[0] || thinkRouter.sawThinking(), modelUsed);
+    }
+
+}

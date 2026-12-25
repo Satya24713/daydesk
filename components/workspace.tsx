@@ -18,34 +18,21 @@ import { Toaster, toast } from "sonner";
 import {
   api,
   cancelActiveAssistant,
-  hasNativeBridge,
   mergeTaskTrackerLinksApi,
-  setTaskTrackerLinkApi,
-  renderPdfAttachment,
   streamAssistant,
   type AiModelOption,
 } from "@/lib/client";
-import {
-  MAX_ATTACHED_FILES,
-  MAX_PDF_PAGES,
-  classifyAttachmentFile,
-  validatePdfAttachment,
-  validateTextAttachment,
-  type AttachedFileItem,
-} from "@/lib/attachments";
+import type { AttachedFileItem } from "@/lib/attachments";
 import { haptic, initGlobalHaptics } from "@/lib/haptics";
 import { findTrailingEmptyStoppedTurn, getThinkingDurationSec, StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
 import { createLatestRequest } from "@/lib/request-order";
-import { dayKey, fromZonedInput, safeTimeZone } from "@/lib/dates";
 import { safeMessages } from "@/lib/assistant-contract";
-import { MAX_IMAGE_BASE64_CHARS, validateEncodedImageAttachment } from "@/lib/validation";
+import { dayKey, fromZonedInput, safeTimeZone } from "@/lib/dates";
 import type { AppData, Task, Journal, Message } from "@/lib/types";
 import {
   clearLegacyLocalStorageTaskTrackerLinks,
-  getLinkedTrackerId,
   hydrateTaskTrackerLinks,
   readLegacyLocalStorageTaskTrackerLinks,
-  setLinkedTrackerId,
 } from "@/lib/task-tracker-links";
 import "@/app/tracker.css";
 import "@/app/journal.css";
@@ -66,21 +53,15 @@ import { AiOrbLogo } from "./ui/ai-orb-logo";
 import { PanelErrorBoundary } from "./product/workspace-error-boundary";
 import { MOTION_DURATION } from "@/lib/motion";
 import {
-  buildActionSnapshots,
   clearSnapshotStore,
   loadSnapshotStore,
-  saveSnapshotStore,
   type AppliedActionSnapshot,
 } from "@/lib/action-snapshots";
 import {
   HORIZONS,
-  MAX_ATTACHED_IMAGES,
   MAX_ATTACHED_MEMORIES,
   MODEL_STORAGE_KEY,
-  computeOverdueTriageUpdates,
-  computeSnoozeTarget,
   computeTagMeta,
-  copyTextToClipboard,
   createBusyLock,
   createLoadedTracker,
   filterAndSortTasks,
@@ -102,9 +83,22 @@ import { UpcomingView } from "./views/upcoming-view";
 import { JournalView } from "./views/journal-view";
 import { TodayView } from "./views/today-view";
 
-const EMPTY_TASKS: Task[] = [];
-const EMPTY_METRICS: Metric[] = [];
-const EMPTY_JOURNAL: Journal[] = [];
+import { readStorage, writeStorage } from "@/lib/storage";
+import {
+  EMPTY_JOURNAL,
+  EMPTY_METRICS,
+  EMPTY_TASKS,
+  buildAssistantUiContext,
+  buildOptimisticChatTurn,
+  getRecoveryExitHref,
+  mergeAssistantTurnIntoData,
+  mergeCreatedJournalEntry,
+  resolveAttachedMemoriesForSend,
+  workspaceShellClass,
+} from "./workspace/workspace-utils";
+import { useWorkspaceAttachments } from "./workspace/use-workspace-attachments";
+import { useWorkspaceTaskActions } from "./workspace/use-workspace-task-actions";
+import { useWorkspaceChatActions } from "./workspace/use-workspace-chat-actions";
 
 const TrackerPanel = lazy(() =>
   import("./product/tracker-panel").then((m) => ({ default: m.TrackerPanel })),
@@ -144,246 +138,11 @@ function prewarmDuringSplash() {
     import("@/components/product/search-sheet"),
     import("@/components/product/task-editor"),
     import("@/components/product/chat-drawer"),
-    import("@/components/product/upcoming-calendar"),
-    import("@/components/product/journal-editor"),
   ]);
   prefetchAutomationsAndNotifications();
 }
 
-function resolveAttachedMemoriesForSend(
-  sourceMemoryIds: string[],
-  memories: AppData["memories"] | undefined,
-) {
-  const validMemoryIds = sourceMemoryIds
-    .filter((id) => memories?.some((m) => m.id === id))
-    .slice(0, MAX_ATTACHED_MEMORIES);
-  const sentMemories = validMemoryIds
-    .map((id) => {
-      const mem = memories?.find((m) => m.id === id);
-      return mem ? { id: mem.id, title: mem.title } : null;
-    })
-    .filter((m): m is { id: string; title: string } => m !== null);
-  return { validMemoryIds, sentMemories };
-}
 
-function buildAssistantUiContext(params: {
-  view: View;
-  tag: string;
-  calendarDate: string;
-  horizon: Horizon;
-  upcomingVisibleTasks: Task[];
-  activeTodayTasks: Task[];
-  tasks: Task[];
-  isFirstMessage: boolean;
-}) {
-  const { view, tag, calendarDate, horizon, upcomingVisibleTasks, activeTodayTasks, tasks, isFirstMessage } = params;
-  const visibleTasks =
-    view === "upcoming"
-      ? upcomingVisibleTasks
-      : view === "today"
-        ? activeTodayTasks
-        : tasks.filter((t) => !t.done);
-  return {
-    active_view: view,
-    ...(tag ? { active_tag: tag } : {}),
-    ...(calendarDate ? { calendar_date: calendarDate } : {}),
-    ...(view === "upcoming" ? { horizon } : {}),
-    visible_task_ids: visibleTasks.slice(0, 100).map((t) => t.id),
-    is_first_message: isFirstMessage,
-  };
-}
-
-function mergeAssistantTurnIntoData(
-  current: AppData | null,
-  optimisticUser: Message,
-  optimisticReply: Message,
-  result: { id: string; userId?: string; reply: string; proposal_error?: string },
-  finalThinking: string | undefined,
-  actions: NonNullable<Message["proposal"]>,
-): AppData | null {
-  if (!current) return current;
-  const userMsg = { ...optimisticUser, id: result.userId || optimisticUser.id };
-  const assistantMsg = {
-    ...optimisticReply,
-    id: result.id,
-    content: result.reply,
-    ...(finalThinking ? { thinking: finalThinking } : {}),
-    proposal: actions,
-    proposal_error: result.proposal_error,
-  };
-  const existingIds = new Set(current.messages.map((m) => m.id));
-  const nextMessages = [...current.messages];
-  if (!existingIds.has(userMsg.id)) {
-    existingIds.add(userMsg.id);
-    nextMessages.push(userMsg);
-  }
-  if (!existingIds.has(assistantMsg.id)) {
-    nextMessages.push(assistantMsg);
-  }
-  return { ...current, messages: nextMessages };
-}
-
-async function syncAppliedLinkedTrackers(
-  linkedTrackers: { taskId: string; metricId: string }[] | undefined,
-) {
-  if (!linkedTrackers?.length) return;
-  for (const link of linkedTrackers) {
-    if (link.taskId) setLinkedTrackerId(link.taskId, link.metricId || "");
-  }
-  if (!hasNativeBridge()) return;
-  let latestLinks: Record<string, string> | null = null;
-  for (const link of linkedTrackers) {
-    if (!link.taskId) continue;
-    try {
-      latestLinks = await setTaskTrackerLinkApi(link.taskId, link.metricId || null);
-    } catch (err) {
-      // Keep optimistic cache update if persistence fails transiently.
-      console.debug("Deferred task-tracker link persistence failed", err);
-    }
-  }
-  if (latestLinks) hydrateTaskTrackerLinks(latestLinks);
-}
-
-function mergeCreatedJournalEntry(prev: AppData | null, entry: Journal): AppData | null {
-  if (!prev) return prev;
-  const normalized: Journal = {
-    id: entry.id,
-    body: typeof entry.body === "string" ? entry.body : "",
-    summary: typeof entry.summary === "string" ? entry.summary : null,
-    created_at:
-      typeof entry.created_at === "string" && entry.created_at
-        ? entry.created_at
-        : new Date().toISOString(),
-  };
-  const exists = prev.journal.some((j) => j.id === normalized.id);
-  const nextJournal = exists
-    ? prev.journal.map((j) => (j.id === normalized.id ? normalized : j))
-    : [normalized, ...prev.journal];
-  return {
-    ...prev,
-    journal: nextJournal,
-    ...(prev.windowMeta && !exists
-      ? {
-          windowMeta: {
-            ...prev.windowMeta,
-            totalJournalCount: prev.windowMeta.totalJournalCount + 1,
-          },
-        }
-      : {}),
-  };
-}
-
-function workspaceShellClass(view: View) {
-  if (view === "tracker") return "app-shell app-shell--wide app-shell--tracker";
-  if (view === "today") return "app-shell app-shell--today";
-  return "app-shell";
-}
-
-function getRecoveryExitHref() {
-  if (typeof window === "undefined") return "/";
-  const url = new URL(window.location.href);
-  url.searchParams.delete("recovery");
-  return url.pathname + url.search + url.hash;
-}
-
-type CompressedImageResult = { mimeType: string; data: string; previewUrl: string };
-
-function compressImageDataUrl(dataUrl: string): Promise<CompressedImageResult | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onerror = () => resolve(null);
-    img.onload = () => {
-      const steps: Array<[number, number]> = [
-        [1600, 0.82],
-        [1280, 0.72],
-        [1024, 0.62],
-        [800, 0.52],
-      ];
-      let lastResult: CompressedImageResult | null = null;
-      for (const [maxDim, quality] of steps) {
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) return resolve(null);
-        ctx.drawImage(img, 0, 0, w, h);
-        const compressed = canvas.toDataURL("image/jpeg", quality);
-        const cIdx = compressed.indexOf(",");
-        if (cIdx < 0) return resolve(null);
-        const data = compressed.slice(cIdx + 1);
-        lastResult = {
-          mimeType: "image/jpeg",
-          data,
-          previewUrl: compressed,
-        };
-        if (data.length <= MAX_IMAGE_BASE64_CHARS) {
-          return resolve(lastResult);
-        }
-      }
-      resolve(lastResult);
-    };
-    img.src = dataUrl;
-  });
-}
-
-function compressAttachedImageFile(file: File): Promise<CompressedImageResult | null> {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onerror = () => resolve(null);
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === "string" ? reader.result : "";
-      const comma = dataUrl.indexOf(",");
-      if (comma < 0) return resolve(null);
-      const rawData = dataUrl.slice(comma + 1);
-      if (file.type === "image/gif") {
-        return resolve({
-          mimeType: file.type,
-          data: rawData,
-          previewUrl: dataUrl,
-        });
-      }
-      if (file.size <= 512 * 1024 && rawData.length <= MAX_IMAGE_BASE64_CHARS) {
-        return resolve({
-          mimeType: file.type,
-          data: rawData,
-          previewUrl: dataUrl,
-        });
-      }
-      void compressImageDataUrl(dataUrl).then(resolve);
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
-function buildOptimisticChatTurn(
-  displayText: string,
-  sentAt: string,
-  sentImagePreviews: { name: string; previewUrl: string }[],
-  sentMemories: NonNullable<Message["memories"]>,
-): { optimisticUser: Message; optimisticReply: Message } {
-  const optimisticUser: Message = {
-    id: crypto.randomUUID(),
-    role: "user",
-    content: displayText,
-    ...(sentImagePreviews.length ? { images: sentImagePreviews } : {}),
-    ...(sentMemories.length ? { memories: sentMemories } : {}),
-    proposal: null,
-    applied: 0,
-    created_at: sentAt,
-  };
-  const optimisticReply: Message = {
-    id: crypto.randomUUID(),
-    role: "assistant",
-    content: "",
-    proposal: null,
-    applied: 0,
-    created_at: sentAt,
-  };
-  return { optimisticUser, optimisticReply };
-}
 
 export default function Workspace() {
   const [data, setData] = useState<AppData | null>(null);
@@ -409,17 +168,19 @@ export default function Workspace() {
   const [aiClosing, setAiClosing] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [attachedMemories, setAttachedMemories] = useState<string[]>([]);
-  const [attachedImages, setAttachedImages] = useState<AttachedImage[]>([]);
-  const [attachedFiles, setAttachedFiles] = useState<AttachedFileItem[]>([]);
+  const {
+    attachedImages,
+    setAttachedImages,
+    attachedFiles,
+    setAttachedFiles,
+    handleAddImages,
+    handleDetachImage,
+    handleAddFiles,
+    handleDetachFile,
+  } = useWorkspaceAttachments();
   const [aiModels, setAiModels] = useState<AiModelOption[]>([]);
   const [selectedModel, setSelectedModel] = useState<string>(loadSavedModel);
-  const [thinkingEnabled, setThinkingEnabled] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem("daydesk.thinking") === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [thinkingEnabled, setThinkingEnabled] = useState<boolean>(() => readStorage("daydesk.thinking") === "1");
   const [thinkingByMessageId, setThinkingByMessageId] = useState<Record<string, string>>({});
   const [toolEventsByMessageId, setToolEventsByMessageId] = useState<Record<string, ToolActivityEvent[]>>({});
   const [thinkingDurationByMessageId, setThinkingDurationByMessageId] = useState<Record<string, number>>({});
@@ -445,8 +206,6 @@ export default function Workspace() {
   const truncatingRef = useRef(false);
   const confirmClearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const promptFocusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const copyResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const regenSpinTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aiCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const catCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -525,8 +284,6 @@ export default function Workspace() {
       aiAbortRef.current = null;
       if (confirmClearTimer.current) clearTimeout(confirmClearTimer.current);
       if (promptFocusTimer.current) clearTimeout(promptFocusTimer.current);
-      if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-      if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
       if (aiCloseTimer.current) clearTimeout(aiCloseTimer.current);
       if (catCloseTimer.current) clearTimeout(catCloseTimer.current);
       if (scrollRafRef.current !== null)
@@ -682,28 +439,20 @@ export default function Workspace() {
   }, [load]);
 
   const closeTour = useCallback(() => {
-    try {
-      window.localStorage.setItem("daydesk:tour-seen", "1");
-    } catch {
-      // Ignore storage errors in restricted contexts.
-    }
+    writeStorage("daydesk:tour-seen", "1");
     setTourOpen(false);
   }, []);
 
   useEffect(() => {
     if (loading || !data || tourCheckedRef.current) return;
     tourCheckedRef.current = true;
-    try {
-      if (
-        !window.localStorage.getItem("daydesk:tour-seen") &&
-        data.tasks.length === 0 &&
-        data.journal.length === 0
-      ) {
-        const timer = window.setTimeout(() => setTourOpen(true), 0);
-        return () => window.clearTimeout(timer);
-      }
-    } catch {
-      // Ignore storage errors.
+    if (
+      !readStorage("daydesk:tour-seen") &&
+      data.tasks.length === 0 &&
+      data.journal.length === 0
+    ) {
+      const timer = window.setTimeout(() => setTourOpen(true), 0);
+      return () => window.clearTimeout(timer);
     }
   }, [loading, data]);
 
@@ -814,21 +563,12 @@ export default function Workspace() {
   const ritualDismissKey = `daydesk_ritual_dismissed_${today}_${ritualMode}`;
   const ritualDismissed = useMemo(() => {
     if (dismissedRitualKeys.includes(ritualDismissKey)) return true;
-    if (typeof window === "undefined") return false;
-    try {
-      return window.localStorage.getItem(ritualDismissKey) === "1";
-    } catch {
-      return false;
-    }
+    return readStorage(ritualDismissKey) === "1";
   }, [dismissedRitualKeys, ritualDismissKey]);
 
   const dismissRitual = useCallback(() => {
     haptic("light");
-    try {
-      window.localStorage.setItem(ritualDismissKey, "1");
-    } catch {
-      // Ignore storage restriction.
-    }
+    writeStorage(ritualDismissKey, "1");
     setDismissedRitualKeys((prev) =>
       prev.includes(ritualDismissKey) ? prev : [...prev, ritualDismissKey],
     );
@@ -907,338 +647,29 @@ export default function Workspace() {
   }, [chatMessages]);
   const streamingReplyId = pendingChat[1]?.id ?? null;
 
-  const startBusy = useCallback(
-    (id: string) => {
-      if (!busyLock.acquire(id)) return false;
-      setBusyIds((s) => new Set(s).add(id));
-      return true;
-    },
-    [busyLock],
-  );
-  const stopBusy = useCallback(
-    (id: string) => {
-      busyLock.release(id);
-      setBusyIds((s) => {
-        const n = new Set(s);
-        n.delete(id);
-        return n;
-      });
-    },
-    [busyLock],
-  );
-  const saved = useCallback(
-    async (message: string) => {
-      await load();
-      toast.success(message);
-    },
-    [load],
-  );
-
-  const handleJournalUpdated = useCallback((updated: Journal) => {
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            journal: prev.journal.map((j) =>
-              j.id === updated.id ? { ...j, ...updated } : j,
-            ),
-          }
-        : prev,
-    );
-  }, []);
-
-  const handleJournalDeleted = useCallback((id: string) => {
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            journal: prev.journal.filter((j) => j.id !== id),
-            ...(prev.windowMeta
-              ? {
-                  windowMeta: {
-                    ...prev.windowMeta,
-                    totalJournalCount: Math.max(
-                      0,
-                      prev.windowMeta.totalJournalCount - 1,
-                    ),
-                  },
-                }
-              : {}),
-          }
-        : prev,
-    );
-  }, []);
-
-  const replaceTaskInState = useCallback((taskId: string, nextTask: Task) => {
-    setData((prev) =>
-      prev
-        ? {
-            ...prev,
-            tasks: prev.tasks.map((t) => (t.id === taskId ? nextTask : t)),
-          }
-        : prev,
-    );
-  }, []);
-
-  const runOptimisticTaskPatch = useCallback(
-    async ({
-      task,
-      optimisticTask,
-      patch,
-      undoPatch,
-      onOptimisticApplied,
-      onSuccess,
-    }: {
-      task: Task;
-      optimisticTask: Task;
-      patch: Record<string, unknown>;
-      undoPatch: Record<string, unknown>;
-      onOptimisticApplied?: () => void;
-      onSuccess: (undoAction: { label: string; onClick: () => void }) => void;
-    }) => {
-      const previousTask: Task = { ...task };
-      // Frame-0 optimistic update
-      replaceTaskInState(task.id, optimisticTask);
-      onOptimisticApplied?.();
-
-      try {
-        const updated = await api<Task>(`tasks/${task.id}`, "PATCH", patch);
-        if (updated && updated.id) {
-          replaceTaskInState(task.id, updated);
-        }
-        const undoAction = {
-          label: "Undo",
-          onClick: () => {
-            if (!startBusy(task.id)) return;
-            replaceTaskInState(task.id, previousTask);
-            void api<Task>(`tasks/${task.id}`, "PATCH", undoPatch)
-              .then((reconciled) => {
-                if (reconciled && reconciled.id) {
-                  replaceTaskInState(task.id, reconciled);
-                }
-              })
-              .catch((e) => {
-                replaceTaskInState(task.id, optimisticTask);
-                toast.error((e as Error).message);
-              })
-              .finally(() => stopBusy(task.id));
-          },
-        };
-        onSuccess(undoAction);
-      } catch (e) {
-        // Roll back on API failure
-        replaceTaskInState(task.id, previousTask);
-        toast.error((e as Error).message);
-      } finally {
-        stopBusy(task.id);
-      }
-    },
-    [replaceTaskInState, startBusy, stopBusy],
-  );
-
-  const runTaskDueBatch = useCallback(
-    async (
-      items: Array<{ id: string; due_at: string | null }>,
-      rollbackDueById: Map<string, string | null>,
-    ) => {
-      const nextDueById = new Map(items.map((item) => [item.id, item.due_at]));
-      // Frame-0 optimistic update
-      setData((prev) =>
-        prev
-          ? {
-              ...prev,
-              tasks: prev.tasks.map((t) =>
-                nextDueById.has(t.id)
-                  ? { ...t, due_at: nextDueById.get(t.id) ?? t.due_at }
-                  : t,
-              ),
-            }
-          : prev,
-      );
-      const settled = await Promise.allSettled(
-        items.map((item) =>
-          api<Task>(`tasks/${item.id}`, "PATCH", { due_at: item.due_at }),
-        ),
-      );
-      const reconciledMap = new Map<string, Task>();
-      const succeededIds = new Set<string>();
-      const failedIds = new Set<string>();
-      let firstError: string | null = null;
-      settled.forEach((outcome, index) => {
-        const id = items[index].id;
-        if (outcome.status === "fulfilled") {
-          succeededIds.add(id);
-          if (outcome.value && outcome.value.id) {
-            reconciledMap.set(outcome.value.id, outcome.value);
-          }
-        } else {
-          failedIds.add(id);
-          if (!firstError) {
-            firstError =
-              outcome.reason instanceof Error
-                ? outcome.reason.message
-                : String(outcome.reason);
-          }
-        }
-      });
-      if (reconciledMap.size > 0 || failedIds.size > 0) {
-        setData((prev) =>
-          prev
-            ? {
-                ...prev,
-                tasks: prev.tasks.map((t) => {
-                  const reconciled = reconciledMap.get(t.id);
-                  if (reconciled) return reconciled;
-                  if (failedIds.has(t.id) && rollbackDueById.has(t.id)) {
-                    return { ...t, due_at: rollbackDueById.get(t.id) ?? t.due_at };
-                  }
-                  return t;
-                }),
-              }
-            : prev,
-        );
-      }
-      return { succeededIds, failedIds, firstError };
-    },
-    [],
-  );
-
-  const toggle = useCallback(
-    async (task: Task) => {
-      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
-      const completing = !task.done;
-      const optimisticTask: Task = {
-        ...task,
-        done: completing ? 1 : 0,
-        completed_at: completing ? new Date().toISOString() : null,
-      };
-      await runOptimisticTaskPatch({
-        task,
-        optimisticTask,
-        patch: { done: completing },
-        undoPatch: { done: !!task.done },
-        onOptimisticApplied: () => {
-          if (completing) haptic("success");
-        },
-        onSuccess: (undoAction) => {
-          const linkedMetricId = completing ? getLinkedTrackerId(task.id) : "";
-          const linkedMetric = linkedMetricId
-            ? metrics.find((m) => m.id === linkedMetricId) || null
-            : null;
-          toast.success(
-            task.done ? "Task reopened" : "A little lighter. Task complete.",
-            linkedMetric
-              ? {
-                  action: {
-                    label: `Log ${linkedMetric.title}`,
-                    onClick: () => {
-                      haptic("light");
-                      setLogMetric(linkedMetric);
-                    },
-                  },
-                  cancel: undoAction,
-                }
-              : { action: undoAction },
-          );
-        },
-      });
-    },
-    [metrics, runOptimisticTaskPatch, startBusy],
-  );
-
-  const snoozeToTomorrow = useCallback(
-    async (task: Task) => {
-      if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
-      const previousDue = task.due_at;
-      const previousCompletedAt = task.completed_at;
-      const wasDone = !!task.done;
-      const target = computeSnoozeTarget(task, today, tz);
-      if (!target) {
-        stopBusy(task.id);
-        return;
-      }
-      const optimisticTask: Task = {
-        ...task,
-        due_at: target.nextDueAt,
-        ...(wasDone ? { done: 0, completed_at: null } : {}),
-      };
-      await runOptimisticTaskPatch({
-        task,
-        optimisticTask,
-        patch: {
-          due_at: target.nextDueAt,
-          ...(wasDone ? { done: false } : {}),
-        },
-        undoPatch: {
-          due_at: previousDue,
-          ...(wasDone
-            ? {
-                done: true,
-                ...(previousCompletedAt
-                  ? { completed_at: previousCompletedAt }
-                  : {}),
-              }
-            : {}),
-        },
-        onSuccess: (undoAction) => {
-          toast.success(target.toastLabel, { action: undoAction });
-        },
-      });
-    },
-    [runOptimisticTaskPatch, startBusy, stopBusy, today, tz],
-  );
-
-  const triageOverdueToToday = useCallback(async () => {
-    if (triagingOverdue || !overdueTasks.length) return;
-    setTriagingOverdue(true);
-    const previousDueById = overdueTasks.map((t) => ({
-      id: t.id,
-      due_at: t.due_at,
-    }));
-    const previousMap = new Map(previousDueById.map((p) => [p.id, p.due_at]));
-    const updates = computeOverdueTriageUpdates(overdueTasks, today, tz);
-    const nextMap = new Map(updates.map((u) => [u.id, u.due_at]));
-    try {
-      const { succeededIds, failedIds, firstError } = await runTaskDueBatch(
-        updates,
-        previousMap,
-      );
-      if (succeededIds.size === 0) {
-        toast.error(firstError || "Couldn't move overdue tasks.");
-        return;
-      }
-      if (failedIds.size > 0) {
-        toast.error(
-          `Moved ${succeededIds.size} of ${updates.length} tasks; ${failedIds.size} failed.`,
-        );
-        return;
-      }
-      const movedPrevious = previousDueById.filter((p) => succeededIds.has(p.id));
-      haptic("success");
-      toast.success(
-        `Moved ${succeededIds.size} overdue ${succeededIds.size === 1 ? "task" : "tasks"} to Today`,
-        {
-          duration: 5000,
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void runTaskDueBatch(movedPrevious, nextMap).then(
-                ({ failedIds: undoFailedIds, firstError: undoError }) => {
-                  if (undoFailedIds.size > 0) {
-                    toast.error(
-                      undoError || "Couldn't undo all overdue task changes.",
-                    );
-                  }
-                },
-              );
-            },
-          },
-        },
-      );
-    } finally {
-      setTriagingOverdue(false);
-    }
-  }, [overdueTasks, runTaskDueBatch, today, triagingOverdue, tz]);
+  const {
+    startBusy,
+    stopBusy,
+    saved,
+    handleJournalUpdated,
+    handleJournalDeleted,
+    toggle,
+    snoozeToTomorrow,
+    triageOverdueToToday,
+  } = useWorkspaceTaskActions({
+    busyLock,
+    busyIdsRef,
+    setBusyIds,
+    setData,
+    load,
+    metrics,
+    overdueTasks,
+    today,
+    tz,
+    triagingOverdue,
+    setTriagingOverdue,
+    setLogMetric,
+  });
 
   const changeView = useCallback((v: View) => {
     haptic("light");
@@ -1311,172 +742,16 @@ export default function Workspace() {
   const handleToggleThinking = useCallback(() => {
     setThinkingEnabled((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem("daydesk.thinking", next ? "1" : "0");
-      } catch {
-        // Ignore storage restriction.
-      }
+      writeStorage("daydesk.thinking", next ? "1" : "0");
       return next;
     });
   }, []);
 
   const handleSelectModel = useCallback((modelId: string) => {
     setSelectedModel(modelId);
-    try {
-      window.localStorage.setItem(MODEL_STORAGE_KEY, modelId);
-    } catch {
-      // Ignore storage restriction.
-    }
+    writeStorage(MODEL_STORAGE_KEY, modelId);
   }, []);
 
-  const handleAddImages = useCallback((files: FileList) => {
-    const allowed = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-    const picked = Array.from(files);
-
-    const compressImage = compressAttachedImageFile;
-
-    void (async () => {
-      for (const file of picked) {
-        if (!allowed.has(file.type)) {
-          toast.error("Use JPEG, PNG, WebP, or GIF images.");
-          continue;
-        }
-        if (file.size > 20 * 1024 * 1024) {
-          toast.error(`${file.name} is too large (max 20 MB).`);
-          continue;
-        }
-        const encoded = await compressImage(file);
-        if (!encoded) {
-          toast.error(`Could not read ${file.name}.`);
-          continue;
-        }
-        const check = validateEncodedImageAttachment(encoded.mimeType, encoded.data, file.name);
-        if (!check.ok) {
-          toast.error(check.error);
-          continue;
-        }
-        setAttachedImages((prev) => {
-          if (prev.length >= MAX_ATTACHED_IMAGES) return prev;
-          return [
-            ...prev,
-            {
-              id: crypto.randomUUID(),
-              name: file.name,
-              mimeType: encoded.mimeType,
-              data: encoded.data,
-              previewUrl: encoded.previewUrl,
-            },
-          ];
-        });
-      }
-    })();
-  }, []);
-
-  const handleDetachImage = useCallback((id: string) => {
-    setAttachedImages((prev) => {
-      const target = prev.find((img) => img.id === id);
-      if (target?.previewUrl.startsWith("blob:")) URL.revokeObjectURL(target.previewUrl);
-      return prev.filter((img) => img.id !== id);
-    });
-  }, []);
-
-  const handleAddFiles = useCallback((files: FileList) => {
-    const picked = Array.from(files);
-    const readAsBase64 = (file: File): Promise<string> =>
-      new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
-        reader.onload = () => {
-          const raw = typeof reader.result === "string" ? reader.result : "";
-          const idx = raw.indexOf(",");
-          resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
-        };
-        reader.readAsDataURL(file);
-      });
-
-    void (async () => {
-      for (const file of picked) {
-        const kind = classifyAttachmentFile(file.name, file.type);
-        if (kind === "image") {
-          const dt = new DataTransfer();
-          dt.items.add(file);
-          handleAddImages(dt.files);
-          continue;
-        }
-        if (kind === "unsupported") {
-          toast.error(`${file.name} is not a supported text, code, or PDF file.`);
-          continue;
-        }
-        if (kind === "text") {
-          try {
-            const text = await file.text();
-            const check = validateTextAttachment(file.name, text, file.size);
-            if (!check.ok) {
-              toast.error(check.error);
-              continue;
-            }
-            setAttachedFiles((prev) => {
-              if (prev.length >= MAX_ATTACHED_FILES) return prev;
-              return [
-                ...prev,
-                {
-                  id: crypto.randomUUID(),
-                  name: check.name,
-                  kind: "text",
-                  mimeType: file.type || "text/plain",
-                  sizeBytes: check.sizeBytes,
-                  textContent: check.content,
-                },
-              ];
-            });
-          } catch {
-            toast.error(`Could not read ${file.name}.`);
-          }
-          continue;
-        }
-        // PDF attachment
-        const pdfCheck = validatePdfAttachment(file.name, file.size);
-        if (!pdfCheck.ok) {
-          toast.error(pdfCheck.error);
-          continue;
-        }
-        try {
-          const base64 = await readAsBase64(file);
-          const rendered = await renderPdfAttachment(base64, MAX_PDF_PAGES);
-          if (!rendered.pages.length) {
-            toast.error(`Could not render any pages from ${pdfCheck.name}.`);
-            continue;
-          }
-          if (rendered.pageCount > rendered.renderedPages) {
-            toast.info(
-              `${pdfCheck.name}: attached first ${rendered.renderedPages} of ${rendered.pageCount} pages.`,
-            );
-          }
-          setAttachedFiles((prev) => {
-            if (prev.length >= MAX_ATTACHED_FILES) return prev;
-            return [
-              ...prev,
-              {
-                id: crypto.randomUUID(),
-                name: pdfCheck.name,
-                kind: "pdf",
-                mimeType: "application/pdf",
-                sizeBytes: file.size,
-                pageCount: rendered.renderedPages,
-                renderedPages: rendered.pages,
-              },
-            ];
-          });
-        } catch (err) {
-          toast.error((err as Error).message || `Could not attach ${pdfCheck.name}.`);
-        }
-      }
-    })();
-  }, [handleAddImages]);
-
-  const handleDetachFile = useCallback((id: string) => {
-    setAttachedFiles((prev) => prev.filter((f) => f.id !== id));
-  }, []);
 
   const clearChat = useCallback(async () => {
     if (recovery || aiRequest.current || clearingAi || aiBusy) return;
@@ -1520,7 +795,7 @@ export default function Workspace() {
       aiRequest.current = false;
       setClearingAi(false);
     }
-  }, [recovery, clearingAi, aiBusy, beginWorkspaceLoad]);
+  }, [recovery, clearingAi, aiBusy, beginWorkspaceLoad, setAttachedImages]);
 
   const handleInsertVoiceTranscript = useCallback(
     (text: string) => {
@@ -1670,7 +945,7 @@ export default function Workspace() {
         void load();
       }, 280);
     }
-  }, [streamChannel, load]);
+  }, [streamChannel, load, setAttachedFiles, setAttachedImages]);
 
   async function sendPromptText(
     rawText: string,
@@ -1943,168 +1218,35 @@ export default function Workspace() {
     void sendPromptTextRef.current(trimmed, { isResend: true });
   }, [prompt, data?.aiConfigured, data?.messages, beginWorkspaceLoad]);
 
-  const handleCopyReply = useCallback(async (id: string, text: string) => {
-    const ok = await copyTextToClipboard(text);
-    if (!ok) {
-      toast.error("Could not copy reply.");
-      return;
-    }
-    setCopiedId(id);
-    if (copyResetTimer.current) clearTimeout(copyResetTimer.current);
-    copyResetTimer.current = setTimeout(() => {
-      copyResetTimer.current = null;
-      setCopiedId((current) => (current === id ? null : current));
-    }, MOTION_DURATION.copyReset);
-  }, []);
-
-  const handleRegenerateReply = useCallback(
-    async (id: string, userText: string, userMessageId?: string | null) => {
-      const trimmed = userText.trim();
-      if (!trimmed || !data?.aiConfigured || aiRequest.current || aiBusyRef.current || truncatingRef.current) return;
-      const truncateId = userMessageId || id;
-      const targetUserMsg = userMessageId
-        ? data?.messages.find((m) => m.id === userMessageId)
-        : undefined;
-      const memoryIds = targetUserMsg?.memories?.map((m) => m.id);
-      truncatingRef.current = true;
-      setRegenId(id);
-      if (regenSpinTimer.current) clearTimeout(regenSpinTimer.current);
-      regenSpinTimer.current = setTimeout(() => {
-        regenSpinTimer.current = null;
-        setRegenId((current) => (current === id ? null : current));
-      }, MOTION_DURATION.regenerateSpin);
-      beginWorkspaceLoad();
-      try {
-        await api("assistant/truncate", "POST", { messageId: truncateId });
-      } catch (e) {
-        truncatingRef.current = false;
-        toast.error((e as Error).message || "Could not retry reply.");
-        return;
-      }
-      truncatingRef.current = false;
-      const truncateIdx = data?.messages.findIndex((m) => m.id === truncateId) ?? -1;
-      setData((current) => {
-        if (!current) return current;
-        const idx = current.messages.findIndex((m) => m.id === truncateId);
-        if (idx === -1) return current;
-        return { ...current, messages: current.messages.slice(0, idx) };
-      });
-      void sendPromptTextRef.current(trimmed, {
-        isResend: true,
-        memoryIds: memoryIds ?? [],
-        isFirstMessage: truncateIdx === 0,
-      });
-    },
-    [data?.aiConfigured, data?.messages, beginWorkspaceLoad],
-  );
-
-  const handleEditUserMessage = useCallback(
-    async (messageId: string, nextText: string) => {
-      const trimmed = nextText.trim();
-      if (!trimmed || !data?.aiConfigured || aiRequest.current || aiBusyRef.current || truncatingRef.current)
-        return;
-      const targetUserMsg = data?.messages.find((m) => m.id === messageId);
-      const memoryIds = targetUserMsg?.memories?.map((m) => m.id);
-      truncatingRef.current = true;
-      beginWorkspaceLoad();
-      try {
-        await api("assistant/truncate", "POST", { messageId });
-      } catch (e) {
-        truncatingRef.current = false;
-        toast.error((e as Error).message || "Could not edit message.");
-        return;
-      }
-      truncatingRef.current = false;
-      const truncateIdx = data?.messages.findIndex((m) => m.id === messageId) ?? -1;
-      setData((current) => {
-        if (!current) return current;
-        const idx = current.messages.findIndex((m) => m.id === messageId);
-        if (idx === -1) return current;
-        return { ...current, messages: current.messages.slice(0, idx) };
-      });
-      void sendPromptTextRef.current(trimmed, {
-        isResend: true,
-        memoryIds: memoryIds ?? [],
-        isFirstMessage: truncateIdx === 0,
-      });
-    },
-    [data?.aiConfigured, data?.messages, beginWorkspaceLoad],
-  );
-
-  const handleToggleDismissProposal = useCallback((id: string) => {
-    setDismissedProposals((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
-
-  const handleToggleActionIndex = useCallback(
-    (messageId: string, idx: number) => {
-      setDeselectedActions((prev) => {
-        const nextSet = new Set(prev[messageId]);
-        if (nextSet.has(idx)) nextSet.delete(idx);
-        else nextSet.add(idx);
-        return { ...prev, [messageId]: nextSet };
-      });
-    },
-    [],
-  );
-
-  const applyProposal = useCallback(
-    async (id: string, selectedIndices?: number[]) => {
-      if (busyIdsRef.current.has(id) || !startBusy(id)) return;
-      try {
-        const currentData = dataRef.current;
-        const proposal = currentData?.messages.find((m) => m.id === id)?.proposal || [];
-        const indices = selectedIndices
-          ? selectedIndices.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < proposal.length)
-          : proposal.map((_, idx) => idx);
-        const appliedSubset = indices.map((idx) => proposal[idx]);
-        const snapshots = appliedSubset.length
-          ? buildActionSnapshots(appliedSubset, currentData, tz, today, proposal)
-          : [];
-        const applyRes = await api<{
-          ok?: boolean;
-          linkedTrackers?: { taskId: string; metricId: string }[];
-        }>("assistant/apply", "POST", {
-          messageId: id,
-          ...(selectedIndices ? { selectedIndices } : {}),
-        });
-        await syncAppliedLinkedTrackers(applyRes?.linkedTrackers);
-        if (
-          appliedSubset.some(
-            (a) =>
-              a.type === "profile" &&
-              (a.mode === "replace" || (!a.mode && a.profile_md !== undefined)),
-          )
-        ) {
-          profileInterviewModeRef.current = false;
-        }
-        if (snapshots.length) {
-          setAppliedSnapshots((prev) => {
-            const next = { ...prev, [id]: snapshots };
-            saveSnapshotStore(next);
-            return next;
-          });
-        }
-        setDeselectedActions((prev) => {
-          if (!(id in prev)) return prev;
-          const next = { ...prev };
-          delete next[id];
-          return next;
-        });
-        await saved("Changes applied to your workspace");
-        haptic("success");
-      } catch (e) {
-        toast.error((e as Error).message);
-      } finally {
-        stopBusy(id);
-      }
-    },
-    [saved, startBusy, stopBusy, today, tz],
-  );
+  const {
+    handleCopyReply,
+    handleRegenerateReply,
+    handleEditUserMessage,
+    handleToggleDismissProposal,
+    handleToggleActionIndex,
+    applyProposal,
+  } = useWorkspaceChatActions({
+    data,
+    dataRef,
+    setData,
+    beginWorkspaceLoad,
+    aiRequestRef: aiRequest,
+    aiBusyRef,
+    truncatingRef,
+    busyIdsRef,
+    profileInterviewModeRef,
+    sendPromptTextRef,
+    setCopiedId,
+    setRegenId,
+    setDismissedProposals,
+    setDeselectedActions,
+    setAppliedSnapshots,
+    startBusy,
+    stopBusy,
+    saved,
+    today,
+    tz,
+  });
 
   const isScrollLocked =
     !loading &&
@@ -2738,3 +1880,4 @@ export default function Workspace() {
     </div>
   );
 }
+

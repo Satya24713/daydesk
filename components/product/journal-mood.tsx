@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 
 export const JOURNAL_MOODS = [
   "Workout",
@@ -201,43 +201,3 @@ export function JournalMarkdown({ text }: { text: string }) {
   );
 }
 
-const COLLAPSE_LINE_LIMIT = 6;
-
-export function JournalEntryBody({ body }: { body: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const { mood, content } = useMemo(() => parseJournalMood(body), [body]);
-  const lines = useMemo(() => content.split("\n"), [content]);
-  const isLong = lines.length > COLLAPSE_LINE_LIMIT;
-  const visibleText =
-    isLong && !expanded
-      ? lines.slice(0, COLLAPSE_LINE_LIMIT).join("\n")
-      : content;
-
-  return (
-    <div className="space-y-2">
-      {mood && (
-        <span className="inline-flex items-center rounded-full bg-[#f1f5f9] border border-[#e2e8f0] px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-[#475569]">
-          {mood}
-        </span>
-      )}
-      <div className={isLong && !expanded ? "relative" : undefined}>
-        <JournalMarkdown text={visibleText} />
-        {isLong && !expanded && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-white to-transparent"
-          />
-        )}
-      </div>
-      {isLong && (
-        <button
-          type="button"
-          className="text-[12px] font-medium text-[#2563eb] hover:text-[#1d4ed8] cursor-pointer"
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {expanded ? "Show less" : `Show more (${lines.length - COLLAPSE_LINE_LIMIT} more lines)`}
-        </button>
-      )}
-    </div>
-  );
-}

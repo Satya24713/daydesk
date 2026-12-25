@@ -39,13 +39,13 @@ function getTopBackSubscriber(): BackSubscriber | null {
   return top;
 }
 
-export function notifyBackProgress(progress: number, edge: number): void {
+function notifyBackProgress(progress: number, edge: number): void {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
   const sub = getTopBackSubscriber();
   if (sub) sub.onProgress(clamped, edge);
 }
 
-export function notifyBackCancel(): void {
+function notifyBackCancel(): void {
   const sub = getTopBackSubscriber();
   if (sub) sub.onCancel();
 }

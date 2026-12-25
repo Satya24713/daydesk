@@ -490,7 +490,7 @@ public class UpgradeTest extends InstrumentationTestCase {
             "{\"type\":\"task_update\",\"id\":\"test\"}",
             "{\"type\":\"profile\"}",
             "{\"type\":\"profile\",\"timezone\":\"Asia/Imaginary\"}",
-            "{\"type\":\"metric\",\"title\":\"Bad tags\",\"tags\":[\"home\"]}",
+            "{\"type\":\"metric\",\"title\":\"Bad tags\",\"tags\":[123]}",
             "{\"type\":\"metric\",\"title\":\"Bad interval\",\"metric_type\":\"time_interval\",\"unit\":\"ml\"}",
             "{\"type\":\"metric_entry\",\"metric_ref\":0,\"value\":5,\"recorded_at\":\"2026-09-26T10:00:00Z\"}",
             "{\"type\":\"memory\",\"title\":\"Memory\",\"filename\":\"memory.md\",\"content\":[\"wrong\"]}"

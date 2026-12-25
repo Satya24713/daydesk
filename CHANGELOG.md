@@ -5,6 +5,21 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.1] - 2026-12-26
+
+**Decomposes Android and SPA monoliths into cohesive single-responsibility modules, removes legacy dead code, consolidates shared helpers, and updates documentation to reflect the complete SQLite v13 app architecture.**
+
+### Added
+- **Shared browser storage helper (`lib/storage.ts`):** Added `readStorage`, `writeStorage`, and `removeStorage` wrappers reused across `action-snapshots.ts`, `search-sheet.tsx`, `task-tracker-links.ts`, `tracker-config.ts`, and `workspace-helpers.ts`.
+
+### Changed
+- **Android decomposition:** Extracted 16 focused classes out of `AndroidBridge.java`, `DatabaseHelper.java`, and `MainActivity.java`: `BridgeRouteDispatcher`, `GeminiStreamClient`, `OpenAiStreamClient`, `NativeToolExecutor`, `AssistantPromptSupport`, `AttachmentSanitizer`, `ResponseParser`, `ModelCatalog`, `KeystoreHelper`, `BackupZipHelper`, `AiContextQueries`, `WorkspaceSearch`, `AutomationStore`, `ProposalApplier`, `ProfileMarkdown`, and `UnitCatalog`.
+- **Shared timestamp & formatting helpers:** Consolidated UTC parsing/formatting onto `DatabaseHelper.parseUtcMillis` / `formatUtc` and `AssistantTime.formatLongDayAndClock`, reusing them across `AndroidBridge`, `AssistantTime`, `TrackerStats`, and `WidgetUpdater`; moved `pad2`, `formatClock`, and `formatShortDue` into `lib/dates.ts` and reused `copyTextToClipboard` in `assistant-markdown.tsx`.
+- **SPA decomposition:** Split `chat-drawer.tsx` (`components/product/chat/`), `tracker-panel.tsx` (`components/product/tracker/`), `automations-settings.tsx` (`components/product/automations/`), and `workspace.tsx` hooks/helpers (`components/workspace/`) into smaller focused modules.
+- **Dead-code removal & export tightening:** Removed unused `components/product/journal-editor.tsx`, legacy `Modal` in `primitives.tsx`, `JournalEntryBody` in `journal-mood.tsx`, `filterJournalEntries` in `workspace-helpers.ts`, `daysAway` in `dates.ts`, redundant JSX comments in `components/ui/`, and narrowed internal exports across `lib/`.
+- **Test updates:** Updated `RefactorParityTest.java` to explicitly verify `AndroidBridge.normalizeBaseUrl` loopback handling for both non-debug and debug flags, and adjusted the invalid metric tag case in `UpgradeTest.java`.
+- **Documentation overhaul:** Rewrote `README.md` with a complete current picture of Daydesk (features, 7 native AI tools, `Profile.md`, Memories, Automations, widgets, SQLite v13, security/trust model, module layout, and build/deploy instructions) and fixed badge links; updated `DESIGN.md`, `CONTRIBUTING.md`, and `SECURITY.md` to match v2.10.x and SQLite v13.
+
 ## [2.10.0] - 2026-12-25
 
 **Adds Markdown `Profile.md` with AI interview setup (SQLite schema v13), cross-workspace AI tools (`workspace_search`, `workspace_recap`, `automations_list`), automation proposal actions, self-correcting tool validation, and a multi-round UI polish pass across Settings, Journal, Upcoming, Chat, Voice, and Navigation.**

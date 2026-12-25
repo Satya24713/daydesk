@@ -51,11 +51,12 @@ cd android
 
 ```text
 spa/          # Vite SPA entrypoint (index.html, main.tsx)
-components/   # React UI components
+app/          # Stylesheets and design tokens (*.css)
+components/   # React views (views/), workspace hooks (workspace/), product modules (product/), and UI primitives (ui/)
 lib/          # Domain logic, validation, and transport helpers
-app/          # Application views and styles
-android/      # Pure Java Android shell, SQLite v7, widgets, and JS bridge
+android/      # Pure Java Android shell, SQLite v13, AI bridge, widgets, and services
 tests/        # Node unit tests (*.test.mjs) and UI preview harness
+scripts/      # Mock AI server and performance audit helpers
 docs/         # Architecture and reference documentation
 ```
 

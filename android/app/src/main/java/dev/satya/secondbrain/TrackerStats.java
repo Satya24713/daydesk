@@ -29,10 +29,7 @@ final class TrackerStats {
         if (isoTimestamp == null || isoTimestamp.trim().isEmpty()) return "";
         try {
             String normalized = DatabaseHelper.validTimestamp(isoTimestamp);
-            SimpleDateFormat utc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            utc.setTimeZone(TimeZone.getTimeZone("UTC"));
-            Date parsed = utc.parse(normalized);
-            if (parsed == null) return "";
+            Date parsed = new Date(DatabaseHelper.parseUtcMillis(normalized));
             SimpleDateFormat localDay = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
             localDay.setTimeZone(tz);
             return localDay.format(parsed);

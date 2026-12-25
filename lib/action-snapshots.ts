@@ -1,4 +1,5 @@
-import { dayKey, formatDue, safeTimeZone } from "./dates.ts";
+import { formatShortDue } from "./dates.ts";
+import { readStorage, removeStorage, writeStorage } from "./storage.ts";
 import type { Action, AppData } from "./types";
 
 export type AppliedActionSnapshot = {
@@ -28,24 +29,6 @@ export type AppliedReceiptEntry =
     };
 
 const STORAGE_KEY = "second-brain:action-snapshots";
-
-function formatClock(iso: string, tz: string) {
-  const d = new Date(iso);
-  if (!Number.isFinite(d.getTime())) return "";
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: safeTimeZone(tz),
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(d);
-}
-
-function formatSnapshotTime(iso: string, tz: string, todayIso: string) {
-  const day = dayKey(iso, tz);
-  const clock = formatClock(iso, tz);
-  if (!day) return formatDue(iso, tz);
-  if (day === todayIso) return `Today · ${clock}`;
-  return formatDue(iso, tz);
-}
 
 function formatNum(value: number) {
   return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(
@@ -157,7 +140,7 @@ function snapshotMetricEntryAction(
       : undefined;
   const rawTs = endIso || startIso;
   const timestampText = rawTs
-    ? formatSnapshotTime(rawTs, tz, todayIso)
+    ? formatShortDue(rawTs, tz, todayIso)
     : undefined;
   const detailText =
     truncateExcerpt(action.notes ?? existingEntry?.notes, 72) || undefined;
@@ -186,7 +169,7 @@ function snapshotTaskAction(
   const rawDue =
     action.due_at !== undefined ? action.due_at : (task?.due_at ?? null);
   const timestampText = rawDue
-    ? formatSnapshotTime(rawDue, tz, todayIso)
+    ? formatShortDue(rawDue, tz, todayIso)
     : action.type === "task_update" && action.due_at === null
       ? "Unscheduled"
       : undefined;
@@ -255,7 +238,7 @@ function snapshotJournalAction(
     truncateExcerpt(action.body ?? journal?.body, 90) ||
     "Journal entry";
   const timestampText = journal?.created_at
-    ? formatSnapshotTime(journal.created_at, tz, todayIso)
+    ? formatShortDue(journal.created_at, tz, todayIso)
     : undefined;
 
   return {
@@ -471,10 +454,9 @@ const MAX_SNAPSHOT_MESSAGES = 200;
 const UNSAFE_SNAPSHOT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export function loadSnapshotStore(): Record<string, AppliedActionSnapshot[]> {
-  if (typeof window === "undefined") return {};
+  const raw = readStorage(STORAGE_KEY);
+  if (!raw) return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return {};
@@ -498,22 +480,13 @@ export function saveSnapshotStore(store: Record<string, AppliedActionSnapshot[]>
   }
   while (keys.length >= 0) {
     const trimmed = Object.fromEntries(keys.map((k) => [k, store[k]]));
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-      return;
-    } catch {
-      if (keys.length <= 1) return;
-      // Drop oldest quarter of snapshots and retry on QuotaExceededError.
-      keys = keys.slice(Math.max(1, Math.floor(keys.length / 4)));
-    }
+    if (writeStorage(STORAGE_KEY, JSON.stringify(trimmed))) return;
+    if (keys.length <= 1) return;
+    // Drop oldest quarter of snapshots and retry on QuotaExceededError.
+    keys = keys.slice(Math.max(1, Math.floor(keys.length / 4)));
   }
 }
 
 export function clearSnapshotStore() {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore storage restriction errors.
-  }
+  removeStorage(STORAGE_KEY);
 }

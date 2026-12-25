@@ -1,6 +1,6 @@
 import type { Metric } from "./tracking.ts";
 
-export type RulerSpec = {
+type RulerSpec = {
   min: number;
   max: number;
   step: number;
@@ -254,7 +254,7 @@ function durationControl(
 }
 
 /** Schema-driven map from measurement type to logging input specification. */
-export const ENTRY_CONTROL_BUILDERS: Record<
+const ENTRY_CONTROL_BUILDERS: Record<
   Metric["type"],
   (metric: Pick<Metric, "unit" | "goal" | "aggregation">, anchorValue: number | null) => EntryControlSchema
 > = {

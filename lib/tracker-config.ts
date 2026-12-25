@@ -65,7 +65,7 @@ export function unitConversionFactor(
   return scales ? scales[0] / scales[1] : null;
 }
 
-export function usesValueUnit(aggregation: Metric["aggregation"]) {
+function usesValueUnit(aggregation: Metric["aggregation"]) {
   return ["sum", "average", "latest", "max"].includes(aggregation);
 }
 

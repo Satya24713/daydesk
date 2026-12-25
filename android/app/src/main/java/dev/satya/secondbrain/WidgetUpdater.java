@@ -164,20 +164,13 @@ public final class WidgetUpdater {
     }
 
     public static String formatUtc(long millis) {
-        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-        sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-        return sdf.format(new Date(millis));
+        return DatabaseHelper.formatUtc(millis);
     }
 
     public static long parseUtcMillis(String utcIso) {
         if (utcIso == null || utcIso.trim().isEmpty()) return -1L;
         try {
-            String normalized = DatabaseHelper.validTimestamp(utcIso);
-            SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
-            sdf.setTimeZone(TimeZone.getTimeZone("UTC"));
-            sdf.setLenient(false);
-            Date parsed = sdf.parse(normalized);
-            return parsed != null ? parsed.getTime() : -1L;
+            return DatabaseHelper.parseUtcMillis(DatabaseHelper.validTimestamp(utcIso));
         } catch (Exception ignored) {
             return -1L;
         }

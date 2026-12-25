@@ -14,8 +14,6 @@ export type MetricType = (typeof METRIC_TYPES)[number];
 
 export const METRIC_FREQUENCIES = ["daily", "weekly", "monthly"] as const;
 
-export type MetricFrequency = (typeof METRIC_FREQUENCIES)[number];
-
 export const AGGREGATIONS = [
   "sum",
   "average",
@@ -25,8 +23,6 @@ export const AGGREGATIONS = [
   "streak",
   "percentage",
 ] as const;
-
-export type MetricAggregation = (typeof AGGREGATIONS)[number];
 
 export const METRIC_LIMITS = {
   title: 240,
@@ -38,7 +34,7 @@ export const METRIC_LIMITS = {
   metricId: 100,
 } as const;
 
-export const TIME_INTERVAL_UNIT_RE =
+const TIME_INTERVAL_UNIT_RE =
   /^(m|min|mins|minute|minutes|h|hr|hrs|hour|hours|s|sec|secs|second|seconds)$/i;
 
 export function isValidTimeIntervalUnit(unit: string): boolean {
@@ -71,7 +67,7 @@ export function validateEntryValueForMetricType(
   return null;
 }
 
-export const metricFields = {
+const metricFields = {
   title: z.string().trim().min(1).max(METRIC_LIMITS.title),
   type: z.enum(METRIC_TYPES),
   unit: z.string().trim().max(METRIC_LIMITS.unit).default(""),

@@ -41,19 +41,15 @@ export function AiOrbLogo({
         </radialGradient>
       </defs>
 
-      {/* Dark obsidian-espresso sphere */}
       <circle cx="32" cy="32" r="31" fill={`url(#${bgId})`} />
 
-      {/* Warm inner atmospheric bloom */}
       <circle cx="32" cy="32" r="24" fill={`url(#${glowId})`} />
 
-      {/* Crisp 4-point concave champagne star */}
       <path
         d="M32 10.5C32.4 23.2 38.8 29.6 51.5 32C38.8 34.4 32.4 40.8 32 53.5C31.6 40.8 25.2 34.4 12.5 32C25.2 29.6 31.6 23.2 32 10.5Z"
         fill={`url(#${starId})`}
       />
 
-      {/* Upper-right cream accent dot */}
       <circle cx="45.5" cy="18.5" r="2.9" fill="#fffaf5" />
     </svg>
   );

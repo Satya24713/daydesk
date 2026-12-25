@@ -120,15 +120,12 @@ export const presets: (MetricInput & { emoji: string })[] = [
   },
 ];
 
+import { readStorage } from "./storage.ts";
+
 export function loadSavedPeriod(): TrackerRange {
-  if (typeof window === "undefined") return "week";
-  try {
-    const saved = window.localStorage.getItem(PERIOD_STORAGE_KEY);
-    if (saved && PERIODS.includes(saved as TrackerRange)) {
-      return saved as TrackerRange;
-    }
-  } catch {
-    // Ignore storage restriction.
+  const saved = readStorage(PERIOD_STORAGE_KEY);
+  if (saved && PERIODS.includes(saved as TrackerRange)) {
+    return saved as TrackerRange;
   }
   return "week";
 }
@@ -214,7 +211,7 @@ export function entryTime(value: string, timezone: string) {
 }
 
 const scatterFormatters = new Map<string, Intl.DateTimeFormat>();
-export function getScatterFormatter(timezone: string) {
+function getScatterFormatter(timezone: string) {
   const tz = safeTimeZone(timezone);
   let formatter = scatterFormatters.get(tz);
   if (!formatter) {

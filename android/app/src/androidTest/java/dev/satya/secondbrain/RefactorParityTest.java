@@ -186,7 +186,9 @@ public class RefactorParityTest extends InstrumentationTestCase {
         Method normalizeUrl = AndroidBridge.class.getDeclaredMethod("normalizeBaseUrl", String.class);
         normalizeUrl.setAccessible(true);
         assertEquals("https://api.openai.com/v1", normalizeUrl.invoke(null, "https://api.openai.com/v1///"));
-        assertNull(normalizeUrl.invoke(null, "http://127.0.0.1:8080/v1"));
+        assertNull(normalizeUrl.invoke(null, "http://example.com/v1"));
+        assertNull(AndroidBridge.normalizeBaseUrl("http://127.0.0.1:8080/v1", false));
+        assertEquals("http://127.0.0.1:8080/v1", AndroidBridge.normalizeBaseUrl("http://127.0.0.1:8080/v1", true));
         assertNull(normalizeUrl.invoke(null, "javascript:alert(1)"));
 
         Method parseXml = AndroidBridge.class.getDeclaredMethod("parseXmlToolCalls", String.class, String.class);

@@ -37,7 +37,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     private static final int TASK_DONE_WINDOW_DAYS = 14;
     private static final int JOURNAL_WINDOW_LIMIT = 30;
     private static final int METRIC_ENTRIES_WINDOW_DAYS = 35;
-    private volatile boolean ftsReady = false;
+    volatile boolean ftsReady = false;
     public static final String DEFAULT_USER_ID = "default_user";
     private static final Pattern ISO_TIMESTAMP = Pattern.compile(
             "^(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2})(?::(\\d{2})(?:\\.(\\d+))?)?(Z|[+-]\\d{2}:\\d{2})$"
@@ -72,17 +72,17 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         super(context.getApplicationContext(), DATABASE_NAME, null, DATABASE_VERSION);
     }
 
-    private static String formatUtc(long millis) {
+    static String formatUtc(long millis) {
         return UTC_FORMAT.get().format(new Date(millis));
     }
 
-    private static long parseUtcMillis(String utcIso) throws Exception {
+    static long parseUtcMillis(String utcIso) throws Exception {
         Date parsed = UTC_FORMAT.get().parse(utcIso);
         if (parsed == null) throw new Exception("Choose a valid date and time.");
         return parsed.getTime();
     }
 
-    private static String nowIso() {
+    static String nowIso() {
         return formatUtc(System.currentTimeMillis());
     }
 
@@ -170,7 +170,6 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         upgradeToV11(db);
         upgradeToV12(db);
 
-        // Initialize default user
         ContentValues userValues = new ContentValues();
         userValues.put("id", DEFAULT_USER_ID);
         userValues.put("name", "My Space");
@@ -270,7 +269,6 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 return;
             }
 
-            // Tasks triggers
             db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_tasks_fts_ai AFTER INSERT ON tasks BEGIN " +
                     "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
                     "VALUES ('task', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.notes, ''), COALESCE(NEW.tag, '')); " +
@@ -284,7 +282,6 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     "DELETE FROM search_fts WHERE entity_type = 'task' AND entity_id = OLD.id; " +
                     "END");
 
-            // Journal triggers
             db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_journal_fts_ai AFTER INSERT ON journal BEGIN " +
                     "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
                     "VALUES ('note', NEW.id, COALESCE(NEW.summary, ''), COALESCE(NEW.body, ''), ''); " +
@@ -298,7 +295,6 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                     "DELETE FROM search_fts WHERE entity_type = 'note' AND entity_id = OLD.id; " +
                     "END");
 
-            // Memories triggers
             db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_memories_fts_ai AFTER INSERT ON memories BEGIN " +
                     "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
                     "VALUES ('memory', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.summary, '') || ' ' || COALESCE(NEW.content, ''), COALESCE(NEW.filename, '')); " +
@@ -405,159 +401,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    static String migrateLegacyProfileToMarkdown(String role, String context, String goals) {
-        String r = role == null ? "" : role.trim();
-        String c = context == null ? "" : context.trim();
-        String g = goals == null ? "" : goals.trim();
-        if (r.isEmpty() && c.isEmpty() && g.isEmpty()) return "";
-
-        StringBuilder about = new StringBuilder();
-        if (!r.isEmpty()) {
-            about.append("- Role: ").append(r).append("\n");
-        }
-        if (!c.isEmpty()) {
-            for (String line : c.replace("\r\n", "\n").split("\n")) {
-                String t = line.trim();
-                if (!t.isEmpty()) {
-                    about.append(t.startsWith("-") ? t : "- " + t).append("\n");
-                }
-            }
-        }
-
-        StringBuilder goalBuf = new StringBuilder();
-        if (!g.isEmpty()) {
-            for (String line : g.replace("\r\n", "\n").split("\n")) {
-                String t = line.trim();
-                if (!t.isEmpty()) {
-                    goalBuf.append(t.startsWith("-") ? t : "- " + t).append("\n");
-                }
-            }
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append("## About Me\n");
-        if (about.length() > 0) sb.append(about);
-        sb.append("\n## Daily Rhythm\n\n");
-        sb.append("## Current Focus & Goals\n");
-        if (goalBuf.length() > 0) sb.append(goalBuf);
-        sb.append("\n## Preferences & Setup");
-
-        String built = sb.toString().replaceAll("\n{3,}", "\n\n").trim();
-        if (built.length() > PROFILE_MD_MAX_CHARS) {
-            built = built.substring(0, PROFILE_MD_MAX_CHARS).trim();
-        }
-        return built;
-    }
-
-    static String stripProfileBoilerplate(String profileMd) {
-        if (profileMd == null || profileMd.isEmpty()) return "";
-        String withoutComments = profileMd.replaceAll("(?s)<!--.*?-->", "");
-        StringBuilder sb = new StringBuilder();
-        for (String raw : withoutComments.replace("\r\n", "\n").split("\n")) {
-            String line = raw.trim();
-            if (line.isEmpty()) continue;
-            if (line.matches("^#{1,6}\\s+.*$")) continue;
-            if (line.matches("^(-{3,}|\\*{3,}|_{3,})$")) continue;
-            if (sb.length() > 0) sb.append("\n");
-            sb.append(line);
-        }
-        return sb.toString().trim();
-    }
-
-    static String classifyProfileMd(String profileMd) {
-        int realChars = stripProfileBoilerplate(profileMd).length();
-        if (realChars == 0) return "empty";
-        if (realChars < PROFILE_MINIMAL_THRESHOLD) return "minimal";
-        return "populated";
-    }
-
-    static String applyProfileMdPatch(String current, String oldText, String newText) throws Exception {
-        String source = (current == null ? "" : current).replace("\r\n", "\n");
-        String target = (oldText == null ? "" : oldText).replace("\r\n", "\n");
-        String replacement = (newText == null ? "" : newText).replace("\r\n", "\n");
-        if (target.trim().isEmpty()) {
-            throw new Exception("profile patch requires a non-empty old_text.");
-        }
-        int firstIdx = source.indexOf(target);
-        if (firstIdx < 0) {
-            throw new Exception("Could not find old_text in Profile.md.");
-        }
-        if (source.indexOf(target, firstIdx + 1) >= 0) {
-            throw new Exception("old_text matched multiple places in Profile.md; provide a more specific snippet.");
-        }
-        String next = source.substring(0, firstIdx) + replacement + source.substring(firstIdx + target.length());
-        if (next.length() > PROFILE_MD_MAX_CHARS) {
-            throw new Exception("Updated Profile.md exceeds " + PROFILE_MD_MAX_CHARS + " characters.");
-        }
-        return next;
-    }
-
-    static String applyProfileMdAppendSection(String current, String section, String content) throws Exception {
-        String cleanSection = section == null ? "" : section.trim().replaceFirst("^#{1,6}\\s+", "").trim();
-        String rawContent = content == null ? "" : content.replace("\r\n", "\n").trim();
-        if (cleanSection.isEmpty()) {
-            throw new Exception("profile append_section requires a section heading.");
-        }
-        if (rawContent.isEmpty()) {
-            throw new Exception("profile append_section requires non-empty content.");
-        }
-        StringBuilder formatted = new StringBuilder();
-        for (String line : rawContent.split("\n")) {
-            String t = line.trim();
-            if (t.isEmpty()) continue;
-            if (formatted.length() > 0) formatted.append("\n");
-            if (t.matches("^([-*+]|\\d+\\.)\\s+.*$")) formatted.append(t);
-            else formatted.append("- ").append(t);
-        }
-        String formattedStr = formatted.toString();
-
-        String source = (current != null && !current.trim().isEmpty() ? current : PROFILE_MD_TEMPLATE)
-                .replace("\r\n", "\n");
-        String[] lineArr = source.split("\n", -1);
-        List<String> lines = new ArrayList<>();
-        for (String l : lineArr) lines.add(l);
-
-        int headingIdx = -1;
-        String targetLower = cleanSection.toLowerCase(Locale.US);
-        Pattern h2Pattern = Pattern.compile("^##\\s+(.+)$");
-        for (int i = 0; i < lines.size(); i++) {
-            Matcher m = h2Pattern.matcher(lines.get(i).trim());
-            if (m.matches() && m.group(1).trim().toLowerCase(Locale.US).equals(targetLower)) {
-                headingIdx = i;
-                break;
-            }
-        }
-
-        String next;
-        if (headingIdx == -1) {
-            String base = source.replaceAll("\\s+$", "");
-            next = base + (base.isEmpty() ? "" : "\n\n") + "## " + cleanSection + "\n" + formattedStr;
-        } else {
-            int nextHeadingIdx = lines.size();
-            for (int i = headingIdx + 1; i < lines.size(); i++) {
-                if (lines.get(i).trim().startsWith("## ")) {
-                    nextHeadingIdx = i;
-                    break;
-                }
-            }
-            int insertAt = nextHeadingIdx;
-            while (insertAt > headingIdx + 1 && lines.get(insertAt - 1).trim().isEmpty()) {
-                insertAt--;
-            }
-            lines.add(insertAt, formattedStr);
-            StringBuilder merged = new StringBuilder();
-            for (int i = 0; i < lines.size(); i++) {
-                if (i > 0) merged.append("\n");
-                merged.append(lines.get(i));
-            }
-            next = merged.toString().replaceAll("\n{3,}", "\n\n");
-        }
-
-        if (next.length() > PROFILE_MD_MAX_CHARS) {
-            throw new Exception("Updated Profile.md exceeds " + PROFILE_MD_MAX_CHARS + " characters.");
-        }
-        return next;
-    }
+    static String migrateLegacyProfileToMarkdown(String role, String context, String goals) { return ProfileMarkdown.migrateLegacyProfileToMarkdown(role, context, goals); }
+    static String classifyProfileMd(String profileMd) { return ProfileMarkdown.classifyProfileMd(profileMd); }
+    static String applyProfileMdPatch(String current, String oldText, String newText) throws Exception { return ProfileMarkdown.applyProfileMdPatch(current, oldText, newText); }
+    static String applyProfileMdAppendSection(String current, String section, String content) throws Exception { return ProfileMarkdown.applyProfileMdAppendSection(current, section, content); }
 
     private boolean rowExistsForUser(SQLiteDatabase db, String table, String id) {
         if (id == null || id.isEmpty()) return false;
@@ -891,11 +738,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         createIndexes(db);
     }
 
-    private JSONArray queryObjects(String sql, String[] args) throws Exception {
+    JSONArray queryObjects(String sql, String[] args) throws Exception {
         return queryObjects(getReadableDatabase(), sql, args);
     }
 
-    private JSONArray queryObjects(SQLiteDatabase db, String sql, String[] args) throws Exception {
+    JSONArray queryObjects(SQLiteDatabase db, String sql, String[] args) throws Exception {
         JSONArray result = new JSONArray();
         try (Cursor c = db.rawQuery(sql, args)) {
             while (c.moveToNext()) {
@@ -917,7 +764,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return listMetrics(getReadableDatabase());
     }
 
-    private JSONArray listMetrics(SQLiteDatabase db) throws Exception {
+    JSONArray listMetrics(SQLiteDatabase db) throws Exception {
         return queryObjects(db,
                 "SELECT id,title,type,unit,goal,frequency,aggregation,category,tags,notes,icon,pinned,created_at,updated_at FROM metrics WHERE user_id = ? ORDER BY created_at DESC",
                 new String[]{DEFAULT_USER_ID});
@@ -941,7 +788,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return listMemories(getReadableDatabase(), includeContent);
     }
 
-    private JSONArray listMemories(SQLiteDatabase db, boolean includeContent) throws Exception {
+    JSONArray listMemories(SQLiteDatabase db, boolean includeContent) throws Exception {
         return queryObjects(db,
                 "SELECT id,filename,title,summary," + (includeContent ? "content," : "") + "pinned,created_at,updated_at FROM memories WHERE user_id = ? ORDER BY pinned DESC, updated_at DESC",
                 new String[]{DEFAULT_USER_ID});
@@ -956,11 +803,11 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return getWorkspaceData(hasGeminiKey, hasOpenAiKey, aiBaseUrl, true);
     }
 
-    private static String daysAgoIso(int days) {
+    static String daysAgoIso(int days) {
         return formatUtc(System.currentTimeMillis() - (long) days * 86_400_000L);
     }
 
-    private JSONObject readTaskRow(Cursor taskCursor) throws Exception {
+    JSONObject readTaskRow(Cursor taskCursor) throws Exception {
         JSONObject t = new JSONObject();
         t.put("id", taskCursor.getString(0));
         t.put("title", taskCursor.getString(1));
@@ -976,7 +823,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return t;
     }
 
-    private JSONObject readJournalRow(Cursor jCursor) throws Exception {
+    JSONObject readJournalRow(Cursor jCursor) throws Exception {
         JSONObject j = new JSONObject();
         j.put("id", jCursor.getString(0));
         j.put("body", jCursor.getString(1));
@@ -1231,240 +1078,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 new String[]{DEFAULT_USER_ID, cutoff});
     }
 
-    public static String sanitizeFtsQuery(String rawQuery) {
-        if (rawQuery == null) return "";
-        String cleaned = rawQuery.replaceAll("[^\\p{L}\\p{N}\\s]", " ").trim();
-        if (cleaned.isEmpty()) return "";
-        String[] parts = cleaned.split("\\s+");
-        StringBuilder sb = new StringBuilder();
-        for (String part : parts) {
-            String lower = part.toLowerCase(Locale.US);
-            if (lower.isEmpty() || "and".equals(lower) || "or".equals(lower) || "not".equals(lower) || "near".equals(lower)) {
-                continue;
-            }
-            if (sb.length() > 0) sb.append(' ');
-            sb.append(part).append('*');
-        }
-        return sb.toString();
-    }
+    public static String sanitizeFtsQuery(String rawQuery) { return WorkspaceSearch.sanitizeFtsQuery(rawQuery); }
+    public JSONObject searchWorkspaceFts(String rawQuery, String scope, int limit) throws Exception { return WorkspaceSearch.searchWorkspaceFts(this, getReadableDatabase(), rawQuery, scope, limit); }
 
-    public JSONObject searchWorkspaceFts(String rawQuery, String scope, int limit) throws Exception {
-        int safeLimit = Math.max(1, Math.min(100, limit <= 0 ? 40 : limit));
-        String normalizedScope = scope == null ? "all" : scope.trim().toLowerCase(Locale.US);
-        boolean wantTasks = "all".equals(normalizedScope) || "task".equals(normalizedScope);
-        boolean wantNotes = "all".equals(normalizedScope) || "note".equals(normalizedScope);
-        boolean wantMemories = "all".equals(normalizedScope) || "memory".equals(normalizedScope);
-
-        JSONArray tasks = new JSONArray();
-        JSONArray notes = new JSONArray();
-        JSONArray memories = new JSONArray();
-        JSONObject out = new JSONObject();
-        out.put("tasks", tasks);
-        out.put("notes", notes);
-        out.put("memories", memories);
-
-        String trimmed = rawQuery == null ? "" : rawQuery.trim();
-        if (trimmed.isEmpty()) return out;
-
-        SQLiteDatabase db = getReadableDatabase();
-        List<String> taskIds = new ArrayList<>();
-        List<String> noteIds = new ArrayList<>();
-        List<String> memoryIds = new ArrayList<>();
-        boolean usedFts = tryQueryFtsIds(db, trimmed, safeLimit, wantTasks, wantNotes, wantMemories, taskIds, noteIds, memoryIds);
-
-        if (usedFts) {
-            fetchTasksByIds(db, taskIds, tasks);
-            fetchNotesByIds(db, noteIds, notes);
-            fetchMemoriesByIds(db, memoryIds, memories);
-        } else {
-            searchWorkspaceLike(db, trimmed, safeLimit, wantTasks, wantNotes, wantMemories, tasks, notes, memories);
-        }
-
-        return out;
-    }
-
-    private boolean tryQueryFtsIds(
-            SQLiteDatabase db,
-            String trimmed,
-            int safeLimit,
-            boolean wantTasks,
-            boolean wantNotes,
-            boolean wantMemories,
-            List<String> taskIds,
-            List<String> noteIds,
-            List<String> memoryIds) {
-        if (!ftsReady) return false;
-        String ftsQuery = sanitizeFtsQuery(trimmed);
-        if (ftsQuery.isEmpty()) return false;
-        String rankedSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? ORDER BY bm25(search_fts) LIMIT ?";
-        String fallbackSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
-        try {
-            queryFtsIds(db, new FtsQuerySpec(rankedSql, fallbackSql, ftsQuery, String.valueOf(safeLimit)), new FtsBuckets(wantTasks ? taskIds : null, wantNotes ? noteIds : null, wantMemories ? memoryIds : null));
-            return true;
-        } catch (SQLiteException err) {
-            taskIds.clear();
-            noteIds.clear();
-            memoryIds.clear();
-            return false;
-        }
-    }
-
-    private static String[] buildUserIdArgs(List<String> ids) {
-        String[] args = new String[ids.size() + 1];
-        args[0] = DEFAULT_USER_ID;
-        for (int i = 0; i < ids.size(); i++) {
-            args[i + 1] = ids.get(i);
-        }
-        return args;
-    }
-
-    private static void appendOrderedRows(List<String> ids, Map<String, JSONObject> byId, JSONArray out) {
-        for (String id : ids) {
-            JSONObject row = byId.get(id);
-            if (row != null) out.put(row);
-        }
-    }
-
-    private void fetchTasksByIds(SQLiteDatabase db, List<String> taskIds, JSONArray tasks) throws Exception {
-        if (taskIds.isEmpty()) return;
-        Map<String, JSONObject> byId = new HashMap<>();
-        String sql = "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND id IN (" + makePlaceholders(taskIds.size()) + ")";
-        try (Cursor c = db.rawQuery(sql, buildUserIdArgs(taskIds))) {
-            while (c.moveToNext()) {
-                JSONObject row = readTaskRow(c);
-                byId.put(row.optString("id"), row);
-            }
-        }
-        appendOrderedRows(taskIds, byId, tasks);
-    }
-
-    private void fetchNotesByIds(SQLiteDatabase db, List<String> noteIds, JSONArray notes) throws Exception {
-        if (noteIds.isEmpty()) return;
-        Map<String, JSONObject> byId = new HashMap<>();
-        String sql = "SELECT id, body, summary, created_at FROM journal WHERE user_id = ? AND id IN (" + makePlaceholders(noteIds.size()) + ")";
-        try (Cursor c = db.rawQuery(sql, buildUserIdArgs(noteIds))) {
-            while (c.moveToNext()) {
-                JSONObject row = readJournalRow(c);
-                byId.put(row.optString("id"), row);
-            }
-        }
-        appendOrderedRows(noteIds, byId, notes);
-    }
-
-    private void fetchMemoriesByIds(SQLiteDatabase db, List<String> memoryIds, JSONArray memories) throws Exception {
-        if (memoryIds.isEmpty()) return;
-        JSONArray memRows = queryObjects(db,
-                "SELECT id,filename,title,summary,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + makePlaceholders(memoryIds.size()) + ")",
-                buildUserIdArgs(memoryIds));
-        Map<String, JSONObject> byId = new HashMap<>();
-        for (int i = 0; i < memRows.length(); i++) {
-            JSONObject row = memRows.getJSONObject(i);
-            byId.put(row.optString("id"), row);
-        }
-        appendOrderedRows(memoryIds, byId, memories);
-    }
-
-    private void searchWorkspaceLike(
-            SQLiteDatabase db,
-            String trimmed,
-            int safeLimit,
-            boolean wantTasks,
-            boolean wantNotes,
-            boolean wantMemories,
-            JSONArray tasks,
-            JSONArray notes,
-            JSONArray memories) throws Exception {
-        // Safe LIKE fallback when FTS is unavailable or query has only symbols.
-        String escaped = trimmed.toLowerCase(Locale.US)
-                .replace("\\", "\\\\")
-                .replace("%", "\\%")
-                .replace("_", "\\_");
-        String pattern = "%" + escaped + "%";
-        String limitStr = String.valueOf(safeLimit);
-        if (wantTasks) {
-            try (Cursor c = db.rawQuery(
-                    "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at " +
-                            "FROM tasks WHERE user_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(notes) LIKE ? ESCAPE '\\' OR LOWER(tag) LIKE ? ESCAPE '\\') " +
-                            "ORDER BY created_at DESC LIMIT ?",
-                    new String[]{DEFAULT_USER_ID, pattern, pattern, pattern, limitStr})) {
-                while (c.moveToNext()) tasks.put(readTaskRow(c));
-            }
-        }
-        if (wantNotes) {
-            try (Cursor c = db.rawQuery(
-                    "SELECT id, body, summary, created_at FROM journal " +
-                            "WHERE user_id = ? AND (LOWER(body) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(summary, '')) LIKE ? ESCAPE '\\') " +
-                            "ORDER BY created_at DESC LIMIT ?",
-                    new String[]{DEFAULT_USER_ID, pattern, pattern, limitStr})) {
-                while (c.moveToNext()) notes.put(readJournalRow(c));
-            }
-        }
-        if (wantMemories) {
-            JSONArray memRows = queryObjects(db,
-                    "SELECT id,filename,title,summary,created_at,updated_at FROM memories " +
-                            "WHERE user_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(content) LIKE ? ESCAPE '\\' OR LOWER(filename) LIKE ? ESCAPE '\\') " +
-                            "ORDER BY updated_at DESC LIMIT ?",
-                    new String[]{DEFAULT_USER_ID, pattern, pattern, pattern, pattern, limitStr});
-            for (int i = 0; i < memRows.length(); i++) memories.put(memRows.getJSONObject(i));
-        }
-    }
-
-    private static final class FtsQuerySpec {
-        final String rankedSql;
-        final String fallbackSql;
-        final String ftsQuery;
-        final String limit;
-
-        FtsQuerySpec(String rankedSql, String fallbackSql, String ftsQuery, String limit) {
-            this.rankedSql = rankedSql;
-            this.fallbackSql = fallbackSql;
-            this.ftsQuery = ftsQuery;
-            this.limit = limit;
-        }
-    }
-
-    private static final class FtsBuckets {
-        final List<String> taskIds;
-        final List<String> noteIds;
-        final List<String> memoryIds;
-
-        FtsBuckets(List<String> taskIds, List<String> noteIds, List<String> memoryIds) {
-            this.taskIds = taskIds;
-            this.noteIds = noteIds;
-            this.memoryIds = memoryIds;
-        }
-
-        void clear() {
-            if (taskIds != null) taskIds.clear();
-            if (noteIds != null) noteIds.clear();
-            if (memoryIds != null) memoryIds.clear();
-        }
-    }
-
-    private static void collectFtsTypeIds(SQLiteDatabase db, String sql, String ftsQuery, String type, String limit, List<String> dest) {
-        if (dest == null) return;
-        try (Cursor c = db.rawQuery(sql, new String[]{ftsQuery, type, limit})) {
-            while (c.moveToNext()) dest.add(c.getString(0));
-        }
-    }
-
-    private static void runFtsBuckets(SQLiteDatabase db, String sql, FtsQuerySpec spec, FtsBuckets buckets) {
-        collectFtsTypeIds(db, sql, spec.ftsQuery, "task", spec.limit, buckets.taskIds);
-        collectFtsTypeIds(db, sql, spec.ftsQuery, "note", spec.limit, buckets.noteIds);
-        collectFtsTypeIds(db, sql, spec.ftsQuery, "memory", spec.limit, buckets.memoryIds);
-    }
-
-    private static void queryFtsIds(SQLiteDatabase db, FtsQuerySpec spec, FtsBuckets buckets) {
-        try {
-            runFtsBuckets(db, spec.rankedSql, spec, buckets);
-        } catch (SQLiteException bm25Err) {
-            // FTS4 devices do not support bm25(); retry with unranked MATCH query.
-            buckets.clear();
-            runFtsBuckets(db, spec.fallbackSql, spec, buckets);
-        }
-    }
-
-    private static String makePlaceholders(int count) {
+    static String makePlaceholders(int count) {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < count; i++) {
             if (i > 0) sb.append(',');
@@ -1532,7 +1149,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return formatUtc(date.getTime());
     }
 
-    private static String displayTimezone(String value) {
+    static String displayTimezone(String value) {
         try { return AssistantValidation.timezone(value); }
         catch (Exception invalid) { return TimeZone.getDefault().getID(); }
     }
@@ -1561,7 +1178,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    private static String optNonNullString(JSONObject json, String key, String fallback) {
+    static String optNonNullString(JSONObject json, String key, String fallback) {
         if (json == null || !json.has(key) || json.isNull(key)) return fallback;
         return json.optString(key, fallback);
     }
@@ -1632,7 +1249,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             validateIntervalUnit(type, unit);
             boolean typeChanged = !type.equals(old.getString("type"));
             boolean unitChanged = !unit.trim().equals(old.getString("unit").trim());
-            UnitConversion conversion = unitConversion(old.getString("unit"), unit, type);
+            UnitCatalog.UnitConversion conversion = unitConversion(old.getString("unit"), unit, type);
             JSONArray entries = queryObjects(db, "SELECT id,metric_id,value,recorded_at,end_at,notes,tags FROM metric_entries WHERE metric_id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
             validateMetricEntriesForUpdate(entries.length(), typeChanged, unitChanged, conversion);
             if (!json.has("goal")) {
@@ -1649,7 +1266,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    private static void validateMetricEntriesForUpdate(int entryCount, boolean typeChanged, boolean unitChanged, UnitConversion conversion) throws Exception {
+    private static void validateMetricEntriesForUpdate(int entryCount, boolean typeChanged, boolean unitChanged, UnitCatalog.UnitConversion conversion) throws Exception {
         if (entryCount > 0 && typeChanged) {
             throw new Exception("This tracker has entries. Create a new tracker or remove its entries before changing its measurement type.");
         }
@@ -1665,7 +1282,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             String aggregation,
             boolean typeChanged,
             boolean unitChanged,
-            UnitConversion conversion) throws Exception {
+            UnitCatalog.UnitConversion conversion) throws Exception {
         if (typeChanged || !aggregation.equals(old.getString("aggregation"))) {
             if ("yes_no".equals(type) && "percentage".equals(aggregation)) cv.put("goal", 100.0);
             else cv.putNull("goal");
@@ -1680,7 +1297,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    private void convertExistingMetricEntries(SQLiteDatabase db, JSONArray entries, String type, UnitConversion conversion) throws Exception {
+    private void convertExistingMetricEntries(SQLiteDatabase db, JSONArray entries, String type, UnitCatalog.UnitConversion conversion) throws Exception {
         for (int i = 0; i < entries.length(); i++) {
             JSONObject entry = entries.getJSONObject(i);
             if ("time_interval".equals(type)) {
@@ -1697,86 +1314,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    private static double convertedValue(double value, double sourceScale, double targetScale) throws Exception {
-        if (sourceScale == targetScale) return value;
-        if (!Double.isFinite(value) || !Double.isFinite(sourceScale) || !Double.isFinite(targetScale) || targetScale == 0.0) {
-            throw new Exception("The converted measurement is too large.");
-        }
-        double result = java.math.BigDecimal.valueOf(value)
-                .multiply(java.math.BigDecimal.valueOf(sourceScale))
-                .divide(java.math.BigDecimal.valueOf(targetScale), new java.math.MathContext(12))
-                .doubleValue();
-        if (Double.isNaN(result) || Double.isInfinite(result)) throw new Exception("The converted measurement is too large.");
-        return result;
-    }
-
-    private static class UnitScale {
-        final String dimension;
-        final double scale;
-        UnitScale(String dimension, double scale) {
-            this.dimension = dimension;
-            this.scale = scale;
-        }
-    }
-
-    private static class UnitConversion {
-        final double sourceScale;
-        final double targetScale;
-        UnitConversion(double sourceScale, double targetScale) {
-            this.sourceScale = sourceScale;
-            this.targetScale = targetScale;
-        }
-        boolean isIdentity() { return sourceScale == targetScale; }
-    }
-
-    private static final Map<String, UnitScale> UNIT_SCALES = buildUnitScales();
-
-    private static void registerUnitScale(Map<String, UnitScale> map, UnitScale scale, String... aliases) {
-        for (String alias : aliases) {
-            map.put(alias, scale);
-        }
-    }
-
-    private static Map<String, UnitScale> buildUnitScales() {
-        Map<String, UnitScale> map = new HashMap<>();
-        registerUnitScale(map, new UnitScale("time", 1), "s", "sec", "secs", "second", "seconds");
-        registerUnitScale(map, new UnitScale("time", 60), "min", "mins", "minute", "minutes");
-        registerUnitScale(map, new UnitScale("time", 3600), "h", "hr", "hrs", "hour", "hours");
-        registerUnitScale(map, new UnitScale("volume", 1), "ml", "milliliter", "milliliters", "millilitre", "millilitres");
-        registerUnitScale(map, new UnitScale("volume", 1000), "l", "liter", "liters", "litre", "litres");
-        registerUnitScale(map, new UnitScale("mass", 1), "mg", "milligram", "milligrams");
-        registerUnitScale(map, new UnitScale("mass", 1000), "g", "gram", "grams");
-        registerUnitScale(map, new UnitScale("mass", 1000000), "kg", "kilogram", "kilograms");
-        registerUnitScale(map, new UnitScale("length", 1), "mm", "millimeter", "millimeters", "millimetre", "millimetres");
-        registerUnitScale(map, new UnitScale("length", 10), "cm", "centimeter", "centimeters", "centimetre", "centimetres");
-        registerUnitScale(map, new UnitScale("length", 1000), "m", "meter", "meters", "metre", "metres");
-        registerUnitScale(map, new UnitScale("length", 1000000), "km", "kilometer", "kilometers", "kilometre", "kilometres");
-        return map;
-    }
-
-    private static UnitScale unitScale(String value) {
-        return UNIT_SCALES.get(value);
-    }
-
-    private static UnitConversion unitConversion(String from, String to, String type) {
-        String a = from.trim().toLowerCase(Locale.US), b = to.trim().toLowerCase(Locale.US);
-        if ("duration".equals(type) || "time_interval".equals(type)) {
-            if ("m".equals(a)) a = "min";
-            if ("m".equals(b)) b = "min";
-        }
-        if (a.equals(b)) return new UnitConversion(1, 1);
-        UnitScale source = unitScale(a), target = unitScale(b);
-        if (source == null && target == null && type.matches("quantity|count|event|score")) return new UnitConversion(1, 1);
-        return source != null && target != null && source.dimension.equals(target.dimension)
-                ? new UnitConversion(source.scale, target.scale)
-                : null;
-    }
-
-    private void validateIntervalUnit(String type, String unit) throws Exception {
-        if ("time_interval".equals(type) && (unit == null || !unit.trim().toLowerCase(Locale.US).matches("m|min|mins|minute|minutes|h|hr|hrs|hour|hours|s|sec|secs|second|seconds"))) {
-            throw new Exception("Time interval trackers need minutes, hours or seconds as their unit.");
-        }
-    }
+    private static double convertedValue(double value, double sourceScale, double targetScale) throws Exception { return UnitCatalog.convertedValue(value, sourceScale, targetScale); }
+    private static UnitCatalog.UnitConversion unitConversion(String from, String to, String type) { return UnitCatalog.unitConversion(from, to, type); }
+    private void validateIntervalUnit(String type, String unit) throws Exception { UnitCatalog.validateIntervalUnit(type, unit); }
 
     public synchronized JSONObject deleteMetric(String id) throws Exception {
         SQLiteDatabase db = getWritableDatabase();
@@ -2444,7 +1984,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return saveConversation(message, reply, actions, sentAt, null);
     }
 
-    private String getProfileTimezone(SQLiteDatabase db) {
+    String getProfileTimezone(SQLiteDatabase db) {
         try (Cursor u = db.rawQuery("SELECT timezone FROM users WHERE id = ?", new String[]{DEFAULT_USER_ID})) {
             if (u.moveToFirst()) {
                 String tz = displayTimezone(u.getString(0));
@@ -2454,63 +1994,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         return TimeZone.getDefault().getID();
     }
 
-    public List<String> findMissingActionIds(JSONArray actions) {
-        List<String> missing = new ArrayList<>();
-        if (actions == null || actions.length() == 0) return missing;
-        SQLiteDatabase db = getReadableDatabase();
-        for (int i = 0; i < actions.length(); i++) {
-            JSONObject a = actions.optJSONObject(i);
-            if (a == null) continue;
-            String type = a.optString("type", "");
-            String table = actionTableName(type);
-            if (table == null) continue;
-            String id = a.optString("id", "").trim();
-            if (id.isEmpty()) {
-                missing.add(type + " (empty id)");
-                continue;
-            }
-            if (!recordExistsForUser(db, table, id)) {
-                missing.add(type + " id=" + id);
-            }
-        }
-        return missing;
-    }
-
-    private static String actionTableName(String type) {
-        switch (type) {
-            case "task_update":
-            case "task_delete":
-                return "tasks";
-            case "journal_update":
-            case "journal_delete":
-                return "journal";
-            case "metric_update":
-            case "metric_delete":
-                return "metrics";
-            case "metric_entry_update":
-            case "metric_entry_delete":
-                return "metric_entries";
-            case "memory_update":
-            case "memory_delete":
-                return "memories";
-            case "automation_update":
-            case "automation_delete":
-                return "automations";
-            default:
-                return null;
-        }
-    }
-
-    private boolean recordExistsForUser(SQLiteDatabase db, String table, String id) {
-        if ("automations".equals(table)) {
-            return automationExists(db, id);
-        }
-        try (Cursor c = db.rawQuery("SELECT 1 FROM " + table + " WHERE id = ? AND user_id = ? LIMIT 1", new String[]{id, DEFAULT_USER_ID})) {
-            return c.moveToFirst();
-        } catch (Exception ignored) {
-            return true;
-        }
-    }
+    public List<String> findMissingActionIds(JSONArray actions) { return ProposalApplier.findMissingActionIds(this, actions); }
 
     public synchronized JSONObject saveConversation(String message, String reply, JSONArray actions, String sentAt, String thinking) throws Exception {
         SQLiteDatabase db = getWritableDatabase();
@@ -2583,860 +2067,17 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    public synchronized JSONObject applyProposal(String messageId) throws Exception {
-        return applyProposal(messageId, null);
-    }
+    public synchronized JSONObject applyProposal(String messageId) throws Exception { return ProposalApplier.applyProposal(this, messageId, null); }
+    public synchronized JSONObject applyProposal(String messageId, JSONArray selectedIndices) throws Exception { return ProposalApplier.applyProposal(this, messageId, selectedIndices); }
+    static String summarizeProposal(String proposalJson) { return ProposalApplier.summarizeProposal(proposalJson); }
 
-    public synchronized JSONObject applyProposal(String messageId, JSONArray selectedIndices) throws Exception {
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            String proposalStr;
-            int applied;
-            try (Cursor c = db.rawQuery("SELECT proposal, applied FROM messages WHERE id = ? AND user_id = ?", new String[]{messageId, DEFAULT_USER_ID})) {
-                if (!c.moveToFirst()) {
-                    throw new Exception("This plan could not be found.");
-                }
-                proposalStr = c.getString(0);
-                applied = c.getInt(1);
-            }
-
-            if (applied == 1) {
-                db.setTransactionSuccessful();
-                return new JSONObject().put("ok", true).put("alreadyApplied", true);
-            }
-
-            if (proposalStr == null || proposalStr.trim().isEmpty()) {
-                markMessageApplied(db, messageId, null);
-                db.setTransactionSuccessful();
-                return new JSONObject().put("ok", true).put("count", 0);
-            }
-
-            // Revalidate the whole proposal before making any changes, including historical rows.
-            JSONArray actions = AssistantValidation.storedProposal(proposalStr, getProfileTimezone(db));
-            Set<Integer> selected = resolveSelectedActionIndices(actions, selectedIndices);
-
-            HashMap<Integer, String> createdMetrics = new HashMap<>();
-            HashMap<Integer, Integer> remappedIndices = new HashMap<>();
-            JSONArray appliedActions = new JSONArray();
-            JSONArray linkedTrackers = new JSONArray();
-            JSONArray affectedTaskIds = new JSONArray();
-            int appliedCount = 0;
-
-            for (int i = 0; i < actions.length(); i++) {
-                if (!selected.contains(i)) continue;
-                JSONObject a = actions.getJSONObject(i);
-                recordAppliedAction(a, i, remappedIndices, appliedActions);
-                executeProposalAction(a, i, createdMetrics, linkedTrackers, affectedTaskIds);
-                appliedCount++;
-            }
-
-            String updatedProposal = (selectedIndices != null && appliedCount < actions.length())
-                    ? appliedActions.toString()
-                    : null;
-            markMessageApplied(db, messageId, updatedProposal);
-
-            db.setTransactionSuccessful();
-            JSONObject res = new JSONObject();
-            res.put("ok", true);
-            res.put("count", appliedCount);
-            if (linkedTrackers.length() > 0) res.put("linkedTrackers", linkedTrackers);
-            if (affectedTaskIds.length() > 0) res.put("affectedTaskIds", affectedTaskIds);
-            return res;
-        } finally {
-            db.endTransaction();
-        }
-    }
-
-    private void markMessageApplied(SQLiteDatabase db, String messageId, String updatedProposal) throws Exception {
-        ContentValues msgCv = new ContentValues();
-        msgCv.put("applied", 1);
-        if (updatedProposal != null) {
-            msgCv.put("proposal", updatedProposal);
-        }
-        if (db.update("messages", msgCv, "id = ? AND user_id = ? AND applied = 0", new String[]{messageId, DEFAULT_USER_ID}) != 1) {
-            throw new Exception("This plan could not be applied. Refresh and try again.");
-        }
-    }
-
-    private static Set<Integer> resolveSelectedActionIndices(JSONArray actions, JSONArray selectedIndices) throws Exception {
-        Set<Integer> selected = new HashSet<>();
-        if (selectedIndices == null) {
-            for (int i = 0; i < actions.length(); i++) selected.add(i);
-            return selected;
-        }
-        for (int i = 0; i < selectedIndices.length(); i++) {
-            Object rawIdx = selectedIndices.opt(i);
-            if (!(rawIdx instanceof Number)) throw new Exception("Choose valid changes to apply.");
-            double d = ((Number) rawIdx).doubleValue();
-            int idx = (int) d;
-            if (d != Math.floor(d) || idx < 0 || idx >= actions.length()) {
-                throw new Exception("Choose valid changes to apply.");
-            }
-            selected.add(idx);
-        }
-        if (selected.isEmpty()) throw new Exception("Select at least one change to apply.");
-        for (int idx : selected) {
-            JSONObject a = actions.getJSONObject(idx);
-            if ("metric_entry".equals(a.optString("type")) && a.has("metric_ref")) {
-                if (!selected.contains(a.getInt("metric_ref"))) {
-                    throw new Exception("Select the new tracker creation together with its entry.");
-                }
-            }
-        }
-        return selected;
-    }
-
-    private static void recordAppliedAction(
-            JSONObject a,
-            int index,
-            HashMap<Integer, Integer> remappedIndices,
-            JSONArray appliedActions) throws Exception {
-        JSONObject savedAction = new JSONObject(a.toString());
-        if ("metric_entry".equals(savedAction.optString("type")) && savedAction.has("metric_ref")) {
-            Integer mapped = remappedIndices.get(savedAction.getInt("metric_ref"));
-            if (mapped != null) savedAction.put("metric_ref", mapped);
-        }
-        remappedIndices.put(index, appliedActions.length());
-        appliedActions.put(savedAction);
-    }
-
-    private void executeProposalAction(
-            JSONObject a,
-            int index,
-            HashMap<Integer, String> createdMetrics,
-            JSONArray linkedTrackers,
-            JSONArray affectedTaskIds) throws Exception {
-        String type = a.optString("type", "");
-        JSONObject fields = new JSONObject(a.toString());
-        fields.remove("type");
-        if (executeTaskOrProfileAction(type, a, fields, linkedTrackers, affectedTaskIds)) return;
-        if (executeMetricOrMemoryAction(type, a, fields, index, createdMetrics)) return;
-        if (executeAutomationAction(type, a, fields)) return;
-        throw new Exception("This plan contains an unsupported action. Ask the assistant to try again.");
-    }
-
-    private boolean executeAutomationAction(String type, JSONObject a, JSONObject fields) throws Exception {
-        if ("automation".equals(type)) {
-            saveAutomation(fields);
-            return true;
-        }
-        if ("automation_update".equals(type)) {
-            String id = a.getString("id");
-            JSONObject existing = getAutomation(id);
-            if (existing == null) throw new Exception("Automation not found: " + id);
-            JSONObject merged = new JSONObject(existing.toString());
-            Iterator<String> keys = fields.keys();
-            while (keys.hasNext()) {
-                String key = keys.next();
-                if ("days".equals(key)) {
-                    merged.put("days", fields.opt("days"));
-                    merged.remove("days_json");
-                } else if ("memory_ids".equals(key)) {
-                    merged.put("memory_ids", fields.opt("memory_ids"));
-                    merged.remove("memory_ids_json");
-                } else {
-                    merged.put(key, fields.opt(key));
-                }
-            }
-            merged.put("id", id);
-            saveAutomation(merged);
-            return true;
-        }
-        if ("automation_delete".equals(type)) {
-            deleteAutomation(a.getString("id"));
-            return true;
-        }
-        return false;
-    }
-
-    private boolean executeTaskOrProfileAction(
-            String type,
-            JSONObject a,
-            JSONObject fields,
-            JSONArray linkedTrackers,
-            JSONArray affectedTaskIds) throws Exception {
-        switch (type) {
-            case "task": {
-                String createdId = createTask(fields).getString("id");
-                affectedTaskIds.put(createdId);
-                String linkedMetric = a.optString("metric_id", "").trim();
-                if (!linkedMetric.isEmpty()) {
-                    linkedTrackers.put(new JSONObject().put("taskId", createdId).put("metricId", linkedMetric));
-                }
-                return true;
-            }
-            case "task_update": {
-                String updatedId = a.getString("id");
-                updateTask(updatedId, fields);
-                affectedTaskIds.put(updatedId);
-                if (a.has("metric_id")) {
-                    linkedTrackers.put(new JSONObject().put("taskId", updatedId).put("metricId", a.optString("metric_id", "").trim()));
-                }
-                return true;
-            }
-            case "task_delete": {
-                String deletedId = a.getString("id");
-                deleteTask(deletedId);
-                affectedTaskIds.put(deletedId);
-                return true;
-            }
-            case "tracker": {
-                fields.put("tag", "check-in");
-                affectedTaskIds.put(createTask(fields).getString("id"));
-                return true;
-            }
-            case "journal":
-                createJournal(fields);
-                return true;
-            case "journal_update":
-                updateJournal(a.getString("id"), fields);
-                return true;
-            case "journal_delete":
-                deleteJournal(a.getString("id"));
-                return true;
-            case "profile":
-                updateProfile(fields);
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private boolean executeMetricOrMemoryAction(
-            String type,
-            JSONObject a,
-            JSONObject fields,
-            int index,
-            HashMap<Integer, String> createdMetrics) throws Exception {
-        switch (type) {
-            case "metric":
-                createdMetrics.put(index, createMetric(fields).getString("id"));
-                return true;
-            case "metric_update":
-                updateMetric(a.getString("id"), fields);
-                return true;
-            case "metric_delete":
-                deleteMetric(a.getString("id"));
-                return true;
-            case "metric_entry":
-                if (a.has("metric_ref")) {
-                    String metricId = createdMetrics.get(a.getInt("metric_ref"));
-                    if (metricId == null) throw new Exception("The entry must refer to an earlier tracker creation action.");
-                    fields.put("metric_id", metricId);
-                }
-                createMetricEntry(fields);
-                return true;
-            case "metric_entry_update":
-                updateMetricEntry(a.getString("id"), fields);
-                return true;
-            case "metric_entry_delete":
-                deleteMetricEntry(a.getString("id"));
-                return true;
-            case "memory":
-                createMemory(fields);
-                return true;
-            case "memory_update":
-                updateMemory(a.getString("id"), fields);
-                return true;
-            case "memory_delete":
-                deleteMemory(a.getString("id"));
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private static String summarizeProposal(String proposalJson) {
-        if (proposalJson == null || proposalJson.trim().isEmpty()) return "";
-        try {
-            JSONArray actions = AssistantValidation.storedProposal(proposalJson);
-            if (actions == null || actions.length() == 0) return "";
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < actions.length(); i++) {
-                JSONObject a = actions.getJSONObject(i);
-                if (i > 0) sb.append("; ");
-                String type = a.optString("type", "change");
-                String label = a.optString("title",
-                        a.optString("name",
-                                a.optString("filename",
-                                        a.has("value") ? String.valueOf(a.opt("value")) : a.optString("id", ""))));
-                sb.append(type);
-                if (!label.isEmpty()) sb.append(": ").append(label.length() > 40 ? label.substring(0, 40) + "…" : label);
-                if (sb.length() >= 380) break;
-            }
-            return sb.length() > 400 ? sb.substring(0, 400) : sb.toString();
-        } catch (Exception ignored) {
-            return "";
-        }
-    }
-
-    private static JSONObject loadAiProfile(SQLiteDatabase db) throws Exception {
-        JSONObject profile = new JSONObject();
-        try (Cursor u = db.rawQuery("SELECT name, role, context, goals, profile_md, timezone FROM users WHERE id = ?", new String[]{DEFAULT_USER_ID})) {
-            if (u.moveToFirst()) {
-                profile.put("name", u.getString(0));
-                profile.put("role", u.getString(1));
-                profile.put("context", u.getString(2));
-                profile.put("goals", u.getString(3));
-                profile.put("profile_md", u.isNull(4) ? "" : u.getString(4));
-                profile.put("timezone", displayTimezone(u.getString(5)));
-            }
-        }
-        return profile;
-    }
-
-    private static JSONArray loadAiTasks(SQLiteDatabase db) throws Exception {
-        JSONArray tasks = new JSONArray();
-        try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
-            while (t.moveToNext()) {
-                JSONObject item = new JSONObject();
-                item.put("title", t.getString(0));
-                item.put("notes", t.getString(1));
-                item.put("tag", t.getString(2));
-                item.put("kind", t.getString(3));
-                item.put("priority", t.getString(4));
-                item.put("due_at", t.isNull(5) ? JSONObject.NULL : t.getString(5));
-                item.put("done", t.getInt(6) == 1);
-                item.put("id", t.getString(7));
-                item.put("completed_at", t.isNull(8) ? JSONObject.NULL : t.getString(8));
-                tasks.put(item);
-            }
-        }
-        return tasks;
-    }
-
-    private static JSONArray loadAiOpenTasks(SQLiteDatabase db) throws Exception {
-        JSONArray openTasks = new JSONArray();
-        try (Cursor ot = db.rawQuery("SELECT id, title, tag, kind, priority, due_at, done FROM tasks WHERE user_id = ? AND done = 0 ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT 300", new String[]{DEFAULT_USER_ID})) {
-            while (ot.moveToNext()) {
-                JSONObject item = new JSONObject();
-                item.put("id", ot.getString(0));
-                item.put("title", ot.getString(1));
-                item.put("tag", ot.getString(2));
-                item.put("kind", ot.getString(3));
-                item.put("priority", ot.getString(4));
-                item.put("due_at", ot.isNull(5) ? JSONObject.NULL : ot.getString(5));
-                item.put("done", ot.getInt(6) == 1);
-                openTasks.put(item);
-            }
-        }
-        return openTasks;
-    }
-
-    private static JSONArray loadAiJournal(SQLiteDatabase db) throws Exception {
-        JSONArray journal = new JSONArray();
-        try (Cursor j = db.rawQuery("SELECT substr(body, 1, 1200), substr(summary, 1, 600), created_at, id FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT 20", new String[]{DEFAULT_USER_ID})) {
-            while (j.moveToNext()) {
-                JSONObject item = new JSONObject();
-                item.put("body", j.getString(0));
-                item.put("summary", j.isNull(1) ? JSONObject.NULL : j.getString(1));
-                item.put("created_at", j.getString(2));
-                item.put("id", j.getString(3));
-                journal.put(item);
-            }
-        }
-        return journal;
-    }
-
-    private static JSONArray loadAiHistory(SQLiteDatabase db) throws Exception {
-        JSONArray history = new JSONArray();
-        ArrayList<JSONObject> hList = new ArrayList<>();
-        try (Cursor h = db.rawQuery("SELECT role, substr(content, 1, 1500), proposal, applied, created_at, attachments_json FROM messages WHERE user_id = ? AND COALESCE(status, 'complete') != 'streaming' ORDER BY created_at DESC LIMIT 12", new String[]{DEFAULT_USER_ID})) {
-            while (h.moveToNext()) {
-                JSONObject item = new JSONObject();
-                item.put("role", h.getString(0));
-                item.put("content", h.getString(1));
-                String proposalSummary = summarizeProposal(h.getString(2));
-                if (!proposalSummary.isEmpty()) item.put("proposal_summary", proposalSummary);
-                item.put("applied", h.getInt(3) == 1);
-                item.put("sent_at", h.getString(4));
-                if (!h.isNull(5)) {
-                    String rawAttachments = h.getString(5);
-                    if (rawAttachments != null && !rawAttachments.trim().isEmpty()) {
-                        try {
-                            JSONArray docs = new JSONArray(rawAttachments);
-                            if (docs.length() > 0) item.put("attached_documents", docs);
-                        } catch (Exception ignored) { }
-                    }
-                }
-                hList.add(item);
-            }
-        }
-        for (int i = hList.size() - 1; i >= 0; i--) {
-            history.put(hList.get(i));
-        }
-        return history;
-    }
-
-    private static JSONObject loadAiMetricEntryTotals(SQLiteDatabase db, List<String> activeMetricIds) throws Exception {
-        JSONObject entryTotals = new JSONObject();
-        try (Cursor tc = db.rawQuery("SELECT metric_id, COUNT(*) FROM metric_entries WHERE user_id = ? GROUP BY metric_id", new String[]{DEFAULT_USER_ID})) {
-            while (tc.moveToNext()) {
-                String mid = tc.getString(0);
-                entryTotals.put(mid, tc.getInt(1));
-                activeMetricIds.add(mid);
-            }
-        }
-        return entryTotals;
-    }
-
-    private static final int ACTIVE_MEMORY_MAX_CHARS = 4096;
-
-    private static String loadActiveMemory(SQLiteDatabase db) {
-        StringBuilder sb = new StringBuilder();
-        try (Cursor c = db.rawQuery(
-                "SELECT filename, title, content FROM memories WHERE user_id = ? AND (pinned = 1 OR lower(filename) = 'active_memory.md') ORDER BY updated_at DESC",
-                new String[]{DEFAULT_USER_ID})) {
-            while (c.moveToNext()) {
-                String filename = c.isNull(0) ? "" : c.getString(0);
-                String title = c.isNull(1) ? "" : c.getString(1);
-                String content = c.isNull(2) ? "" : c.getString(2).trim();
-                if (content.isEmpty()) continue;
-                String header = "# " + (title.isEmpty() ? filename : title) + (filename.isEmpty() ? "" : " (" + filename + ")") + "\n";
-                String block = (sb.length() > 0 ? "\n\n" : "") + header + content;
-                int remaining = ACTIVE_MEMORY_MAX_CHARS - sb.length();
-                if (remaining <= 0) break;
-                if (block.length() <= remaining) {
-                    sb.append(block);
-                } else {
-                    sb.append(block, 0, remaining);
-                    break;
-                }
-            }
-        } catch (Exception ignored) { }
-        return sb.toString().trim();
-    }
-
-    public JSONObject getAiContext() throws Exception {
-        JSONObject ctx = new JSONObject();
-        SQLiteDatabase db = getReadableDatabase();
-        db.beginTransactionNonExclusive();
-        try {
-            ctx.put("now", nowIso());
-            ctx.put("profile", loadAiProfile(db));
-            ctx.put("tasks", loadAiTasks(db));
-            ctx.put("open_tasks", loadAiOpenTasks(db));
-            ctx.put("journal", loadAiJournal(db));
-            ctx.put("history", loadAiHistory(db));
-            ctx.put("metrics", queryObjects(db,
-                    "SELECT id,title,type,unit,goal,frequency,aggregation,category,tags,substr(notes, 1, 400) AS notes,icon,pinned,created_at,updated_at FROM metrics WHERE user_id = ? ORDER BY created_at DESC",
-                    new String[]{DEFAULT_USER_ID}));
-            List<String> activeMetricIds = new ArrayList<>();
-            ctx.put("metricEntryTotals", loadAiMetricEntryTotals(db, activeMetricIds));
-            ctx.put("metricEntries", queryRecentEntriesPerMetric(db, activeMetricIds, 25, 250));
-            ctx.put("memoryCatalog", listMemories(db, false));
-            String activeMemory = loadActiveMemory(db);
-            if (!activeMemory.isEmpty()) {
-                ctx.put("active_memory", activeMemory);
-            }
-
-            db.setTransactionSuccessful();
-            return ctx;
-        } finally {
-            db.endTransaction();
-        }
-    }
-
-    /** Native AI read tool: query tasks filtered by status ("open"|"done"|"all"), local date range (YYYY-MM-DD), and tag. */
-    public JSONObject queryTasksForAi(String status, String dateFrom, String dateTo, String tag, String timezone) throws Exception {
-        String normStatus = status == null ? "open" : status.trim().toLowerCase(Locale.US);
-        String normFrom = dateFrom == null ? "" : dateFrom.trim();
-        String normTo = dateTo == null ? "" : dateTo.trim();
-        String normTag = tag == null ? "" : tag.trim();
-
-        StringBuilder sql = new StringBuilder(
-                "SELECT t.id, t.title, substr(t.notes, 1, 500) AS notes, t.tag, t.kind, t.priority, t.due_at, t.done, t.completed_at, " +
-                "l.metric_id AS metric_id " +
-                "FROM tasks t LEFT JOIN task_tracker_links l ON l.task_id = t.id AND l.user_id = t.user_id " +
-                "WHERE t.user_id = ?");
-        List<String> args = new ArrayList<>();
-        args.add(DEFAULT_USER_ID);
-        if ("open".equals(normStatus)) {
-            sql.append(" AND t.done = 0");
-        } else if ("done".equals(normStatus)) {
-            sql.append(" AND t.done = 1");
-        }
-        if (!normTag.isEmpty()) {
-            sql.append(" AND LOWER(t.tag) = LOWER(?)");
-            args.add(normTag);
-        }
-        sql.append(" ORDER BY t.done ASC, CASE WHEN t.done = 0 THEN (CASE WHEN t.due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, ");
-        sql.append("CASE WHEN t.done = 0 THEN t.due_at END ASC, CASE WHEN t.done = 1 THEN COALESCE(t.completed_at, t.updated_at, t.created_at) END DESC LIMIT 200");
-
-        JSONArray all = queryObjects(getReadableDatabase(), sql.toString(), args.toArray(new String[0]));
-        AssistantTime.localizeTaskTimes(all, timezone);
-
-        JSONArray filtered = new JSONArray();
-        for (int i = 0; i < all.length() && filtered.length() < 50; i++) {
-            JSONObject t = all.optJSONObject(i);
-            if (t == null) continue;
-            t.put("done", t.optInt("done", 0) != 0);
-            if (t.isNull("metric_id") || t.optString("metric_id", "").trim().isEmpty()) {
-                t.remove("metric_id");
-            }
-            if (!normFrom.isEmpty() || !normTo.isEmpty()) {
-                String d = t.isNull("due_date_local") ? "" : t.optString("due_date_local", "");
-                if (d.isEmpty()) continue;
-                if (!normFrom.isEmpty() && d.compareTo(normFrom) < 0) continue;
-                if (!normTo.isEmpty() && d.compareTo(normTo) > 0) continue;
-            }
-            filtered.put(t);
-        }
-        return new JSONObject()
-                .put("tasks", filtered)
-                .put("count", filtered.length())
-                .put("truncated", all.length() > filtered.length() && normFrom.isEmpty() && normTo.isEmpty());
-    }
-
-    /** Native AI read tool: fetch tracker metadata, pre-computed stats, and recent entries for a specific metric ID. */
-    public JSONObject queryTrackerHistoryForAi(String metricId, int days, String timezone) throws Exception {
-        String id = metricId == null ? "" : metricId.trim();
-        if (id.isEmpty()) throw new Exception("metric_id is required.");
-        int safeDays = days <= 0 ? 14 : Math.min(90, days);
-        SQLiteDatabase db = getReadableDatabase();
-        JSONArray metrics = queryObjects(db,
-                "SELECT id,title,type,unit,goal,frequency,aggregation,category,tags,substr(notes, 1, 400) AS notes,icon,pinned FROM metrics WHERE id = ? AND user_id = ?",
-                new String[]{id, DEFAULT_USER_ID});
-        if (metrics.length() == 0) {
-            throw new Exception("Tracker metric not found: " + id);
-        }
-        JSONObject metric = metrics.getJSONObject(0);
-        JSONArray entries = listMetricEntriesWindow(id, safeDays);
-        AssistantTime.localizeEntryTimes(entries, timezone);
-
-        JSONObject stats = computeTrackerStats(metric, entries);
-        JSONArray capped = new JSONArray();
-        for (int i = 0; i < entries.length() && i < 60; i++) {
-            capped.put(entries.getJSONObject(i));
-        }
-        return new JSONObject()
-                .put("metric", metric)
-                .put("days", safeDays)
-                .put("stats", stats)
-                .put("entries", capped)
-                .put("count", capped.length());
-    }
-
-    private static JSONObject computeTrackerStats(JSONObject metric, JSONArray entries) throws Exception {
-        int count = entries.length();
-        double total = 0;
-        double min = Double.POSITIVE_INFINITY;
-        double max = Double.NEGATIVE_INFINITY;
-        Map<String, Double> dailyTotals = new LinkedHashMap<>();
-        for (int i = 0; i < count; i++) {
-            JSONObject e = entries.optJSONObject(i);
-            if (e == null) continue;
-            double v = e.optDouble("value", 0);
-            if (!Double.isFinite(v)) v = 0;
-            total += v;
-            if (v < min) min = v;
-            if (v > max) max = v;
-            String day = e.isNull("recorded_date_local") ? "" : e.optString("recorded_date_local", "").trim();
-            if (!day.isEmpty()) {
-                Double prev = dailyTotals.get(day);
-                dailyTotals.put(day, (prev == null ? 0.0 : prev) + v);
-            }
-        }
-        JSONObject stats = new JSONObject();
-        stats.put("entry_count", count);
-        stats.put("days_logged", dailyTotals.size());
-        stats.put("total", round2(total));
-        stats.put("average", count > 0 ? round2(total / count) : 0);
-        if (count > 0) {
-            stats.put("min", round2(min));
-            stats.put("max", round2(max));
-        }
-        double goal = metric.isNull("goal") ? -1 : metric.optDouble("goal", -1);
-        if (goal > 0) {
-            int goalHitDays = 0;
-            for (Double daySum : dailyTotals.values()) {
-                if (daySum != null && daySum >= goal) goalHitDays++;
-            }
-            stats.put("goal", goal);
-            stats.put("goal_hit_days", goalHitDays);
-        }
-        return stats;
-    }
-
-    private static double round2(double value) {
-        return Math.round(value * 100.0) / 100.0;
-    }
-
-    /** Native AI read tool: search past journal entries by keyword or fetch recent entries when query is empty. */
-    public JSONObject searchJournalForAi(String query, int limit, String timezone) throws Exception {
-        int safeLimit = limit <= 0 ? 10 : Math.min(25, limit);
-        String trimmed = query == null ? "" : query.trim();
-        JSONArray rawEntries;
-        if (trimmed.isEmpty()) {
-            rawEntries = queryObjects(getReadableDatabase(),
-                    "SELECT id, substr(body, 1, 1500) AS body, substr(summary, 1, 600) AS summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
-                    new String[]{DEFAULT_USER_ID, String.valueOf(safeLimit)});
-        } else {
-            JSONObject found = searchWorkspaceFts(trimmed, "note", safeLimit);
-            JSONArray notes = found.optJSONArray("notes");
-            rawEntries = new JSONArray();
-            if (notes != null) {
-                for (int i = 0; i < notes.length() && i < safeLimit; i++) {
-                    JSONObject n = notes.optJSONObject(i);
-                    if (n == null) continue;
-                    String body = n.optString("body", "");
-                    if (body.length() > 1500) body = body.substring(0, 1500) + "...";
-                    rawEntries.put(new JSONObject()
-                            .put("id", n.optString("id", ""))
-                            .put("body", body)
-                            .put("summary", n.isNull("summary") ? JSONObject.NULL : n.opt("summary"))
-                            .put("created_at", n.optString("created_at", "")));
-                }
-            }
-        }
-        AssistantTime.localizeJournalTimes(rawEntries, timezone);
-        return new JSONObject()
-                .put("entries", rawEntries)
-                .put("count", rawEntries.length());
-    }
-
-    /** Native AI read tool: read full content of up to 10 memories by ID. */
-    public JSONObject readMemoriesForAi(JSONArray ids) throws Exception {
-        JSONArray loaded = new JSONArray();
-        JSONArray missing = new JSONArray();
-        if (ids != null) {
-            int max = Math.min(10, ids.length());
-            for (int i = 0; i < max; i++) {
-                String id = ids.optString(i, "").trim();
-                if (id.isEmpty()) continue;
-                try {
-                    loaded.put(getMemory(id));
-                } catch (Exception notFound) {
-                    missing.put(id);
-                }
-            }
-        }
-        return new JSONObject()
-                .put("memories", loaded)
-                .put("missing_ids", missing);
-    }
-
-
-    /** Native AI read tool: unified full-workspace search across tasks, journal, and memories with optional local date filter. */
-    public JSONObject searchWorkspaceForAi(String query, String scope, String dateFrom, String dateTo, int limit, String timezone) throws Exception {
-        int safeLimit = limit <= 0 ? 10 : Math.min(25, limit);
-        String normScope = scope == null || scope.trim().isEmpty() ? "all" : scope.trim().toLowerCase(Locale.US);
-        String trimmed = query == null ? "" : query.trim();
-        String normFrom = dateFrom == null ? "" : dateFrom.trim();
-        String normTo = dateTo == null ? "" : dateTo.trim();
-
-        JSONArray tasks = new JSONArray();
-        JSONArray journal = new JSONArray();
-        JSONArray memories = new JSONArray();
-
-        if (trimmed.isEmpty()) {
-            if ("all".equals(normScope) || "journal".equals(normScope)) {
-                JSONArray rawJournal = queryObjects(getReadableDatabase(),
-                        "SELECT id, substr(body, 1, 1500) AS body, substr(summary, 1, 600) AS summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
-                        new String[]{DEFAULT_USER_ID, String.valueOf(normFrom.isEmpty() && normTo.isEmpty() ? safeLimit : 80)});
-                AssistantTime.localizeJournalTimes(rawJournal, timezone);
-                for (int i = 0; i < rawJournal.length() && journal.length() < safeLimit; i++) {
-                    JSONObject row = rawJournal.optJSONObject(i);
-                    if (row == null) continue;
-                    String d = row.isNull("created_date_local") ? "" : row.optString("created_date_local", "");
-                    if (!matchesLocalDateRange(d, normFrom, normTo)) continue;
-                    journal.put(row);
-                }
-            }
-            if ("task".equals(normScope)) {
-                JSONObject taskRes = queryTasksForAi("all", normFrom, normTo, "", timezone);
-                JSONArray rawTasks = taskRes.optJSONArray("tasks");
-                if (rawTasks != null) {
-                    for (int i = 0; i < rawTasks.length() && tasks.length() < safeLimit; i++) {
-                        tasks.put(rawTasks.getJSONObject(i));
-                    }
-                }
-            }
-            if ("memory".equals(normScope)) {
-                JSONArray mems = listMemories(false);
-                for (int i = 0; i < mems.length() && memories.length() < safeLimit; i++) {
-                    JSONObject m = mems.optJSONObject(i);
-                    if (m == null) continue;
-                    memories.put(new JSONObject()
-                            .put("id", m.optString("id", ""))
-                            .put("filename", m.optString("filename", ""))
-                            .put("title", m.optString("title", ""))
-                            .put("summary", m.optString("summary", "")));
-                }
-            }
-        } else {
-            String ftsScope = "journal".equals(normScope) ? "note" : normScope;
-            JSONObject found = searchWorkspaceFts(trimmed, ftsScope, Math.min(50, safeLimit * 2));
-
-            JSONArray foundTasks = found.optJSONArray("tasks");
-            if (foundTasks != null && ("all".equals(normScope) || "task".equals(normScope))) {
-                AssistantTime.localizeTaskTimes(foundTasks, timezone);
-                for (int i = 0; i < foundTasks.length() && tasks.length() < safeLimit; i++) {
-                    JSONObject t = foundTasks.optJSONObject(i);
-                    if (t == null) continue;
-                    String d = t.isNull("due_date_local") ? "" : t.optString("due_date_local", "");
-                    if ((!normFrom.isEmpty() || !normTo.isEmpty()) && !matchesLocalDateRange(d, normFrom, normTo)) continue;
-                    tasks.put(t);
-                }
-            }
-
-            JSONArray foundNotes = found.optJSONArray("notes");
-            if (foundNotes != null && ("all".equals(normScope) || "journal".equals(normScope))) {
-                JSONArray localizedNotes = new JSONArray();
-                for (int i = 0; i < foundNotes.length(); i++) {
-                    JSONObject n = foundNotes.optJSONObject(i);
-                    if (n == null) continue;
-                    String body = n.optString("body", "");
-                    if (body.length() > 1500) body = body.substring(0, 1500) + "...";
-                    localizedNotes.put(new JSONObject()
-                            .put("id", n.optString("id", ""))
-                            .put("body", body)
-                            .put("summary", n.isNull("summary") ? JSONObject.NULL : n.opt("summary"))
-                            .put("created_at", n.optString("created_at", "")));
-                }
-                AssistantTime.localizeJournalTimes(localizedNotes, timezone);
-                for (int i = 0; i < localizedNotes.length() && journal.length() < safeLimit; i++) {
-                    JSONObject row = localizedNotes.optJSONObject(i);
-                    if (row == null) continue;
-                    String d = row.isNull("created_date_local") ? "" : row.optString("created_date_local", "");
-                    if ((!normFrom.isEmpty() || !normTo.isEmpty()) && !matchesLocalDateRange(d, normFrom, normTo)) continue;
-                    journal.put(row);
-                }
-            }
-
-            JSONArray foundMems = found.optJSONArray("memories");
-            if (foundMems != null && ("all".equals(normScope) || "memory".equals(normScope))) {
-                for (int i = 0; i < foundMems.length() && memories.length() < safeLimit; i++) {
-                    JSONObject m = foundMems.optJSONObject(i);
-                    if (m == null) continue;
-                    memories.put(new JSONObject()
-                            .put("id", m.optString("id", ""))
-                            .put("filename", m.optString("filename", ""))
-                            .put("title", m.optString("title", ""))
-                            .put("summary", m.optString("summary", "")));
-                }
-            }
-        }
-
-        int total = tasks.length() + journal.length() + memories.length();
-        return new JSONObject()
-                .put("scope", normScope)
-                .put("query", trimmed)
-                .put("tasks", tasks)
-                .put("journal", journal)
-                .put("memories", memories)
-                .put("count", total);
-    }
-
-    /** Native AI read tool: single-round daily/weekly recap of tasks, journal entries, and tracker totals in a local date window. */
-    public JSONObject queryWorkspaceRecapForAi(String dateFrom, String dateTo, String timezone) throws Exception {
-        String normFrom = dateFrom == null ? "" : dateFrom.trim();
-        String normTo = dateTo == null ? "" : dateTo.trim();
-        SQLiteDatabase db = getReadableDatabase();
-
-        // 1. Tasks due or completed in range
-        JSONArray allTasks = queryObjects(db,
-                "SELECT t.id, t.title, substr(t.notes, 1, 300) AS notes, t.tag, t.kind, t.priority, t.due_at, t.done, t.completed_at, " +
-                "l.metric_id AS metric_id " +
-                "FROM tasks t LEFT JOIN task_tracker_links l ON l.task_id = t.id AND l.user_id = t.user_id " +
-                "WHERE t.user_id = ? ORDER BY t.done ASC, COALESCE(t.due_at, t.completed_at, t.created_at) DESC LIMIT 250",
-                new String[]{DEFAULT_USER_ID});
-        AssistantTime.localizeTaskTimes(allTasks, timezone);
-        JSONArray recapTasks = new JSONArray();
-        for (int i = 0; i < allTasks.length() && recapTasks.length() < 60; i++) {
-            JSONObject t = allTasks.optJSONObject(i);
-            if (t == null) continue;
-            t.put("done", t.optInt("done", 0) != 0);
-            if (t.isNull("metric_id") || t.optString("metric_id", "").trim().isEmpty()) {
-                t.remove("metric_id");
-            }
-            String dueDate = t.isNull("due_date_local") ? "" : t.optString("due_date_local", "");
-            String completedDate = t.isNull("completed_date_local") ? "" : t.optString("completed_date_local", "");
-            if (matchesLocalDateRange(dueDate, normFrom, normTo) || matchesLocalDateRange(completedDate, normFrom, normTo)) {
-                recapTasks.put(t);
-            }
-        }
-
-        // 2. Journal entries in range
-        JSONArray rawJournal = queryObjects(db,
-                "SELECT id, substr(body, 1, 1000) AS body, substr(summary, 1, 400) AS summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
-                new String[]{DEFAULT_USER_ID});
-        AssistantTime.localizeJournalTimes(rawJournal, timezone);
-        JSONArray recapJournal = new JSONArray();
-        for (int i = 0; i < rawJournal.length() && recapJournal.length() < 30; i++) {
-            JSONObject j = rawJournal.optJSONObject(i);
-            if (j == null) continue;
-            String d = j.isNull("created_date_local") ? "" : j.optString("created_date_local", "");
-            if (matchesLocalDateRange(d, normFrom, normTo)) {
-                recapJournal.put(j);
-            }
-        }
-
-        // 3. Tracker summaries + entries in range
-        JSONArray metrics = queryObjects(db,
-                "SELECT id, title, type, unit, goal, frequency, aggregation FROM metrics WHERE user_id = ? ORDER BY pinned DESC, title ASC",
-                new String[]{DEFAULT_USER_ID});
-        Map<String, JSONObject> metricById = new LinkedHashMap<>();
-        for (int i = 0; i < metrics.length(); i++) {
-            JSONObject m = metrics.optJSONObject(i);
-            if (m != null) metricById.put(m.optString("id", ""), m);
-        }
-        JSONArray rawEntries = queryObjects(db,
-                "SELECT id, metric_id, value, recorded_at, end_at, substr(notes, 1, 200) AS notes, tags FROM metric_entries WHERE user_id = ? ORDER BY recorded_at DESC LIMIT 400",
-                new String[]{DEFAULT_USER_ID});
-        AssistantTime.localizeEntryTimes(rawEntries, timezone);
-        Map<String, JSONArray> entriesByMetric = new LinkedHashMap<>();
-        for (int i = 0; i < rawEntries.length(); i++) {
-            JSONObject e = rawEntries.optJSONObject(i);
-            if (e == null) continue;
-            String d = e.isNull("recorded_date_local") ? "" : e.optString("recorded_date_local", "");
-            if (!matchesLocalDateRange(d, normFrom, normTo)) continue;
-            String mId = e.optString("metric_id", "");
-            JSONArray list = entriesByMetric.get(mId);
-            if (list == null) {
-                list = new JSONArray();
-                entriesByMetric.put(mId, list);
-            }
-            list.put(e);
-        }
-        JSONArray recapTrackers = new JSONArray();
-        for (Map.Entry<String, JSONArray> entry : entriesByMetric.entrySet()) {
-            JSONObject m = metricById.get(entry.getKey());
-            if (m == null) continue;
-            JSONArray mEntries = entry.getValue();
-            JSONObject stats = computeTrackerStats(m, mEntries);
-            JSONArray capped = new JSONArray();
-            for (int i = 0; i < mEntries.length() && i < 10; i++) {
-                capped.put(mEntries.getJSONObject(i));
-            }
-            recapTrackers.put(new JSONObject()
-                    .put("metric_id", entry.getKey())
-                    .put("title", m.optString("title", ""))
-                    .put("metric_type", m.optString("type", ""))
-                    .put("unit", m.optString("unit", ""))
-                    .put("stats", stats)
-                    .put("entries", capped));
-        }
-
-        return new JSONObject()
-                .put("date_from", normFrom)
-                .put("date_to", normTo)
-                .put("tasks", recapTasks)
-                .put("journal", recapJournal)
-                .put("trackers", recapTrackers)
-                .put("counts", new JSONObject()
-                        .put("tasks", recapTasks.length())
-                        .put("journal", recapJournal.length())
-                        .put("trackers", recapTrackers.length()));
-    }
-
-    private static boolean matchesLocalDateRange(String dateLocal, String dateFrom, String dateTo) {
-        if (dateLocal == null || dateLocal.isEmpty()) return false;
-        if (!dateFrom.isEmpty() && dateLocal.compareTo(dateFrom) < 0) return false;
-        if (!dateTo.isEmpty() && dateLocal.compareTo(dateTo) > 0) return false;
-        return true;
-    }
+    public JSONObject getAiContext() throws Exception { return AiContextQueries.getAiContext(this); }
+    public JSONObject queryTasksForAi(String status, String dateFrom, String dateTo, String tag, String timezone) throws Exception { return AiContextQueries.queryTasksForAi(this, status, dateFrom, dateTo, tag, timezone); }
+    public JSONObject queryTrackerHistoryForAi(String metricId, int days, String timezone) throws Exception { return AiContextQueries.queryTrackerHistoryForAi(this, metricId, days, timezone); }
+    public JSONObject searchJournalForAi(String query, int limit, String timezone) throws Exception { return AiContextQueries.searchJournalForAi(this, query, limit, timezone); }
+    public JSONObject readMemoriesForAi(JSONArray ids) throws Exception { return AiContextQueries.readMemoriesForAi(this, ids); }
+    public JSONObject searchWorkspaceForAi(String query, String scope, String dateFrom, String dateTo, int limit, String timezone) throws Exception { return AiContextQueries.searchWorkspaceForAi(this, query, scope, dateFrom, dateTo, limit, timezone); }
+    public JSONObject queryWorkspaceRecapForAi(String dateFrom, String dateTo, String timezone) throws Exception { return AiContextQueries.queryWorkspaceRecapForAi(this, dateFrom, dateTo, timezone); }
 
     public JSONObject getTaskById(String taskId) {
         if (taskId == null || taskId.trim().isEmpty()) return null;
@@ -3460,305 +2101,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    public JSONArray listAutomations() {
-        try {
-            return queryObjects(
-                    "SELECT id, name, enabled, time_hhmm, days_json, prompt, include_tasks, include_trackers, include_journal, memory_ids_json, last_run_at, created_at, updated_at FROM automations ORDER BY time_hhmm ASC, created_at ASC",
-                    null);
-        } catch (Exception ignored) {
-            return new JSONArray();
-        }
-    }
+    public JSONArray listAutomations() { return AutomationStore.listAutomations(this); }
+    public JSONObject getAutomation(String id) { return AutomationStore.getAutomation(this, id); }
+    public synchronized JSONObject saveAutomation(JSONObject json) throws Exception { return AutomationStore.saveAutomation(this, json); }
+    static boolean automationExists(SQLiteDatabase db, String id) { return AutomationStore.automationExists(db, id); }
+    public synchronized JSONObject deleteAutomation(String id) throws Exception { return AutomationStore.deleteAutomation(this, id); }
+    public synchronized void updateAutomationLastRun(String id, String iso) { AutomationStore.updateAutomationLastRun(this, id, iso); }
+    public JSONObject getAutomationContext(JSONObject auto) throws Exception { return AutomationStore.getAutomationContext(this, auto); }
+    static JSONArray queryRecentEntriesPerMetric(SQLiteDatabase db, List<String> activeMetricIds, int perMetricLimit, int totalCap) throws Exception { return AutomationStore.queryRecentEntriesPerMetric(db, activeMetricIds, perMetricLimit, totalCap); }
 
-    public JSONObject getAutomation(String id) {
-        if (id == null || id.trim().isEmpty()) return null;
-        try {
-            JSONArray rows = queryObjects(
-                    "SELECT id, name, enabled, time_hhmm, days_json, prompt, include_tasks, include_trackers, include_journal, memory_ids_json, last_run_at, created_at, updated_at FROM automations WHERE id = ?",
-                    new String[]{id});
-            return rows.length() > 0 ? rows.getJSONObject(0) : null;
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    public synchronized JSONObject saveAutomation(JSONObject json) throws Exception {
-        String now = nowIso();
-        String id = optNonNullString(json, "id", "").trim();
-        boolean isNew = id.isEmpty();
-        if (isNew) id = UUID.randomUUID().toString();
-
-        ContentValues cv = buildAutomationValues(json, now);
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            boolean exists = !isNew && automationExists(db, id);
-            if (exists) {
-                db.update("automations", cv, "id = ?", new String[]{id});
-            } else {
-                cv.put("id", id);
-                cv.putNull("last_run_at");
-                cv.put("created_at", now);
-                db.insertOrThrow("automations", null, cv);
-            }
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
-        }
-        JSONObject saved = getAutomation(id);
-        return saved != null ? saved : new JSONObject().put("id", id);
-    }
-
-    private static ContentValues buildAutomationValues(JSONObject json, String now) throws Exception {
-        String name = json.optString("name", "").trim();
-        if (name.isEmpty() || name.length() > 120) {
-            throw new Exception("Automation name must contain 1 to 120 characters.");
-        }
-        String timeHhmm = json.optString("time_hhmm", "08:00").trim();
-        if (!timeHhmm.matches("^([01]\\d|2[0-3]):[0-5]\\d$")) {
-            throw new Exception("Use a valid 24-hour time (HH:MM).");
-        }
-        String prompt = json.optString("prompt", "").trim();
-        if (prompt.isEmpty() || prompt.length() > 4000) {
-            throw new Exception("Prompt must contain 1 to 4000 characters.");
-        }
-        String daysJson = normalizeJsonArrayField(json, "days_json", "days", "[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\",\"sat\",\"sun\"]");
-        String memoryIdsJson = normalizeJsonArrayField(json, "memory_ids_json", "memory_ids", "[]");
-
-        ContentValues cv = new ContentValues();
-        cv.put("name", name);
-        cv.put("enabled", parseBoolInt(json, "enabled", 1));
-        cv.put("time_hhmm", timeHhmm);
-        cv.put("days_json", daysJson);
-        cv.put("prompt", prompt);
-        cv.put("include_tasks", parseBoolInt(json, "include_tasks", 1));
-        cv.put("include_trackers", parseBoolInt(json, "include_trackers", 1));
-        cv.put("include_journal", parseBoolInt(json, "include_journal", 0));
-        cv.put("memory_ids_json", memoryIdsJson);
-        cv.put("updated_at", now);
-        return cv;
-    }
-
-    private static String normalizeJsonArrayField(JSONObject json, String jsonKey, String arrayKey, String fallback) {
-        String raw = json.optString(jsonKey, "");
-        if (raw.isEmpty()) {
-            JSONArray arr = json.optJSONArray(arrayKey);
-            raw = arr != null ? arr.toString() : fallback;
-        }
-        try {
-            new JSONArray(raw);
-            return raw;
-        } catch (Exception e) {
-            return fallback;
-        }
-    }
-
-    private static boolean automationExists(SQLiteDatabase db, String id) {
-        try (Cursor c = db.rawQuery("SELECT id FROM automations WHERE id = ?", new String[]{id})) {
-            return c.moveToFirst();
-        }
-    }
-
-    private static int parseBoolInt(JSONObject json, String key, int defaultValue) {
-        if (!json.has(key) || json.isNull(key)) return defaultValue;
-        Object raw = json.opt(key);
-        if (raw instanceof Boolean) return ((Boolean) raw) ? 1 : 0;
-        if (raw instanceof Number) return ((Number) raw).intValue() != 0 ? 1 : 0;
-        String s = String.valueOf(raw).trim().toLowerCase(Locale.US);
-        if ("true".equals(s) || "1".equals(s)) return 1;
-        if ("false".equals(s) || "0".equals(s)) return 0;
-        return defaultValue;
-    }
-
-    public synchronized JSONObject deleteAutomation(String id) throws Exception {
-        SQLiteDatabase db = getWritableDatabase();
-        db.beginTransaction();
-        try {
-            db.delete("automations", "id = ?", new String[]{id});
-            db.setTransactionSuccessful();
-            return new JSONObject().put("ok", true);
-        } finally {
-            db.endTransaction();
-        }
-    }
-
-    public synchronized void updateAutomationLastRun(String id, String iso) {
-        try {
-            ContentValues cv = new ContentValues();
-            cv.put("last_run_at", iso);
-            cv.put("updated_at", iso);
-            getWritableDatabase().update("automations", cv, "id = ?", new String[]{id});
-        } catch (Exception ignored) { }
-    }
-
-    public JSONObject getAutomationContext(JSONObject auto) throws Exception {
-        JSONObject ctx = new JSONObject();
-        SQLiteDatabase db = getReadableDatabase();
-        db.beginTransactionNonExclusive();
-        try {
-            ctx.put("now", nowIso());
-            String resolvedTz = populateAutomationProfile(db, ctx);
-            ctx.put("timezone", resolvedTz);
-            ctx.put("message_sent_at", ctx.getString("now"));
-
-            boolean incTasks = auto.optInt("include_tasks", 1) == 1;
-            boolean incTrackers = auto.optInt("include_trackers", 1) == 1;
-            boolean incJournal = auto.optInt("include_journal", 0) == 1;
-
-            populateAutomationTasks(db, ctx, incTasks);
-            ctx.put("journal", incJournal ? readAutomationJournal(db) : new JSONArray());
-            ctx.put("history", new JSONArray());
-            populateAutomationTrackers(db, ctx, incTrackers);
-            ctx.put("memoryCatalog", new JSONArray());
-            ctx.put("recalled_memories", readAutomationRecalledMemories(db, auto.optString("memory_ids_json", "[]")));
-            ctx.put("recall_complete", true);
-
-            db.setTransactionSuccessful();
-            return ctx;
-        } finally {
-            db.endTransaction();
-        }
-    }
-
-    private String populateAutomationProfile(SQLiteDatabase db, JSONObject ctx) throws Exception {
-        JSONObject profile = new JSONObject();
-        String resolvedTz = TimeZone.getDefault().getID();
-        try (Cursor u = db.rawQuery("SELECT name, role, context, goals, profile_md, timezone FROM users WHERE id = ?", new String[]{DEFAULT_USER_ID})) {
-            if (u.moveToFirst()) {
-                profile.put("name", u.getString(0));
-                profile.put("role", u.getString(1));
-                profile.put("context", u.getString(2));
-                profile.put("goals", u.getString(3));
-                profile.put("profile_md", u.isNull(4) ? "" : u.getString(4));
-                resolvedTz = displayTimezone(u.getString(5));
-                profile.put("timezone", resolvedTz);
-            }
-        }
-        ctx.put("profile", profile);
-        return resolvedTz;
-    }
-
-    private void populateAutomationTasks(SQLiteDatabase db, JSONObject ctx, boolean incTasks) throws Exception {
-        JSONArray tasks = new JSONArray();
-        JSONArray openTasks = new JSONArray();
-        if (incTasks) {
-            try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DEFAULT_USER_ID})) {
-                while (t.moveToNext()) {
-                    JSONObject item = new JSONObject();
-                    item.put("title", t.getString(0));
-                    item.put("notes", t.getString(1));
-                    item.put("tag", t.getString(2));
-                    item.put("kind", t.getString(3));
-                    item.put("priority", t.getString(4));
-                    item.put("due_at", t.isNull(5) ? JSONObject.NULL : t.getString(5));
-                    item.put("done", t.getInt(6) == 1);
-                    item.put("id", t.getString(7));
-                    item.put("completed_at", t.isNull(8) ? JSONObject.NULL : t.getString(8));
-                    tasks.put(item);
-                }
-            }
-            try (Cursor ot = db.rawQuery("SELECT id, title, tag, kind, priority, due_at, done FROM tasks WHERE user_id = ? AND done = 0 ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at ASC LIMIT 300", new String[]{DEFAULT_USER_ID})) {
-                while (ot.moveToNext()) {
-                    JSONObject item = new JSONObject();
-                    item.put("id", ot.getString(0));
-                    item.put("title", ot.getString(1));
-                    item.put("tag", ot.getString(2));
-                    item.put("kind", ot.getString(3));
-                    item.put("priority", ot.getString(4));
-                    item.put("due_at", ot.isNull(5) ? JSONObject.NULL : ot.getString(5));
-                    item.put("done", ot.getInt(6) == 1);
-                    openTasks.put(item);
-                }
-            }
-        }
-        ctx.put("tasks", tasks);
-        ctx.put("open_tasks", openTasks);
-    }
-
-    private JSONArray readAutomationJournal(SQLiteDatabase db) throws Exception {
-        JSONArray journal = new JSONArray();
-        try (Cursor j = db.rawQuery("SELECT substr(body, 1, 1200), substr(summary, 1, 600), created_at, id FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT 10", new String[]{DEFAULT_USER_ID})) {
-            while (j.moveToNext()) {
-                JSONObject item = new JSONObject();
-                item.put("body", j.getString(0));
-                item.put("summary", j.isNull(1) ? JSONObject.NULL : j.getString(1));
-                item.put("created_at", j.getString(2));
-                item.put("id", j.getString(3));
-                journal.put(item);
-            }
-        }
-        return journal;
-    }
-
-    private void populateAutomationTrackers(SQLiteDatabase db, JSONObject ctx, boolean incTrackers) throws Exception {
-        if (!incTrackers) {
-            ctx.put("metrics", new JSONArray());
-            ctx.put("metricEntryTotals", new JSONObject());
-            ctx.put("metricEntries", new JSONArray());
-            return;
-        }
-        ctx.put("metrics", queryObjects(db,
-                "SELECT id,title,type,unit,goal,frequency,aggregation,category,tags,substr(notes, 1, 400) AS notes,icon,pinned,created_at,updated_at FROM metrics WHERE user_id = ? ORDER BY created_at DESC",
-                new String[]{DEFAULT_USER_ID}));
-        JSONObject entryTotals = new JSONObject();
-        List<String> activeMetricIds = new ArrayList<>();
-        try (Cursor tc = db.rawQuery("SELECT metric_id, COUNT(*) FROM metric_entries WHERE user_id = ? GROUP BY metric_id", new String[]{DEFAULT_USER_ID})) {
-            while (tc.moveToNext()) {
-                String mid = tc.getString(0);
-                entryTotals.put(mid, tc.getInt(1));
-                activeMetricIds.add(mid);
-            }
-        }
-        ctx.put("metricEntryTotals", entryTotals);
-        ctx.put("metricEntries", queryRecentEntriesPerMetric(db, activeMetricIds, 25, 250));
-    }
-
-    private JSONArray readAutomationRecalledMemories(SQLiteDatabase db, String memoryIdsJson) {
-        try {
-            JSONArray memIds = new JSONArray(memoryIdsJson);
-            List<String> idList = new ArrayList<>();
-            for (int i = 0; i < memIds.length() && idList.size() < 20; i++) {
-                String memId = memIds.optString(i, "").trim();
-                if (!memId.isEmpty() && !idList.contains(memId)) idList.add(memId);
-            }
-            if (idList.isEmpty()) return new JSONArray();
-            return queryObjects(db,
-                    "SELECT id,filename,title,summary,content,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + makePlaceholders(idList.size()) + ")",
-                    buildUserIdArgs(idList));
-        } catch (Exception ignored) {
-            return new JSONArray();
-        }
-    }
-
-    private static JSONArray queryRecentEntriesPerMetric(
-            SQLiteDatabase db,
-            List<String> metricIds,
-            int perMetricLimit,
-            int totalCap
-    ) throws Exception {
-        JSONArray result = new JSONArray();
-        if (metricIds == null || metricIds.isEmpty()) return result;
-        String limitStr = String.valueOf(perMetricLimit);
-        for (String metricId : metricIds) {
-            if (result.length() >= totalCap) break;
-            try (Cursor ec = db.rawQuery(
-                    "SELECT id,metric_id,value,recorded_at,end_at,substr(notes, 1, 400) AS notes,tags " +
-                            "FROM metric_entries WHERE user_id = ? AND metric_id = ? " +
-                            "ORDER BY recorded_at DESC LIMIT ?",
-                    new String[]{DEFAULT_USER_ID, metricId, limitStr})) {
-                while (ec.moveToNext() && result.length() < totalCap) {
-                    JSONObject row = new JSONObject();
-                    row.put("id", ec.getString(0));
-                    row.put("metric_id", ec.getString(1));
-                    row.put("value", ec.getDouble(2));
-                    row.put("recorded_at", ec.getString(3));
-                    row.put("end_at", ec.isNull(4) ? JSONObject.NULL : ec.getString(4));
-                    row.put("notes", ec.getString(5));
-                    row.put("tags", ec.getString(6));
-                    result.put(row);
-                }
-            }
-        }
-        return result;
-    }
 }
