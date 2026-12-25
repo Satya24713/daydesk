@@ -1,7 +1,6 @@
 "use client";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import {
-  ArrowLeft,
   Download,
   FileText,
   Plus,
@@ -12,15 +11,35 @@ import {
 import { api } from "@/lib/client";
 import type { Memory } from "@/lib/types";
 
+const VALID_FILENAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/;
+
+export function deriveMemoryFilename(rawTitle: string, existingFilename?: string): string {
+  if (existingFilename && VALID_FILENAME_RE.test(existingFilename)) {
+    return existingFilename;
+  }
+  const stem = rawTitle
+    .normalize("NFKD")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^[^a-zA-Z0-9]+/, "")
+    .replace(/[-._]+$/, "")
+    .toLowerCase()
+    .slice(0, 80);
+  return `${stem || "memory"}.md`;
+}
+
 export function MemoryManager({
   memories,
   onChange,
+  closeEditorRef,
+  onEditingChange,
 }: {
   memories: Memory[];
   onChange: () => Promise<void>;
+  closeEditorRef?: MutableRefObject<(() => boolean) | null>;
+  onEditingChange?: (mode: "none" | "new" | "edit") => void;
 }) {
   const [editing, setEditing] = useState<Memory | null | undefined>();
-  const [filename, setFilename] = useState("memory.md");
+  const [importedFilename, setImportedFilename] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState("");
   const [summary, setSummary] = useState("");
   const [content, setContent] = useState("");
@@ -29,9 +48,29 @@ export function MemoryManager({
   const [deleting, setDeleting] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  function populateEditor(memory: Memory | null) {
+  useEffect(() => {
+    onEditingChange?.(editing === undefined ? "none" : editing === null ? "new" : "edit");
+  }, [editing, onEditingChange]);
+
+  useEffect(() => {
+    if (!closeEditorRef) return;
+    closeEditorRef.current = () => {
+      if (editing !== undefined && !busy) {
+        setEditing(undefined);
+        setImportedFilename(undefined);
+        setError("");
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      closeEditorRef.current = null;
+    };
+  }, [closeEditorRef, editing, busy]);
+
+  function populateEditor(memory: Memory | null, customFilename?: string) {
     setEditing(memory);
-    setFilename(memory?.filename || "memory.md");
+    setImportedFilename(customFilename);
     setTitle(memory?.title || "");
     setSummary(memory?.summary || "");
     setContent(memory?.content || "");
@@ -66,20 +105,21 @@ export function MemoryManager({
       setError("Memory content must be at most 20,000 characters.");
       return;
     }
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/.test(filename)) {
-      setError("Use a simple filename ending in .md, such as memory.md.");
-      return;
-    }
+    const resolvedFilename = deriveMemoryFilename(
+      title.trim(),
+      editing?.filename || importedFilename,
+    );
     setBusy(true);
     setError("");
     try {
       await api(
         editing ? `memories/${editing.id}` : "memories",
         editing ? "PATCH" : "POST",
-        { filename, title, summary, content },
+        { filename: resolvedFilename, title: title.trim(), summary, content },
       );
       await onChange();
       setEditing(undefined);
+      setImportedFilename(undefined);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -158,8 +198,7 @@ export function MemoryManager({
                 .replace(/\.(txt|md)$/i, "")
                 .replace(/^[^a-zA-Z0-9]+/, "")
                 .slice(0, 117) || "memory";
-            populateEditor(null);
-            setFilename(`${stem}.md`);
+            populateEditor(null, `${stem}.md`);
             setTitle(file.name.replace(/\.(txt|md)$/i, "").slice(0, 240));
             setContent(text);
           } catch {
@@ -169,100 +208,54 @@ export function MemoryManager({
       />
 
       {editing !== undefined ? (
-        <div>
-          <div className="st-editor-header">
-            <button
-              type="button"
-              className="st-back-link"
-              disabled={busy}
-              onClick={() => setEditing(undefined)}
-            >
-              <ArrowLeft size={15} /> Back to memories
-            </button>
-            <span className="st-editor-badge">{filename}</span>
-          </div>
-
-          <div className="st-form-stack">
-            <div className="st-field">
-              <label className="st-label" htmlFor="stMemTitle">
-                Title
-              </label>
-              <input
-                id="stMemTitle"
-                className="st-input"
-                value={title}
-                maxLength={240}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="Things to remember"
-              />
-            </div>
-
-            <div className="st-field">
-              <label className="st-label" htmlFor="stMemFile">
-                Filename
-              </label>
-              <input
-                id="stMemFile"
-                className="st-input st-input-mono"
-                value={filename}
-                maxLength={120}
-                onChange={(e) => setFilename(e.target.value)}
-                placeholder="memory.md"
-              />
-            </div>
-
-            <div className="st-field">
-              <label className="st-label" htmlFor="stMemSummary">
-                Short description
-              </label>
-              <input
-                id="stMemSummary"
-                className="st-input"
-                value={summary}
-                maxLength={500}
-                onChange={(e) => setSummary(e.target.value)}
-                placeholder="Helps the assistant decide when to recall this"
-              />
-            </div>
-
-            <div className="st-field">
-              <label className="st-label" htmlFor="stMemBody">
-                Markdown content
-              </label>
-              <textarea
-                id="stMemBody"
-                className="st-textarea st-textarea-mono"
-                rows={7}
-                value={content}
-                maxLength={20000}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder="# About me&#10;Preferences, context and facts to remember…"
-              />
-            </div>
-          </div>
-
+        <div className="st-mem-editor">
           {error && (
-            <p role="alert" className="st-feedback error" style={{ marginTop: 10 }}>
+            <p role="alert" className="st-feedback error" style={{ marginBottom: 6 }}>
               {error}
             </p>
           )}
 
-          <div className="st-editor-footer">
-            <button
-              type="button"
-              className="st-btn st-btn-secondary"
-              disabled={busy}
-              onClick={() => setEditing(undefined)}
-            >
-              Cancel
-            </button>
+          <div className="st-mem-editor-card">
+            <input
+              id="stMemTitle"
+              aria-label="Memory title"
+              className="st-mem-title-input"
+              value={title}
+              maxLength={240}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Memory title"
+            />
+            <input
+              id="stMemSummary"
+              aria-label="Short recall note"
+              className="st-mem-meta-input"
+              value={summary}
+              maxLength={500}
+              onChange={(e) => setSummary(e.target.value)}
+              placeholder="Short recall note (optional)"
+            />
+            <textarea
+              id="stMemBody"
+              aria-label="Markdown content"
+              className="st-mem-body-textarea"
+              value={content}
+              maxLength={20000}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="# About me&#10;Preferences, context and facts to remember…"
+            />
+          </div>
+
+          <div className="st-mem-editor-footer">
+            <span className="st-mem-char-count tabular">
+              {content.length.toLocaleString()} / 20,000
+            </span>
             <button
               type="button"
               className="st-btn st-btn-primary"
               disabled={busy}
               onClick={() => void save()}
             >
-              <Save size={15} /> {busy ? "Saving…" : "Save memory"}
+              <Save size={14} /> {busy ? "Saving…" : "Save memory"}
             </button>
           </div>
         </div>

@@ -107,6 +107,7 @@ declare global {
     __daydeskBackCancel?: () => void;
     __daydeskCloseTrackerDetail?: () => boolean;
     __daydeskCloseJournalReader?: () => boolean;
+    __daydeskCloseSettingsStep?: () => boolean;
     AndroidBridge?: {
       exportMemoryFile?: (filename: string, content: string) => void;
       exportBackupFile?: () => void;
@@ -374,6 +375,7 @@ export async function streamAssistant(
     images?: ChatImagePayload[];
     documents?: ChatDocumentPayload[];
     ui_context?: AssistantUiContext;
+    profile_interview?: boolean;
   } = {},
   onProgress?: () => void,
   onThinking?: (text: string) => void,

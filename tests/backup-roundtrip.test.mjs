@@ -13,6 +13,7 @@ test("export -> save .zip -> delete all data -> import .zip restores workspace c
       role: "Student",
       context: "Semester 4",
       goals: "Stay consistent",
+      profile_md: "## About Me\n- Role: Student\n- Semester 4\n\n## Daily Rhythm\n\n## Current Focus & Goals\n- Stay consistent\n\n## Preferences & Setup",
       timezone: "Asia/Kolkata",
       onboarded: 1,
     },

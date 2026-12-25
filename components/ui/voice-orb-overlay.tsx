@@ -107,8 +107,7 @@ export function VoiceOrbOverlay({
             aria-label="Done and edit in chat"
             onClick={onDone}
           >
-            <Check size={18} strokeWidth={2.3} aria-hidden="true" />
-            <span>Done</span>
+            <Check size={20} strokeWidth={2.3} aria-hidden="true" />
           </button>
 
           <button

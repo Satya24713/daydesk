@@ -175,7 +175,29 @@
 }
 
 .jn-composer-body {
-  padding: 16px 16px 12px;
+  padding: 14px 16px 12px;
+}
+
+.jn-title-input {
+  display: block;
+  width: 100%;
+  border: 0;
+  padding: 0 0 8px;
+  margin: 0 0 6px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.jn-title-input::placeholder {
+  color: var(--text-subtle);
+  font-weight: 500;
 }
 
 .jn-input {
@@ -206,6 +228,9 @@
   gap: 5px;
   margin-top: 12px;
   overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   -ms-overflow-style: none;
   padding: 2px 1px;
@@ -253,6 +278,28 @@
   height: 5px;
   border-radius: 50%;
   background: currentColor;
+}
+
+.jn-tag-add-btn {
+  border-style: dashed;
+  border-color: var(--border-muted);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.jn-tag-inline-input {
+  flex-shrink: 0;
+  width: 96px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--accent);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  outline: none;
 }
 
 .jn-composer-footer {
@@ -702,13 +749,34 @@
 
 .jn-reader-title {
   margin: 0;
-  font-family: var(--font-editorial, "Instrument Serif", Georgia, serif);
-  font-size: 27px;
-  font-weight: 500;
-  line-height: 1.22;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
   color: var(--text-primary);
   word-break: break-word;
+}
+
+.jn-editor-title-input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  padding: 4px 0 10px;
+  margin: 0;
+  background: transparent;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  outline: none;
+}
+
+.jn-editor-title-input::placeholder {
+  color: var(--text-subtle);
+  font-weight: 500;
 }
 
 .jn-ai-summary {

@@ -23,8 +23,9 @@ import { shiftDay } from "@/lib/tracking";
 import { captureMorphOrigin } from "@/lib/shared-transition";
 import type { Journal } from "@/lib/types";
 import {
-  JOURNAL_MOODS,
   attachJournalMood,
+  collectJournalTags,
+  normalizeJournalTag,
   type JournalMood,
 } from "../product/journal-mood";
 import {
@@ -114,6 +115,8 @@ export const JournalView = memo(function JournalView({
   onLoadOlder,
   tz,
   now,
+  requestedEntryId,
+  onConsumeRequestedEntry,
   onOpenSearch,
   onOpenSettings,
   onReflect,
@@ -128,6 +131,8 @@ export const JournalView = memo(function JournalView({
   onLoadOlder?: () => Promise<void>;
   tz: string;
   now?: Date;
+  requestedEntryId?: string | null;
+  onConsumeRequestedEntry?: () => void;
   onOpenSearch?: () => void;
   onOpenSettings: () => void;
   onReflect: (value: string) => void;
@@ -138,23 +143,38 @@ export const JournalView = memo(function JournalView({
   onJournalUpdated?: (entry: Journal) => void;
   onJournalDeleted?: (id: string) => void;
 }) {
+  const [journalTitle, setJournalTitle] = useState("");
   const [journalDraft, setJournalDraft] = useState("");
   const [journalMood, setJournalMood] = useState<JournalMood | null>(null);
+  const [addingTag, setAddingTag] = useState(false);
+  const [customTagInput, setCustomTagInput] = useState("");
   const [journalBusy, setJournalBusy] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
 
+  const effectiveActiveEntryId = activeEntryId ?? requestedEntryId ?? null;
+  const closeReader = () => {
+    setActiveEntryId(null);
+    if (requestedEntryId) onConsumeRequestedEntry?.();
+  };
+
+  const availableTags = useMemo(
+    () => collectJournalTags(journal, journalMood),
+    [journal, journalMood],
+  );
+
   const activeEntry = useMemo(
-    () => (activeEntryId ? journal.find((e) => e.id === activeEntryId) ?? null : null),
-    [journal, activeEntryId],
+    () => (effectiveActiveEntryId ? journal.find((e) => e.id === effectiveActiveEntryId) ?? null : null),
+    [journal, effectiveActiveEntryId],
   );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     window.__daydeskCloseJournalReader = () => {
-      if (activeEntryId) {
+      if (effectiveActiveEntryId) {
         setActiveEntryId(null);
+        if (requestedEntryId) onConsumeRequestedEntry?.();
         return true;
       }
       return false;
@@ -162,7 +182,7 @@ export const JournalView = memo(function JournalView({
     return () => {
       delete window.__daydeskCloseJournalReader;
     };
-  }, [activeEntryId]);
+  }, [effectiveActiveEntryId, requestedEntryId, onConsumeRequestedEntry]);
 
   const todayIso = dayKey(now ?? new Date(), tz);
   const yesterdayIso = shiftDay(todayIso, -1);
@@ -218,15 +238,24 @@ export const JournalView = memo(function JournalView({
 
   async function saveJournal(e: FormEvent) {
     e.preventDefault();
-    const trimmed = journalDraft.trim();
-    if (!trimmed || journalBusy) return;
+    const titleTrimmed = journalTitle.trim();
+    const bodyTrimmed = journalDraft.trim();
+    const combined =
+      titleTrimmed && bodyTrimmed
+        ? `${titleTrimmed}
+${bodyTrimmed}`
+        : titleTrimmed || bodyTrimmed;
+    if (!combined || journalBusy) return;
     setJournalBusy(true);
     try {
-      const payload = attachJournalMood(trimmed, journalMood);
+      const payload = attachJournalMood(combined, journalMood);
       const created = await api<CreatedJournalResponse>("journal", "POST", { body: payload });
       const completeEntry = resolveCreatedJournalEntry(created, payload);
+      setJournalTitle("");
       setJournalDraft("");
       setJournalMood(null);
+      setAddingTag(false);
+      setCustomTagInput("");
       if (completeEntry && onJournalCreated) {
         onJournalCreated(completeEntry);
         toast.success("Thought saved");
@@ -240,7 +269,14 @@ export const JournalView = memo(function JournalView({
     }
   }
 
-  const canSave = journalDraft.trim().length > 0 && !journalBusy;
+  function commitCustomTag() {
+    const clean = normalizeJournalTag(customTagInput);
+    if (clean) setJournalMood(clean);
+    setCustomTagInput("");
+    setAddingTag(false);
+  }
+
+  const canSave = (journalTitle.trim().length > 0 || journalDraft.trim().length > 0) && !journalBusy;
   const openEntry = (id: string, target: HTMLElement) => {
     captureMorphOrigin(target);
     haptic("light");
@@ -281,6 +317,15 @@ export const JournalView = memo(function JournalView({
 
       <form className="jn-composer" onSubmit={saveJournal}>
         <div className="jn-composer-body">
+          <input
+            type="text"
+            className="jn-title-input"
+            aria-label="Journal title"
+            placeholder="Title (optional)"
+            value={journalTitle}
+            maxLength={140}
+            onChange={(e) => setJournalTitle(e.target.value)}
+          />
           <textarea
             ref={composerRef}
             className="jn-input"
@@ -288,11 +333,11 @@ export const JournalView = memo(function JournalView({
             placeholder="What’s taking up space in your head?"
             value={journalDraft}
             onChange={(e) => setJournalDraft(e.target.value)}
-            maxLength={12000 - (journalMood ? attachJournalMood("x", journalMood).length - 1 : 0)}
+            maxLength={12000 - (journalMood ? attachJournalMood("x", journalMood).length - 1 : 0) - (journalTitle ? journalTitle.length + 1 : 0)}
             rows={3}
           />
           <div className="jn-tag-row" role="group" aria-label="Mood or context tag">
-            {JOURNAL_MOODS.map((mood) => {
+            {availableTags.map((mood) => {
               const active = journalMood === mood;
               return (
                 <button
@@ -307,6 +352,36 @@ export const JournalView = memo(function JournalView({
                 </button>
               );
             })}
+            {addingTag ? (
+              <input
+                type="text"
+                className="jn-tag-inline-input"
+                aria-label="Custom tag name"
+                placeholder="New tag…"
+                maxLength={28}
+                autoFocus
+                value={customTagInput}
+                onChange={(e) => setCustomTagInput(e.target.value)}
+                onBlur={commitCustomTag}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitCustomTag();
+                  } else if (e.key === "Escape") {
+                    setCustomTagInput("");
+                    setAddingTag(false);
+                  }
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                className="jn-tag-pill jn-tag-add-btn"
+                onClick={() => setAddingTag(true)}
+              >
+                + Tag
+              </button>
+            )}
           </div>
         </div>
         <div className="jn-composer-footer">
@@ -389,7 +464,8 @@ export const JournalView = memo(function JournalView({
         <JournalReaderOverlay
           entry={activeEntry}
           tz={tz}
-          onClose={() => setActiveEntryId(null)}
+          availableTags={availableTags}
+          onClose={closeReader}
           onSaved={onSaved}
           onReflect={onReflect}
           onExtractActions={onExtractActions}

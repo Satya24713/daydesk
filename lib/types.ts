@@ -27,6 +27,7 @@ export type Profile = {
   role: string;
   context: string;
   goals: string;
+  profile_md: string;
   timezone: string;
   onboarded: number;
 };
@@ -53,7 +54,10 @@ export type Action = {
     | "metric_entry_delete"
     | "memory"
     | "memory_update"
-    | "memory_delete";
+    | "memory_delete"
+    | "automation"
+    | "automation_update"
+    | "automation_delete";
   id?: string;
   done?: boolean;
   metric_type?: Metric["type"];
@@ -72,9 +76,13 @@ export type Action = {
   end_at?: string | null;
   filename?: string;
   content?: string;
-  mode?: "replace" | "append" | "patch";
+  mode?: "replace" | "append" | "patch" | "append_section";
   old_string?: string;
   new_string?: string;
+  old_text?: string;
+  new_text?: string;
+  section?: string;
+  profile_md?: string;
   title?: string;
   notes?: string;
   tag?: string;
@@ -88,6 +96,14 @@ export type Action = {
   context?: string;
   goals?: string;
   timezone?: string;
+  enabled?: boolean;
+  time_hhmm?: string;
+  days?: string[];
+  prompt?: string;
+  include_tasks?: boolean;
+  include_trackers?: boolean;
+  include_journal?: boolean;
+  memory_ids?: string[];
 };
 export type Message = {
   id: string;

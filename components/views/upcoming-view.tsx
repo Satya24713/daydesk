@@ -5,8 +5,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  lazy,
-  Suspense,
 } from "react";
 import {
   CalendarDays,
@@ -27,11 +25,7 @@ import { SwipeableTaskRow } from "../ui/swipeable-task-row";
 import { Empty } from "../product/primitives";
 import type { TagColorStyle } from "./view-types";
 
-const UpcomingCalendar = lazy(() =>
-  import("../product/upcoming-calendar").then((m) => ({
-    default: m.UpcomingCalendar,
-  })),
-);
+import { UpcomingCalendar } from "../product/upcoming-calendar";
 
 function UpcomingTagFilter({
   tag,
@@ -246,12 +240,13 @@ export const UpcomingView = memo(function UpcomingView({
 }) {
   const [upCalOpen, setUpCalOpen] = useState(false);
   const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
+  const scrollListRef = useRef<HTMLDivElement | null>(null);
 
   const calendarTasks = useMemo(
     () => (tag ? tasks.filter((task) => task.tag === tag) : tasks),
     [tasks, tag],
   );
-  const sortLabel = sort === "due" ? "By date" : sort === "priority" ? "By priority" : "Newest";
+  const sortLabel = sort === "due" ? "Date" : sort === "priority" ? "Priority" : "Newest";
   const calendarTitle = calendarDate
     ? new Date(`${calendarDate}T12:00:00Z`).toLocaleDateString("en-US", {
         month: "short",
@@ -259,6 +254,7 @@ export const UpcomingView = memo(function UpcomingView({
         timeZone: "UTC",
       })
     : new Intl.DateTimeFormat("en-US", { timeZone: tz, month: "short", year: "numeric" }).format(now);
+  const isPastCalendarDate = Boolean(calendarDate && calendarDate < today);
   const emptyHeading = tag
     ? "No matching tasks"
     : calendarDate
@@ -268,7 +264,7 @@ export const UpcomingView = memo(function UpcomingView({
   return (
     <section id="upcomingView" key="upcoming" className="view-enter">
       <div className="up-shell up-shell--locked">
-        <div className="up-scroll-list">
+        <div className="up-scroll-list" ref={scrollListRef}>
           <div className="up-fixed-top">
             {recovery && (
               <p className="form-error" role="status" style={{ marginBottom: "14px" }}>
@@ -329,7 +325,17 @@ export const UpcomingView = memo(function UpcomingView({
                       title={calendarTitle}
                       aria-expanded={upCalOpen}
                       onClick={() => {
-                        setUpCalOpen((v) => !v);
+                        const scrollEl = scrollListRef.current;
+                        const isScrolledDown = Boolean(scrollEl && scrollEl.scrollTop > 24);
+                        if (upCalOpen && isScrolledDown) {
+                          scrollEl?.scrollTo({ top: 0, behavior: "smooth" });
+                        } else {
+                          const nextOpen = !upCalOpen;
+                          setUpCalOpen(nextOpen);
+                          if (nextOpen) {
+                            scrollEl?.scrollTo({ top: 0, behavior: "smooth" });
+                          }
+                        }
                         setUpTagMenuOpen(false);
                       }}
                     >
@@ -367,7 +373,8 @@ export const UpcomingView = memo(function UpcomingView({
                 onClick={onCycleSort}
               >
                 <SlidersHorizontal size={13} />
-                <span>{sortLabel}</span>
+                <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>Order:</span>
+                <strong>{sortLabel}</strong>
               </button>
             </div>
           </div>
@@ -375,19 +382,17 @@ export const UpcomingView = memo(function UpcomingView({
           <div className="up-scroll-content">
             {upCalOpen && horizon !== "unscheduled" && (
               <div className="up-calendar-card" style={{ marginBottom: "14px" }}>
-                <Suspense fallback={null}>
-                  <UpcomingCalendar
-                    tasks={calendarTasks}
-                    timezone={tz}
-                    today={today}
-                    selected={calendarDate}
-                    onSelect={(d) => {
-                      onSetCalendarDate(d);
-                      setUpTagMenuOpen(false);
-                    }}
-                    onLoadArchive={onLoadArchive}
-                  />
-                </Suspense>
+                <UpcomingCalendar
+                  tasks={calendarTasks}
+                  timezone={tz}
+                  today={today}
+                  selected={calendarDate}
+                  onSelect={(d) => {
+                    onSetCalendarDate(d);
+                    setUpTagMenuOpen(false);
+                  }}
+                  onLoadArchive={onLoadArchive}
+                />
               </div>
             )}
 
@@ -445,7 +450,7 @@ export const UpcomingView = memo(function UpcomingView({
                       >
                         Clear filter
                       </button>
-                    ) : (
+                    ) : isPastCalendarDate ? undefined : (
                       <button
                         type="button"
                         className="empty-action-btn"
@@ -462,7 +467,9 @@ export const UpcomingView = memo(function UpcomingView({
                 >
                   {tag
                     ? "Try another search or clear your filter."
-                    : "Pick another date or capture a new task right here."}
+                    : isPastCalendarDate
+                      ? "Pick today or a future date to add a task."
+                      : "Pick another date or capture a new task right here."}
                 </Empty>
               )}
             </div>

@@ -173,6 +173,7 @@ final class AssistantValidation {
                 type = "journal_delete";
                 break;
             case "update_profile":
+            case "profile_update":
                 type = "profile";
                 break;
             case "create_metric":
@@ -214,6 +215,18 @@ final class AssistantValidation {
             case "remove_memory":
                 type = "memory_delete";
                 break;
+            case "create_automation":
+            case "add_automation":
+                type = "automation";
+                break;
+            case "update_automation":
+            case "edit_automation":
+                type = "automation_update";
+                break;
+            case "delete_automation":
+            case "remove_automation":
+                type = "automation_delete";
+                break;
             default:
                 break;
         }
@@ -241,7 +254,7 @@ final class AssistantValidation {
             int limit = raw.length();
             JSONArray normalized = new JSONArray();
             for (int i = 0; i < limit; i++) {
-                if (!(raw.get(i) instanceof JSONObject)) throw new Exception("Each action must be an object");
+                if (!(raw.get(i) instanceof JSONObject)) throw new Exception("actions[" + i + "] must be a JSON object");
                 JSONObject action = new JSONObject(raw.getJSONObject(i).toString());
                 unwrapAndAliasAction(action);
                 string(action, "type", 40, true, true);
@@ -263,7 +276,7 @@ final class AssistantValidation {
                         validateProfileAction(action);
                         break;
                     case "metric": case "metric_update":
-                        validateMetricAction(action, update);
+                        validateMetricAction(action, update, i);
                         break;
                     case "metric_entry": case "metric_entry_update":
                         validateEntryAction(action, update, i, normalized, timezone);
@@ -271,14 +284,20 @@ final class AssistantValidation {
                     case "memory": case "memory_update":
                         validateMemoryAction(action, update);
                         break;
-                    case "task_delete": case "journal_delete": case "metric_delete": case "metric_entry_delete": case "memory_delete":
+                    case "automation": case "automation_update":
+                        validateAutomationAction(action, update, i);
+                        break;
+                    case "task_delete": case "journal_delete": case "metric_delete": case "metric_entry_delete": case "memory_delete": case "automation_delete":
                         keys(action, "type", "id");
                         break;
                     default:
-                        throw new Exception("Unsupported action");
+                        throw new Exception("actions[" + i + "]: Unsupported action type '" + type
+                                + "'. Valid types: task, task_update, task_delete, journal, journal_update, journal_delete, "
+                                + "profile, metric, metric_update, metric_delete, metric_entry, metric_entry_update, "
+                                + "metric_entry_delete, memory, memory_update, memory_delete, automation, automation_update, automation_delete");
                 }
                 if ((update && action.length() == 2) || ("profile".equals(type) && action.length() == 1)) {
-                    throw new Exception("An update needs changed fields");
+                    throw new Exception("actions[" + i + "] (" + type + ") needs at least one changed field");
                 }
                 normalized.put(action);
             }
@@ -328,7 +347,8 @@ final class AssistantValidation {
     }
 
     private static void validateProfileAction(JSONObject action) throws Exception {
-        keys(action, "type", "name", "role", "context", "goals", "timezone");
+        keys(action, "type", "name", "role", "context", "goals", "timezone",
+                "mode", "old_text", "new_text", "section", "content", "profile_md");
         string(action, "name", 100, false, true);
         optionalText(action, "role", 100);
         optionalText(action, "context", 1000);
@@ -337,11 +357,77 @@ final class AssistantValidation {
             string(action, "timezone", 100, true, true);
             timezone(action.getString("timezone"));
         }
+        String mode = "";
+        if (action.has("mode") && !action.isNull("mode")) {
+            string(action, "mode", 20, true, true);
+            mode = action.getString("mode");
+            if (!"patch".equals(mode) && !"append_section".equals(mode) && !"replace".equals(mode)) {
+                throw new Exception("profile mode must be 'patch', 'append_section', or 'replace'");
+            }
+        }
+        if ("patch".equals(mode)) {
+            if (action.has("section") || action.has("content") || action.has("profile_md")) {
+                throw new Exception("profile patch cannot be combined with section, content, or profile_md");
+            }
+            if (!action.has("old_text") || action.isNull("old_text") || !(action.get("old_text") instanceof String)) {
+                throw new Exception("profile patch requires old_text");
+            }
+            String oldText = action.getString("old_text");
+            if (oldText.trim().isEmpty() || oldText.length() > DatabaseHelper.PROFILE_MD_MAX_CHARS) {
+                throw new Exception("profile patch old_text must be between 1 and " + DatabaseHelper.PROFILE_MD_MAX_CHARS + " characters");
+            }
+            if (!action.has("new_text") || action.isNull("new_text") || !(action.get("new_text") instanceof String)) {
+                throw new Exception("profile patch requires new_text");
+            }
+            String newText = action.getString("new_text");
+            if (newText.length() > DatabaseHelper.PROFILE_MD_MAX_CHARS) {
+                throw new Exception("profile patch new_text must be " + DatabaseHelper.PROFILE_MD_MAX_CHARS + " characters or fewer");
+            }
+        } else if ("append_section".equals(mode)) {
+            if (action.has("old_text") || action.has("new_text") || action.has("profile_md")) {
+                throw new Exception("profile append_section cannot be combined with old_text, new_text, or profile_md");
+            }
+            string(action, "section", 120, true, true);
+            if (!action.has("content") || action.isNull("content") || !(action.get("content") instanceof String)) {
+                throw new Exception("profile append_section requires content");
+            }
+            String content = action.getString("content");
+            if (content.trim().isEmpty() || content.length() > 1500) {
+                throw new Exception("profile append_section content must be between 1 and 1500 characters");
+            }
+        } else if ("replace".equals(mode)) {
+            if (action.has("old_text") || action.has("new_text") || action.has("section") || action.has("content")) {
+                throw new Exception("profile replace cannot be combined with patch or append_section fields");
+            }
+            if (!action.has("profile_md") || action.isNull("profile_md") || !(action.get("profile_md") instanceof String)) {
+                throw new Exception("profile replace requires profile_md");
+            }
+            String profileMd = action.getString("profile_md");
+            if (profileMd.length() > DatabaseHelper.PROFILE_MD_MAX_CHARS) {
+                throw new Exception("profile_md must be " + DatabaseHelper.PROFILE_MD_MAX_CHARS + " characters or fewer");
+            }
+        } else {
+            if (action.has("old_text") || action.has("new_text")) {
+                throw new Exception("Set mode: 'patch' when using old_text and new_text");
+            }
+            if (action.has("section") || action.has("content")) {
+                throw new Exception("Set mode: 'append_section' when using section and content");
+            }
+            if (action.has("profile_md")) {
+                if (action.isNull("profile_md") || !(action.get("profile_md") instanceof String)) {
+                    throw new Exception("profile_md must be a string");
+                }
+                if (action.getString("profile_md").length() > DatabaseHelper.PROFILE_MD_MAX_CHARS) {
+                    throw new Exception("profile_md must be " + DatabaseHelper.PROFILE_MD_MAX_CHARS + " characters or fewer");
+                }
+            }
+        }
     }
 
-    private static void validateMetricAction(JSONObject action, boolean update) throws Exception {
+    private static void validateMetricAction(JSONObject action, boolean update, int index) throws Exception {
         keys(action, "type", "id", "title", "metric_type", "unit", "goal", "frequency", "aggregation", "category", "tags", "notes", "icon", "pinned");
         if (!update) action.remove("id");
+        coerceTagsString(action, index);
         string(action, "title", 240, !update, true);
         choice(action, "metric_type", "quantity|duration|count|score|event|yes_no|time_interval", update ? null : "quantity");
         choice(action, "frequency", "daily|weekly|monthly", update ? null : "daily");
@@ -353,42 +439,60 @@ final class AssistantValidation {
         optionalText(action, "icon", 32);
         coerceBoolean(action, "pinned");
         if (action.has("pinned") && action.isNull("pinned")) action.remove("pinned");
-        if (action.has("pinned") && !(action.opt("pinned") instanceof Boolean)) throw new Exception("pinned must be boolean");
-        if (action.has("goal") && !action.isNull("goal") && number(action, "goal") <= 0) throw new Exception("goal must be positive");
+        if (action.has("pinned") && !(action.opt("pinned") instanceof Boolean)) {
+            throw new Exception("actions[" + index + "].pinned must be a boolean (true or false)");
+        }
+        if (action.has("goal") && !action.isNull("goal") && number(action, "goal") <= 0) {
+            throw new Exception("actions[" + index + "].goal must be a positive number");
+        }
         if ("time_interval".equals(action.optString("metric_type")) && (!update || action.has("unit"))) {
             String unit = action.optString("unit", "").trim().toLowerCase(java.util.Locale.US);
             if (!unit.matches("m|min|mins|minute|minutes|h|hr|hrs|hour|hours|s|sec|secs|second|seconds")) {
-                throw new Exception("Invalid interval unit");
+                throw new Exception("actions[" + index + "].unit ('" + unit
+                        + "') is invalid for metric_type 'time_interval'. Use a time unit such as 'hours', 'minutes', or 'seconds'.");
             }
         }
     }
 
     private static void validateEntryAction(JSONObject action, boolean update, int index, JSONArray normalized, String timezone) throws Exception {
-        aliasDate(action, "recorded_at", "recorded_at_local");
-        aliasDate(action, "end_at", "end_at_local");
+        aliasDate(action, "recorded_at", "recorded_at_local", "start_at", "start_time", "started_at");
+        aliasDate(action, "end_at", "end_at_local", "end_time", "ended_at");
         keys(action, "type", "id", "metric_id", "metric_ref", "value", "recorded_at", "end_at", "notes", "tags");
         if (!update) action.remove("id");
         if (action.isNull("metric_id")) action.remove("metric_id");
         if (action.isNull("metric_ref")) action.remove("metric_ref");
+        coerceTagsString(action, index);
         string(action, "metric_id", 100, false, true);
+        int resolvedMetricRef = -1;
         if (action.has("metric_ref")) {
             double refIndex = number(action, "metric_ref");
             if (update || action.has("metric_id") || refIndex != Math.floor(refIndex) || refIndex < 0 || refIndex >= index
                 || !"metric".equals(normalized.getJSONObject((int) refIndex).getString("type"))) {
-                throw new Exception("Invalid metric reference");
+                throw new Exception("actions[" + index + "].metric_ref must be a 0-based integer index pointing to an earlier 'metric' action in the same actions array (and cannot be combined with 'metric_id').");
             }
+            resolvedMetricRef = (int) refIndex;
         } else if (!update && !action.has("metric_id")) {
-            throw new Exception("An entry needs a tracker");
+            throw new Exception("actions[" + index + "] (metric_entry) requires either 'metric_id' (existing tracker ID) or 'metric_ref' (0-based index of an earlier 'metric' action in the same actions array).");
         }
         date(action, "recorded_at", !update, false, timezone);
         date(action, "end_at", false, true, timezone);
-        if (!update && (!action.has("value") || action.isNull("value")) && action.has("end_at") && !action.isNull("end_at")) {
+        boolean valueOmitted = !action.has("value") || action.isNull("value");
+        boolean hasEndAt = action.has("end_at") && !action.isNull("end_at");
+        if (!update && valueOmitted && hasEndAt) {
+            if (resolvedMetricRef >= 0) {
+                String refMetricType = normalized.getJSONObject(resolvedMetricRef).optString("metric_type", "quantity");
+                if (!"time_interval".equals(refMetricType)) {
+                    throw new Exception("actions[" + index + "] omits 'value' with 'end_at', which only auto-calculates for metric_type 'time_interval' (actions[" + resolvedMetricRef + "] has metric_type '" + refMetricType + "'). Set actions[" + resolvedMetricRef + "].metric_type to 'time_interval' with unit 'hours' or 'minutes', or provide a numeric 'value'.");
+                }
+            }
             action.put("value", 0);
         }
         if (!update || action.has("value")) number(action, "value");
-        if (action.has("recorded_at") && !action.isNull("end_at") && action.has("end_at")
+        if (action.has("recorded_at") && hasEndAt
             && action.getString("end_at").compareTo(action.getString("recorded_at")) <= 0) {
-            throw new Exception("Invalid interval end");
+            throw new Exception("actions[" + index + "].end_at (" + action.getString("end_at")
+                    + ") must be strictly after recorded_at (" + action.getString("recorded_at")
+                    + "). For time_interval entries, recorded_at is the interval START time (not the current clock time), and end_at is the interval END time (use the next calendar date for overnight intervals).");
         }
         optionalText(action, "notes", 5000);
         optionalText(action, "tags", 500);
@@ -441,6 +545,99 @@ final class AssistantValidation {
             string(action, "content", 20000, false, true);
             action.remove("old_string");
             action.remove("new_string");
+        }
+    }
+
+
+    private static void coerceTagsString(JSONObject action, int index) throws Exception {
+        if (!action.has("tags") || action.isNull("tags")) return;
+        Object raw = action.opt("tags");
+        if (raw instanceof JSONArray) {
+            JSONArray arr = (JSONArray) raw;
+            StringBuilder sb = new StringBuilder();
+            for (int j = 0; j < arr.length(); j++) {
+                Object item = arr.opt(j);
+                if (!(item instanceof String)) {
+                    throw new Exception("actions[" + index + "].tags must be a comma-separated string (e.g. \"sleep, health\")");
+                }
+                String trimmed = ((String) item).trim();
+                if (!trimmed.isEmpty()) {
+                    if (sb.length() > 0) sb.append(", ");
+                    sb.append(trimmed);
+                }
+            }
+            action.put("tags", sb.toString());
+        } else if (!(raw instanceof String)) {
+            throw new Exception("actions[" + index + "].tags must be a comma-separated string (e.g. \"sleep, health\")");
+        }
+    }
+
+    private static void validateAutomationAction(JSONObject action, boolean update, int index) throws Exception {
+        keys(action, "type", "id", "name", "enabled", "time_hhmm", "days", "prompt",
+                "include_tasks", "include_trackers", "include_journal", "memory_ids");
+        if (!update) action.remove("id");
+        string(action, "name", 120, !update, true);
+        if (action.has("time_hhmm") || !update) {
+            string(action, "time_hhmm", 10, !update, true);
+            String hhmm = action.optString("time_hhmm", "").trim();
+            if (!hhmm.matches("^([01]\\d|2[0-3]):[0-5]\\d$")) {
+                throw new Exception("actions[" + index + "].time_hhmm ('" + hhmm + "') must be a valid 24-hour time in HH:MM format (e.g. \"08:00\" or \"20:30\").");
+            }
+            action.put("time_hhmm", hhmm);
+        }
+        string(action, "prompt", 4000, !update, true);
+        for (String boolField : new String[]{"enabled", "include_tasks", "include_trackers", "include_journal"}) {
+            coerceBoolean(action, boolField);
+            if (action.has(boolField) && action.isNull(boolField)) action.remove(boolField);
+            if (action.has(boolField) && !(action.opt(boolField) instanceof Boolean)) {
+                throw new Exception("actions[" + index + "]." + boolField + " must be a boolean (true or false).");
+            }
+        }
+        if (action.has("days")) {
+            if (action.isNull("days")) {
+                action.remove("days");
+            } else if (!(action.opt("days") instanceof JSONArray)) {
+                throw new Exception("actions[" + index + "].days must be an array of weekday codes ([\"mon\",\"tue\",\"wed\",\"thu\",\"fri\",\"sat\",\"sun\"]).");
+            } else {
+                JSONArray rawDays = action.getJSONArray("days");
+                JSONArray normalizedDays = new JSONArray();
+                Set<String> seen = new HashSet<>();
+                Set<String> validDays = new HashSet<>(Arrays.asList("mon", "tue", "wed", "thu", "fri", "sat", "sun"));
+                for (int j = 0; j < rawDays.length(); j++) {
+                    Object d = rawDays.opt(j);
+                    if (!(d instanceof String)) {
+                        throw new Exception("actions[" + index + "].days[" + j + "] must be one of mon, tue, wed, thu, fri, sat, sun.");
+                    }
+                    String norm = ((String) d).trim().toLowerCase(java.util.Locale.US);
+                    if (norm.length() > 3) norm = norm.substring(0, 3);
+                    if (!validDays.contains(norm)) {
+                        throw new Exception("actions[" + index + "].days[" + j + "] ('" + d + "') must be one of mon, tue, wed, thu, fri, sat, sun.");
+                    }
+                    if (seen.add(norm)) normalizedDays.put(norm);
+                }
+                if (normalizedDays.length() == 0) {
+                    throw new Exception("actions[" + index + "].days must contain at least one weekday (mon..sun).");
+                }
+                action.put("days", normalizedDays);
+            }
+        }
+        if (action.has("memory_ids")) {
+            if (action.isNull("memory_ids")) {
+                action.remove("memory_ids");
+            } else if (!(action.opt("memory_ids") instanceof JSONArray)) {
+                throw new Exception("actions[" + index + "].memory_ids must be an array of memory ID strings.");
+            } else {
+                JSONArray rawMemIds = action.getJSONArray("memory_ids");
+                JSONArray cleanMemIds = new JSONArray();
+                for (int j = 0; j < rawMemIds.length(); j++) {
+                    Object m = rawMemIds.opt(j);
+                    if (!(m instanceof String) || ((String) m).trim().isEmpty()) {
+                        throw new Exception("actions[" + index + "].memory_ids[" + j + "] must be a non-empty memory ID string.");
+                    }
+                    cleanMemIds.put(((String) m).trim());
+                }
+                action.put("memory_ids", cleanMemIds);
+            }
         }
     }
 

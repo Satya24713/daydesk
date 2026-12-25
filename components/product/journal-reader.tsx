@@ -14,6 +14,7 @@ import {
   JOURNAL_MOODS,
   JournalMarkdown,
   attachJournalMood,
+  normalizeJournalTag,
   parseJournalMood,
   type JournalMood,
 } from "./journal-mood";
@@ -185,6 +186,7 @@ function JournalReaderFooter({
 export function JournalReaderOverlay({
   entry,
   tz,
+  availableTags,
   onClose,
   onSaved,
   onReflect,
@@ -194,6 +196,7 @@ export function JournalReaderOverlay({
 }: {
   entry: Journal;
   tz: string;
+  availableTags?: string[];
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
   onReflect: (value: string) => void;
@@ -202,12 +205,25 @@ export function JournalReaderOverlay({
   onJournalDeleted?: (id: string) => void;
 }) {
   const parsed = useMemo(() => splitJournalEntry(entry.body), [entry.body]);
+  const initialTitle = parsed.content ? parsed.title : "";
+  const initialBody = parsed.rest;
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(parsed.content);
+  const [draftTitle, setDraftTitle] = useState(initialTitle);
+  const [draft, setDraft] = useState(initialBody);
   const [draftMood, setDraftMood] = useState<JournalMood | null>(parsed.mood);
+  const [addingTag, setAddingTag] = useState(false);
+  const [customTagInput, setCustomTagInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const tagOptions = useMemo(() => {
+    const base = availableTags && availableTags.length > 0 ? availableTags : [...JOURNAL_MOODS];
+    if (draftMood && !base.some((t) => t.toLowerCase() === draftMood.toLowerCase())) {
+      return [...base, draftMood];
+    }
+    return base;
+  }, [availableTags, draftMood]);
 
   const editingRef = useRef(editing);
   const lastEntryIdRef = useRef(entry.id);
@@ -220,26 +236,42 @@ export function JournalReaderOverlay({
     const switchedEntry = lastEntryIdRef.current !== entry.id;
     lastEntryIdRef.current = entry.id;
     if (!switchedEntry && editingRef.current) return;
-    setDraft(parsed.content);
+    setDraftTitle(initialTitle);
+    setDraft(initialBody);
     setDraftMood(parsed.mood);
+    setAddingTag(false);
+    setCustomTagInput("");
     setConfirmDelete(false);
     setError("");
-  }, [entry.id, parsed.content, parsed.mood]);
+  }, [entry.id, initialTitle, initialBody, parsed.mood]);
 
   const cancelEdit = () => {
     setEditing(false);
-    setDraft(parsed.content);
+    setDraftTitle(initialTitle);
+    setDraft(initialBody);
     setDraftMood(parsed.mood);
+    setAddingTag(false);
+    setCustomTagInput("");
     setError("");
   };
+
+  function commitCustomTag() {
+    const clean = normalizeJournalTag(customTagInput);
+    if (clean) setDraftMood(clean);
+    setCustomTagInput("");
+    setAddingTag(false);
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || busy) return;
       if (editing) {
         setEditing(false);
-        setDraft(parsed.content);
+        setDraftTitle(initialTitle);
+        setDraft(initialBody);
         setDraftMood(parsed.mood);
+        setAddingTag(false);
+        setCustomTagInput("");
         setError("");
       } else {
         onClose();
@@ -247,18 +279,24 @@ export function JournalReaderOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, editing, onClose, parsed.content, parsed.mood]);
+  }, [busy, editing, onClose, initialTitle, initialBody, parsed.mood]);
 
   async function saveChanges() {
-    const trimmed = draft.trim();
-    if (!trimmed) {
+    const titleTrimmed = draftTitle.trim();
+    const bodyTrimmed = draft.trim();
+    const combined =
+      titleTrimmed && bodyTrimmed
+        ? `${titleTrimmed}
+${bodyTrimmed}`
+        : titleTrimmed || bodyTrimmed;
+    if (!combined) {
       setError("Write a thought before saving.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const nextBody = attachJournalMood(trimmed, draftMood);
+      const nextBody = attachJournalMood(combined, draftMood);
       await api(`journal/${entry.id}`, "PATCH", {
         body: nextBody,
         ...(entry.summary !== undefined ? { summary: entry.summary } : {}),
@@ -292,7 +330,8 @@ export function JournalReaderOverlay({
     }
   }
 
-  const wordCount = draft.trim() ? draft.trim().split(/\s+/).length : 0;
+  const combinedForCount = `${draftTitle} ${draft}`.trim();
+  const wordCount = combinedForCount ? combinedForCount.split(/\s+/).length : 0;
   if (typeof document === "undefined") return null;
 
   return createPortal(
@@ -305,7 +344,7 @@ export function JournalReaderOverlay({
       <JournalReaderHeader
         editing={editing}
         busy={busy}
-        canSave={Boolean(draft.trim())}
+        canSave={Boolean(draftTitle.trim() || draft.trim())}
         onCancel={cancelEdit}
         onSave={() => void saveChanges()}
         onClose={onClose}
@@ -324,7 +363,7 @@ export function JournalReaderOverlay({
               role="group"
               aria-label="Mood or context tag"
             >
-              {JOURNAL_MOODS.map((mood) => {
+              {tagOptions.map((mood) => {
                 const active = draftMood === mood;
                 return (
                   <button
@@ -339,16 +378,58 @@ export function JournalReaderOverlay({
                   </button>
                 );
               })}
+              {addingTag ? (
+                <input
+                  type="text"
+                  className="jn-tag-inline-input"
+                  aria-label="Custom tag name"
+                  placeholder="New tag…"
+                  maxLength={28}
+                  autoFocus
+                  value={customTagInput}
+                  onChange={(e) => setCustomTagInput(e.target.value)}
+                  onBlur={commitCustomTag}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitCustomTag();
+                    } else if (e.key === "Escape") {
+                      setCustomTagInput("");
+                      setAddingTag(false);
+                    }
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="jn-tag-pill jn-tag-add-btn"
+                  onClick={() => setAddingTag(true)}
+                >
+                  + Tag
+                </button>
+              )}
             </div>
             {error && (
               <p className="jn-editor-error" role="alert">
                 {error}
               </p>
             )}
+            <input
+              type="text"
+              className="jn-editor-title-input"
+              aria-label="Journal title"
+              maxLength={140}
+              value={draftTitle}
+              onChange={(e) => {
+                setDraftTitle(e.target.value);
+                if (error) setError("");
+              }}
+              placeholder="Title (optional)"
+            />
             <textarea
               className="jn-editor-textarea"
               aria-label="Journal entry"
-              maxLength={12000 - (draftMood ? attachJournalMood("x", draftMood).length - 1 : 0)}
+              maxLength={12000 - (draftMood ? attachJournalMood("x", draftMood).length - 1 : 0) - (draftTitle ? draftTitle.length + 1 : 0)}
               autoFocus
               value={draft}
               onChange={(e) => {

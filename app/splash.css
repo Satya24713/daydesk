@@ -137,10 +137,10 @@
 }
 
 .daydesk-launch-splash .bw-title {
-  font-family: var(--font-editorial, "Instrument Serif", Georgia, serif);
-  font-size: 46px;
+  font-family: var(--font-editorial, Georgia, "Noto Serif", serif);
+  font-size: 42px;
   font-weight: 400;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: #18181B;
   line-height: 1;
 }

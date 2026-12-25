@@ -1,4 +1,5 @@
 import { actionsArraySchema } from "./validation.ts";
+import { migrateLegacyProfileToMarkdown } from "./profile.ts";
 import {
   AGGREGATIONS,
   METRIC_TYPES,
@@ -265,11 +266,23 @@ export function safeWorkspaceData(value: unknown): AppData {
   ) {
     throw new Error("Could not load your workspace. Please try again.");
   }
+  const legacyRole = str(value.profile.role);
+  const legacyContext = str(value.profile.context);
+  const legacyGoals = str(value.profile.goals);
+  const rawProfileMd =
+    typeof value.profile.profile_md === "string"
+      ? value.profile.profile_md
+      : migrateLegacyProfileToMarkdown({
+          role: legacyRole,
+          context: legacyContext,
+          goals: legacyGoals,
+        });
   const profile: Profile = {
     name: value.profile.name,
-    role: str(value.profile.role),
-    context: str(value.profile.context),
-    goals: str(value.profile.goals),
+    role: legacyRole,
+    context: legacyContext,
+    goals: legacyGoals,
+    profile_md: rawProfileMd,
     timezone: value.profile.timezone,
     onboarded: value.profile.onboarded === true || value.profile.onboarded === 1 ? 1 : 0,
   };

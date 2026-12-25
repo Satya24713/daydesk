@@ -9,9 +9,13 @@ export const JOURNAL_MOODS = [
   "Win",
 ] as const;
 
-export type JournalMood = (typeof JOURNAL_MOODS)[number];
+export type JournalMood = string;
 
-const MOOD_TAG_RE = /^\[(Workout|Study|Idea|Reflection|Win)\]\s*\n?/i;
+const MOOD_TAG_RE = /^\[([^\]\n]{1,28})\]\s*\n?/;
+
+export function normalizeJournalTag(raw: string): string {
+  return raw.replace(/[[\]\r\n]+/g, "").trim().slice(0, 28);
+}
 
 export function parseJournalMood(raw: string): {
   mood: JournalMood | null;
@@ -19,9 +23,11 @@ export function parseJournalMood(raw: string): {
 } {
   const match = raw.match(MOOD_TAG_RE);
   if (!match) return { mood: null, content: raw };
+  const rawTag = normalizeJournalTag(match[1]);
+  if (!rawTag) return { mood: null, content: raw };
   const canonical =
-    JOURNAL_MOODS.find((m) => m.toLowerCase() === match[1].toLowerCase()) ||
-    null;
+    JOURNAL_MOODS.find((m) => m.toLowerCase() === rawTag.toLowerCase()) ||
+    rawTag;
   return {
     mood: canonical,
     content: raw.slice(match[0].length),
@@ -33,11 +39,35 @@ export function attachJournalMood(
   mood: JournalMood | null,
 ): string {
   const trimmed = body.trim();
-  if (!mood) return trimmed;
+  const cleanMood = mood ? normalizeJournalTag(mood) : "";
+  if (!cleanMood) return trimmed;
   if (MOOD_TAG_RE.test(trimmed)) {
-    return trimmed.replace(MOOD_TAG_RE, `[${mood}]\n`);
+    return trimmed.replace(MOOD_TAG_RE, `[${cleanMood}]\n`);
   }
-  return `[${mood}]\n${trimmed}`;
+  return `[${cleanMood}]\n${trimmed}`;
+}
+
+export function collectJournalTags(
+  entries: Array<{ body: string }>,
+  extra?: string | null,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (tag: string | null | undefined) => {
+    const clean = tag ? normalizeJournalTag(tag) : "";
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  };
+  for (const preset of JOURNAL_MOODS) add(preset);
+  for (const entry of entries) {
+    const { mood } = parseJournalMood(entry.body || "");
+    if (mood) add(mood);
+  }
+  add(extra);
+  return out;
 }
 
 function renderInline(text: string): ReactNode[] {

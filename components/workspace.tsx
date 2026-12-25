@@ -34,9 +34,9 @@ import {
   type AttachedFileItem,
 } from "@/lib/attachments";
 import { haptic, initGlobalHaptics } from "@/lib/haptics";
-import { findTrailingEmptyStoppedTurn, StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
+import { findTrailingEmptyStoppedTurn, getThinkingDurationSec, StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
 import { createLatestRequest } from "@/lib/request-order";
-import { dayKey, safeTimeZone } from "@/lib/dates";
+import { dayKey, fromZonedInput, safeTimeZone } from "@/lib/dates";
 import { safeMessages } from "@/lib/assistant-contract";
 import { MAX_IMAGE_BASE64_CHARS, validateEncodedImageAttachment } from "@/lib/validation";
 import type { AppData, Task, Journal, Message } from "@/lib/types";
@@ -120,9 +120,6 @@ const SearchSheet = lazy(() =>
 );
 const TaskEditor = lazy(() =>
   import("./product/task-editor").then((m) => ({ default: m.TaskEditor })),
-);
-const JournalEditor = lazy(() =>
-  import("./product/journal-editor").then((m) => ({ default: m.JournalEditor })),
 );
 
 const VoiceOrbOverlay = lazy(() =>
@@ -425,6 +422,7 @@ export default function Workspace() {
   });
   const [thinkingByMessageId, setThinkingByMessageId] = useState<Record<string, string>>({});
   const [toolEventsByMessageId, setToolEventsByMessageId] = useState<Record<string, ToolActivityEvent[]>>({});
+  const [thinkingDurationByMessageId, setThinkingDurationByMessageId] = useState<Record<string, number>>({});
   const [streamChannel] = useState(() => new StreamChannel());
   const [aiBusy, setAiBusy] = useState(false);
   const [pendingChat, setPendingChat] = useState<Message[]>([]);
@@ -452,8 +450,9 @@ export default function Workspace() {
   const aiCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const catCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const profileInterviewModeRef = useRef(false);
   const sendPromptTextRef = useRef<
-    (rawText: string, options?: { memoryIds?: string[]; isResend?: boolean; isFirstMessage?: boolean }) => Promise<void>
+    (rawText: string, options?: { memoryIds?: string[]; isResend?: boolean; isFirstMessage?: boolean; profileInterview?: boolean }) => Promise<void>
   >(async () => {});
   const followChat = useRef(true);
   const chatScroll = useRef<HTMLDivElement>(null);
@@ -485,7 +484,7 @@ export default function Workspace() {
   const [now, setNow] = useState(new Date());
   const bottom = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
-  const [journalEditing, setJournalEditing] = useState<Journal | null>(null);
+  const [requestedJournalId, setRequestedJournalId] = useState<string | null>(null);
   const [horizon, setHorizon] = useState<Horizon>("all");
   const [horizonDir, setHorizonDir] = useState<"left" | "right">("right");
   const [catPickerClosing, setCatPickerClosing] = useState(false);
@@ -1492,6 +1491,7 @@ export default function Workspace() {
       await api("assistant", "DELETE");
       beginWorkspaceLoad();
       setData((d) => (d ? { ...d, messages: [] } : d));
+      profileInterviewModeRef.current = false;
       setConfirmClear(false);
       setPrompt("");
       setPendingChat([]);
@@ -1502,6 +1502,7 @@ export default function Workspace() {
       setAppliedSnapshots({});
       setThinkingByMessageId({});
       setToolEventsByMessageId({});
+      setThinkingDurationByMessageId({});
       setAttachedMemories([]);
       setAttachedImages((prev) => {
         prev.forEach((img) => {
@@ -1559,10 +1560,7 @@ export default function Workspace() {
         setEditing(undefined);
         return true;
       }
-      if (journalEditing) {
-        setJournalEditing(null);
-        return true;
-      }
+
       if (logMetric) {
         setLogMetric(null);
         return true;
@@ -1576,6 +1574,9 @@ export default function Workspace() {
         return true;
       }
       if (settings) {
+        if (window.__daydeskCloseSettingsStep?.()) {
+          return true;
+        }
         setSettings(false);
         setSettingsInitialTab("memories");
         return true;
@@ -1605,7 +1606,6 @@ export default function Workspace() {
     closeAi,
     closeCatPicker,
     editing,
-    journalEditing,
     logMetric,
     searchOpen,
     settings,
@@ -1674,7 +1674,7 @@ export default function Workspace() {
 
   async function sendPromptText(
     rawText: string,
-    options?: { memoryIds?: string[]; isResend?: boolean; isFirstMessage?: boolean },
+    options?: { memoryIds?: string[]; isResend?: boolean; isFirstMessage?: boolean; profileInterview?: boolean },
   ) {
     const isResend = Boolean(options?.isResend);
     const trimmed = rawText.trim();
@@ -1788,6 +1788,9 @@ export default function Workspace() {
           thinking: thinkingEnabled,
           ...(imagesToSend.length ? { images: imagesToSend } : {}),
           ...(documentsToSend.length ? { documents: documentsToSend } : {}),
+          ...(profileInterviewModeRef.current || options?.profileInterview
+            ? { profile_interview: true }
+            : {}),
           ui_context: buildAssistantUiContext({
             view,
             tag,
@@ -1826,7 +1829,9 @@ export default function Workspace() {
         },
       );
       if (!isCurrent()) return;
-      const finalToolEvents = streamChannel.getSnapshot().toolEvents;
+      const finalSnapshot = streamChannel.getSnapshot();
+      const finalToolEvents = finalSnapshot.toolEvents;
+      const finalThinkingDurationSec = getThinkingDurationSec(finalSnapshot);
       streamChannel.finish();
       const finalThinking = result.thinking || (streamedThinking.trim() ? streamedThinking : undefined);
       if (finalThinking) {
@@ -1834,6 +1839,9 @@ export default function Workspace() {
       }
       if (finalToolEvents.length > 0) {
         setToolEventsByMessageId((prev) => ({ ...prev, [result.id]: finalToolEvents }));
+      }
+      if (finalThinkingDurationSec > 0 && (finalThinking || finalToolEvents.length > 0)) {
+        setThinkingDurationByMessageId((prev) => ({ ...prev, [result.id]: finalThinkingDurationSec }));
       }
       const actions = result.actions || result.proposal || [];
       if (actions.length) {
@@ -2065,6 +2073,15 @@ export default function Workspace() {
           ...(selectedIndices ? { selectedIndices } : {}),
         });
         await syncAppliedLinkedTrackers(applyRes?.linkedTrackers);
+        if (
+          appliedSubset.some(
+            (a) =>
+              a.type === "profile" &&
+              (a.mode === "replace" || (!a.mode && a.profile_md !== undefined)),
+          )
+        ) {
+          profileInterviewModeRef.current = false;
+        }
         if (snapshots.length) {
           setAppliedSnapshots((prev) => {
             const next = { ...prev, [id]: snapshots };
@@ -2104,7 +2121,7 @@ export default function Workspace() {
         openTodayCount={splashOpenTodayCount}
         completedTodayCount={splashDoneTodayCount}
       />
-      <Toaster position="bottom-center" richColors swipeDirections={["right"]} />
+      <Toaster position="bottom-center" richColors swipeDirections={["left", "right", "bottom"]} />
       <Reminders tasks={tasks} onOpen={setEditing} />
       <a href="#main-content" className="skip-link">
         Skip to tasks
@@ -2259,11 +2276,12 @@ export default function Workspace() {
                 }}
                 tz={tz}
                 now={now}
+                requestedEntryId={requestedJournalId}
+                onConsumeRequestedEntry={() => setRequestedJournalId(null)}
                 onOpenSearch={openJournalSearch}
                 onOpenSettings={openSettings}
                 onReflect={startPrompt}
                 onExtractActions={sendPromptImmediately}
-                onEditEntry={setJournalEditing}
                 onSaved={saved}
                 onJournalUpdated={handleJournalUpdated}
                 onJournalDeleted={handleJournalDeleted}
@@ -2347,6 +2365,7 @@ export default function Workspace() {
             thinkingEnabled={thinkingEnabled}
             thinkingByMessageId={thinkingByMessageId}
             toolEventsByMessageId={toolEventsByMessageId}
+            thinkingDurationByMessageId={thinkingDurationByMessageId}
             streamChannel={streamChannel}
             busyIds={busyIds}
             liveMessageIds={liveMessageIds}
@@ -2522,17 +2541,17 @@ export default function Workspace() {
           <div className="mobile-nav-notch">
             <svg
               width="116"
-              height="42"
-              viewBox="0 0 116 42"
+              height="48"
+              viewBox="0 0 116 48"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
             >
               <path
-                d="M0 0.5H15.24A10 10 0 0 1 25.18 9.45A33 33 0 0 0 90.82 9.45A10 10 0 0 1 100.76 0.5H116V42H0V0.5Z"
+                d="M0 0.5H15A10 10 0 0 1 25 10.62A33 33 0 0 0 91 10.62A10 10 0 0 1 101 0.5H116V48H0V0.5Z"
                 fill="rgba(255, 255, 255, 0.97)"
               />
               <path
-                d="M0 0.5H15.24A10 10 0 0 1 25.18 9.45A33 33 0 0 0 90.82 9.45A10 10 0 0 1 100.76 0.5H116"
+                d="M0 0.5H15A10 10 0 0 1 25 10.62A33 33 0 0 0 91 10.62A10 10 0 0 1 101 0.5H116"
                 stroke="var(--border-subtle)"
                 strokeWidth="1"
               />
@@ -2590,7 +2609,7 @@ export default function Workspace() {
               tags={tags}
               metrics={metrics}
               timezone={tz}
-              defaultDate={view === "today" ? new Date().toISOString() : ""}
+              defaultDate={view === "today" ? new Date().toISOString() : view === "upcoming" && calendarDate && calendarDate >= today ? fromZonedInput(`${calendarDate}T09:00`, tz) || "" : ""}
               onClose={() => setEditing(undefined)}
               onSaved={saved}
             />
@@ -2616,7 +2635,7 @@ export default function Workspace() {
               onSelectTask={(t) => setEditing(t)}
               onSelectNote={(note) => {
                 setView("journal");
-                setJournalEditing(note);
+                setRequestedJournalId(note.id);
               }}
               onSelectTag={(selectedTag) => {
                 setTag(selectedTag);
@@ -2656,20 +2675,6 @@ export default function Workspace() {
           </PanelErrorBoundary>
         );
       })()}
-      {journalEditing && (
-        <PanelErrorBoundary panelName="Journal Editor">
-          <Suspense fallback={null}>
-            <JournalEditor
-              key={journalEditing.id}
-              entry={journalEditing}
-              onClose={() => setJournalEditing(null)}
-              onSaved={saved}
-              onJournalUpdated={handleJournalUpdated}
-              onJournalDeleted={handleJournalDeleted}
-            />
-          </Suspense>
-        </PanelErrorBoundary>
-      )}
       {settings && data && (
         <PanelErrorBoundary panelName="Settings">
           <Suspense fallback={null}>
@@ -2684,6 +2689,17 @@ export default function Workspace() {
                 setSettingsInitialTab("memories");
               }}
               onOpenTour={() => setTourOpen(true)}
+              onBuildProfileWithAI={() => {
+                setSettings(false);
+                setSettingsInitialTab("memories");
+                profileInterviewModeRef.current = true;
+                setAiClosing(false);
+                setAiOpen(true);
+                void sendPromptTextRef.current(
+                  "Help me build my Profile.md with a quick interview.",
+                  { profileInterview: true },
+                );
+              }}
               onSaved={saved}
               onChange={load}
             />

@@ -1,5 +1,4 @@
 "use client";
-import { AiOrbLogo } from "../ui/ai-orb-logo";
 
 import {
   memo,
@@ -50,10 +49,12 @@ import {
 import { dayKey, formatDue, safeTimeZone } from "@/lib/dates";
 import { staggerStyle } from "@/lib/motion";
 import type { AiModelOption, ChatImagePayload } from "@/lib/client";
-import { isToolActivityPillExpandable, smoothRevealIndex, type StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
+import { smoothRevealIndex, type StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
 import {
   buildActionSnapshots,
+  deriveIntervalValue,
   groupAppliedSnapshots,
+  sanitizeReceiptDetail,
   type AppliedActionSnapshot,
 } from "@/lib/action-snapshots";
 import { hasUnbackedMutationClaim } from "@/lib/assistant-contract";
@@ -196,12 +197,22 @@ function primaryCtaLabel(actions: Action[], selectedCount: number, total: number
     if (selectedCount === 2 && total === 2) return "Apply both";
     return selectedCount < total ? `Apply ${selectedCount} of ${total}` : `Apply ${total}`;
   }
-  const type = actions[0].type;
+  const first = actions[0];
+  const type = first.type;
   if (type === "task") return "Add task";
-  if (type === "task_update") return actions[0].due_at !== undefined ? "Reschedule" : "Update";
+  if (type === "task_update") return first.due_at !== undefined ? "Reschedule" : "Update";
   if (type === "journal") return "Save entry";
   if (type === "metric_entry") return "Log entry";
-  if (type.endsWith("_update") || type === "profile") return "Update";
+  if (type === "profile") {
+    if (first.mode === "replace" || (!first.mode && first.profile_md !== undefined)) {
+      return "Save to Profile";
+    }
+    if (first.mode === "patch" || first.mode === "append_section") {
+      return "Apply";
+    }
+    return "Update";
+  }
+  if (type.endsWith("_update")) return "Update";
   return "Apply";
 }
 
@@ -338,75 +349,89 @@ function formatReceiptMetricValue(
 function MetricEntryReceiptRow({
   item,
   action,
+  actions,
   data,
   tz,
 }: {
   item: AppliedActionSnapshot;
   action: Action;
+  actions: Action[];
   data: AppData | null;
   tz: string;
 }) {
   const liveMetric = data?.metrics.find((m) => m.id === action.metric_id);
-  const unit = liveMetric?.unit || action.unit || "";
+  const refMetric = resolveReferencedMetric(action, actions);
+  const unit = liveMetric?.unit || action.unit || refMetric?.unit || "";
+  const metricType = liveMetric?.type || refMetric?.metric_type;
   const rawTs = action.end_at || action.recorded_at;
   const loggedDateObj = rawTs ? new Date(rawTs) : null;
   const loggedDate =
     loggedDateObj && Number.isFinite(loggedDateObj.getTime())
       ? formatShortDate(loggedDateObj, tz)
       : item.timestampText || "";
+  const derivedVal =
+    (metricType === "time_interval" || Boolean(action.end_at)) &&
+    (action.value === undefined || action.value === 0)
+      ? deriveIntervalValue(action.recorded_at, action.end_at, unit)
+      : undefined;
+  const effectiveVal = derivedVal ?? action.value;
   const valueLabel = formatReceiptMetricValue(
-    action.value,
-    liveMetric?.type === "yes_no",
+    effectiveVal,
+    metricType === "yes_no",
     unit,
     item.valueText,
   );
-  const meta =
-    [loggedDate, valueLabel].filter(Boolean).join(" · ") ||
-    item.detailText ||
-    "";
+  const sub = [loggedDate, sanitizeReceiptDetail(valueLabel, item.detailText)]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <div className="receipt" aria-label="Applied tracker log">
-      <div className="receipt-main">
-        <span className="receipt-dot">
-          <Check size={11.5} strokeWidth={2.7} aria-hidden="true" />
+    <div className="receipt-row" aria-label="Applied tracker log">
+      <span className="receipt-dot">
+        <Check size={11} strokeWidth={2.7} aria-hidden="true" />
+      </span>
+      <div className="receipt-body">
+        <span className="receipt-title">
+          {item.verb || "Logged"} <strong>{item.title}</strong>
         </span>
-        <div className="receipt-text">
-          <span>
-            <strong>{item.title}</strong>
-          </span>
-          {meta && <span className="receipt-meta tabular">{meta}</span>}
-        </div>
+        {sub && <span className="receipt-sub tabular">{sub}</span>}
       </div>
+      {valueLabel && <span className="receipt-value tabular">{valueLabel}</span>}
     </div>
   );
 }
 
 function GenericReceiptRow({ item }: { item: AppliedActionSnapshot }) {
-  const meta = [item.valueText, item.timestampText, item.detailText]
-    .filter(Boolean)
-    .join(" · ");
+  const cleanDetail = sanitizeReceiptDetail(item.valueText, item.detailText);
+  const rightValue = item.valueText || (!cleanDetail ? item.timestampText : undefined);
+  const subParts = item.valueText
+    ? [item.timestampText, cleanDetail]
+    : cleanDetail
+      ? [item.timestampText, cleanDetail]
+      : [];
+  const sub = subParts.filter(Boolean).join(" · ");
   const isStruck = item.isDelete || item.verb === "Completed";
   return (
     <div
-      className="receipt"
+      className="receipt-row"
       aria-label={item.isDelete ? "Deleted item" : "Applied change"}
     >
       <span className={`receipt-dot ${item.isDelete ? "is-deleted" : ""}`}>
         {item.isDelete ? (
-          <Trash2 size={11} strokeWidth={2} aria-hidden="true" />
+          <Trash2 size={10.5} strokeWidth={2} aria-hidden="true" />
         ) : (
-          <Check size={11.5} strokeWidth={2.7} aria-hidden="true" />
+          <Check size={11} strokeWidth={2.7} aria-hidden="true" />
         )}
       </span>
-      <div className="receipt-text">
-        <span>
+      <div className="receipt-body">
+        <span className="receipt-title">
           {item.verb}{" "}
           <strong className={isStruck ? "is-strike" : undefined}>
             {item.title}
           </strong>
         </span>
-        {meta && <span className="receipt-meta tabular">{meta}</span>}
+        {sub && <span className="receipt-sub tabular">{sub}</span>}
       </div>
+      {rightValue && <span className="receipt-value tabular">{rightValue}</span>}
     </div>
   );
 }
@@ -431,7 +456,7 @@ const AppliedReceiptList = memo(function AppliedReceiptList({
   );
 
   return (
-    <div className="receipt-stack">
+    <div className="receipt-card">
       {grouped.map((entry) => {
         if (entry.kind === "group") {
           return (
@@ -450,6 +475,7 @@ const AppliedReceiptList = memo(function AppliedReceiptList({
               key={entry.key}
               item={entry.item}
               action={entry.action}
+              actions={actions}
               data={data}
               tz={tz}
             />
@@ -898,18 +924,25 @@ function MetricEntryProposalRow({
     (m) => m.id === (a.metric_id || existingEntry?.metric_id),
   );
   const unit = a.unit || refMetric?.unit || metric?.unit || "";
-  const rawVal = a.value ?? existingEntry?.value;
-  const isYesNo = (metric?.type ?? refMetric?.metric_type) === "yes_no";
-  const valueLabel =
-    rawVal === undefined
-      ? ""
-      : isYesNo
-        ? rawVal
-          ? "Yes"
-          : "No"
-        : `${rawVal}${unit ? ` ${unit}` : ""}`;
   const startIso = a.recorded_at ?? existingEntry?.recorded_at;
   const endIso = a.end_at ?? existingEntry?.end_at;
+  const metricType = metric?.type ?? refMetric?.metric_type;
+  const rawVal = a.value ?? existingEntry?.value;
+  const derivedVal =
+    (metricType === "time_interval" || Boolean(endIso)) &&
+    (rawVal === undefined || rawVal === 0)
+      ? deriveIntervalValue(startIso, endIso, unit)
+      : undefined;
+  const effectiveVal = derivedVal ?? rawVal;
+  const isYesNo = metricType === "yes_no";
+  const valueLabel =
+    effectiveVal === undefined
+      ? ""
+      : isYesNo
+        ? effectiveVal
+          ? "Yes"
+          : "No"
+        : `${NUMBER_FMT.format(effectiveVal)}${unit ? ` ${unit}` : ""}`;
   const entryNotes = a.notes ?? existingEntry?.notes;
   const isLinkedChild = typeof a.metric_ref === "number";
   const checkLabel = isDel
@@ -1053,6 +1086,96 @@ function MemoryProposalRow({
   );
 }
 
+
+function ProfileProposalRow({
+  action: a,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+}: ProposalRowBaseProps) {
+  const mode =
+    a.mode ||
+    (a.profile_md !== undefined ? "replace" : undefined);
+  const cleanSection = (a.section || "").replace(/^#{1,6}\s+/, "").trim();
+  const oldPreview = (a.old_text || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  const newPreview = (a.new_text || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean);
+  const appendPreview = (a.content || "")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const modeBadge =
+    mode === "patch"
+      ? "Patch"
+      : mode === "append_section"
+        ? cleanSection
+          ? `+ under ## ${cleanSection}`
+          : "Append"
+        : mode === "replace"
+          ? "Full draft"
+          : null;
+
+  return (
+    <div className={`plain-row ${!checked ? "is-skipped" : ""}`}>
+      <div className="plain-row-head">
+        <div className="plain-row-title-wrap">
+          {showCheck &&
+            renderCheckBtn(checked, "Include Profile.md update", onToggle, isApplying)}
+          <span className="row-title">Profile.md</span>
+        </div>
+        <div className="plain-row-tags">
+          {modeBadge && <span className="mini-tag">{modeBadge}</span>}
+          {a.name && <span className="mini-tag">{a.name}</span>}
+          {a.timezone && <span className="mini-tag is-mono">{a.timezone}</span>}
+        </div>
+      </div>
+
+      {mode === "patch" && (
+        <>
+          {oldPreview && <p className="mem-removed-preview">- {oldPreview}</p>}
+          {newPreview ? (
+            <p className="mem-added-preview">+ {newPreview}</p>
+          ) : (
+            a.old_text && <p className="mem-added-preview">+ (remove matched text)</p>
+          )}
+          {((a.old_text && a.old_text.includes("\n")) ||
+            (a.new_text && a.new_text.includes("\n"))) && (
+            <details className="inline-disclosure">
+              <summary>
+                <ChevronRight size={13} strokeWidth={2.3} aria-hidden="true" />
+                <span>View full diff</span>
+              </summary>
+              <div className="disclosure-panel">
+                {`- ${a.old_text || ""}\n+ ${a.new_text || ""}`}
+              </div>
+            </details>
+          )}
+        </>
+      )}
+
+      {mode === "append_section" && (
+        <>
+          {appendPreview.map((line, idx) => (
+            <p key={idx} className="mem-added-preview">
+              + {line.replace(/^[-*+]\s+/, "")}
+            </p>
+          ))}
+        </>
+      )}
+
+      {mode === "replace" && a.profile_md !== undefined && (
+        <pre className="profile-draft-preview">{a.profile_md}</pre>
+      )}
+    </div>
+  );
+}
+
 function DefaultProposalRow({
   action: a,
   title,
@@ -1167,6 +1290,9 @@ function PendingProposalRow({
   }
   if (a.type === "memory" || a.type === "memory_update") {
     return <MemoryProposalRow {...baseProps} />;
+  }
+  if (a.type === "profile") {
+    return <ProfileProposalRow {...baseProps} />;
   }
   return <DefaultProposalRow {...baseProps} />;
 }
@@ -1758,13 +1884,23 @@ const ChatMessageItem = memo(function ChatMessageItem(props: ChatMessageItemProp
 });
 
 const ChatThreadRow = memo(function ChatThreadRow(
-  props: ChatMessageItemProps & { thinkingText?: string; toolEvents?: ToolActivityEvent[] },
+  props: ChatMessageItemProps & {
+    thinkingText?: string;
+    toolEvents?: ToolActivityEvent[];
+    thinkingDurationSec?: number;
+  },
 ) {
-  const { thinkingText, toolEvents, ...itemProps } = props;
+  const { thinkingText, toolEvents, thinkingDurationSec, ...itemProps } = props;
+  const hasActivity = Boolean(thinkingText) || Boolean(toolEvents && toolEvents.length > 0);
   return (
     <div className="msg-group-wrap">
-      {thinkingText && <ThinkingBlock text={thinkingText} />}
-      {toolEvents && toolEvents.length > 0 && <ToolActivityPills events={toolEvents} />}
+      {hasActivity && (
+        <ThinkingBlock
+          text={thinkingText}
+          toolEvents={toolEvents}
+          durationSec={thinkingDurationSec}
+        />
+      )}
       <ChatMessageItem {...itemProps} />
     </div>
   );
@@ -1799,6 +1935,7 @@ export type ChatDrawerProps = {
   thinkingEnabled: boolean;
   thinkingByMessageId: Record<string, string>;
   toolEventsByMessageId?: Record<string, ToolActivityEvent[]>;
+  thinkingDurationByMessageId?: Record<string, number>;
   streamChannel: StreamChannel;
   busyIds: Set<string>;
   liveMessageIds: Set<string>;
@@ -1847,74 +1984,213 @@ export type ChatDrawerProps = {
 };
 
 const ThinkingBlock = memo(function ThinkingBlock({
-  text,
+  text = "",
+  toolEvents = [],
   streaming = false,
   defaultOpen = false,
+  startedAt = null,
+  endedAt = null,
+  durationSec,
 }: {
-  text: string;
+  text?: string;
+  toolEvents?: ToolActivityEvent[];
   streaming?: boolean;
   defaultOpen?: boolean;
+  startedAt?: number | null;
+  endedAt?: number | null;
+  durationSec?: number;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [elapsedSec, setElapsedSec] = useState(() => {
+    if (durationSec && durationSec > 0) return durationSec;
+    if (startedAt != null) {
+      const end = endedAt ?? Date.now();
+      return Math.max(1, Math.round((end - startedAt) / 1000));
+    }
+    return 0;
+  });
+  const [throttledText, setThrottledText] = useState(text);
+  const startedAtRef = useRef<number | null>(startedAt);
   const userToggledRef = useRef(false);
   const prevStreamingRef = useRef(streaming);
   const bodyRef = useRef<HTMLDivElement | null>(null);
-  const cleanedThought = text
-    ? text
-        .replace(/\\n/g, "\n")
-        .replace(/\b\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}):\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g, "$1")
-    : "";
+
+  const hasText = text.length > 0;
+  const hasTools = toolEvents.length > 0;
+  const activeTool = hasTools
+    ? [...toolEvents].reverse().find((ev) => ev.status === "running")
+    : undefined;
+  const isActive = streaming || Boolean(activeTool);
+  const hasError = toolEvents.some((ev) => ev.status === "error");
+  const isExpandable = hasText || toolEvents.length > 1;
+  const isOpen = isExpandable && open;
+
+  useEffect(() => {
+    const delay = isActive ? 140 : 0;
+    const timer = window.setTimeout(() => setThrottledText(text), delay);
+    return () => window.clearTimeout(timer);
+  }, [text, isActive]);
+
+  const effectiveText = isActive ? throttledText || text : text;
+  const cleanedThought = useMemo(
+    () =>
+      effectiveText
+        ? effectiveText
+            .replace(/\\n/g, "\n")
+            .replace(
+              /\b\d{4}-\d{2}-\d{2}T(\d{2}:\d{2}):\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g,
+              "$1",
+            )
+        : "",
+    [effectiveText],
+  );
   const formattedText = cleanedThought ? (
     <AssistantMarkdown content={cleanedThought} compact />
   ) : null;
 
   useEffect(() => {
-    if (prevStreamingRef.current && !streaming && !userToggledRef.current) {
-      setOpen(false);
+    if (prevStreamingRef.current && !isActive && !userToggledRef.current) {
+      const timer = window.setTimeout(() => setOpen(false), 0);
+      prevStreamingRef.current = isActive;
+      return () => window.clearTimeout(timer);
     }
-    prevStreamingRef.current = streaming;
-  }, [streaming]);
+    prevStreamingRef.current = isActive;
+  }, [isActive]);
 
   useEffect(() => {
-    if (streaming && open && bodyRef.current) {
+    if (startedAt != null) {
+      startedAtRef.current = startedAt;
+    }
+  }, [startedAt]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    if (startedAtRef.current === null) {
+      startedAtRef.current = startedAt ?? Date.now();
+    }
+    const tick = () => {
+      const anchor = startedAt ?? startedAtRef.current;
+      if (anchor !== null) {
+        setElapsedSec(Math.max(1, Math.round((Date.now() - anchor) / 1000)));
+      }
+    };
+    const timer = window.setInterval(tick, 500);
+    return () => window.clearInterval(timer);
+  }, [isActive, startedAt]);
+
+  useEffect(() => {
+    if (isActive && isOpen && bodyRef.current) {
       bodyRef.current.scrollTop = bodyRef.current.scrollHeight;
     }
-  }, [text, streaming, open]);
+  }, [effectiveText, isActive, isOpen]);
 
-  if (!text) return null;
+  if (!hasText && !hasTools) return null;
+
+  const displaySec =
+    durationSec && durationSec > 0
+      ? durationSec
+      : startedAt != null && endedAt != null
+        ? Math.max(1, Math.round((endedAt - startedAt) / 1000))
+        : elapsedSec;
+
+  const primaryLabel = activeTool
+    ? activeTool.label
+    : isActive
+      ? displaySec > 0
+        ? `Thinking… ${displaySec}s`
+        : "Thinking…"
+      : hasText
+        ? displaySec > 0
+          ? `Thought for ${displaySec}s`
+          : "Thought process"
+        : toolEvents.length > 1
+          ? `${toolEvents.length} workspace checks`
+          : toolEvents[0].label;
+
+  const metaText =
+    hasText && hasTools && !activeTool
+      ? `${toolEvents.length} ${toolEvents.length === 1 ? "tool" : "tools"}`
+      : !hasText && !activeTool && toolEvents.length === 1
+        ? toolEvents[0].detail
+        : undefined;
+
   return (
-    <div className={`thinking-card ${open ? "is-open" : ""}`}>
+    <div
+      className={`thinking-card ${isOpen ? "is-open" : ""} ${!hasText && hasError ? "is-error" : ""} ${isExpandable ? "" : "is-static"}`}
+    >
       <button
         type="button"
         className="thinking-toggle"
-        aria-expanded={open}
-        onClick={() => {
-          userToggledRef.current = true;
-          setOpen((v) => !v);
-        }}
+        aria-expanded={isExpandable ? isOpen : undefined}
+        disabled={!isExpandable}
+        onClick={
+          isExpandable
+            ? () => {
+                userToggledRef.current = true;
+                setOpen((v) => !v);
+              }
+            : undefined
+        }
       >
         <span className="thinking-toggle-left">
-          {streaming ? (
+          {isActive ? (
             <span className="thinking-dot" aria-hidden="true" />
+          ) : !hasText && hasError ? (
+            <AlertCircle size={13} strokeWidth={2.2} className="thinking-icon is-error" aria-hidden="true" />
+          ) : !hasText ? (
+            <Check size={13} strokeWidth={2.4} className="thinking-icon is-done" aria-hidden="true" />
           ) : (
-            <Brain size={13} strokeWidth={2} aria-hidden="true" />
+            <Brain size={13} strokeWidth={2} className="thinking-icon" aria-hidden="true" />
           )}
-          <span>{streaming ? "Thinking…" : "Thought process"}</span>
+          <span className="thinking-title">{primaryLabel}</span>
+          {metaText ? (
+            <span className="thinking-meta">
+              {hasText ? "· " : ""}
+              {metaText}
+            </span>
+          ) : null}
         </span>
-        <ChevronRight
-          size={14}
-          strokeWidth={2}
-          className="thinking-chevron"
-          aria-hidden="true"
-        />
+        {isExpandable && (
+          <ChevronRight
+            size={14}
+            strokeWidth={2}
+            className="thinking-chevron"
+            aria-hidden="true"
+          />
+        )}
       </button>
-      <div className="thinking-collapse" aria-hidden={!open}>
-        <div className="thinking-collapse-inner">
-          <div ref={bodyRef} className="thinking-body">
-            {formattedText}
+      {isExpandable && (
+        <div className="thinking-collapse" aria-hidden={!isOpen}>
+          <div className="thinking-collapse-inner">
+            {hasTools && (
+              <div className="thinking-tools">
+                {toolEvents.map((ev) => (
+                  <div key={ev.id} className={`thinking-tool-row is-${ev.status}`}>
+                    <span className="thinking-tool-icon" aria-hidden="true">
+                      {ev.status === "running" ? (
+                        <span className="thinking-dot" />
+                      ) : ev.status === "error" ? (
+                        <AlertCircle size={12} strokeWidth={2.2} />
+                      ) : (
+                        <Check size={12} strokeWidth={2.4} />
+                      )}
+                    </span>
+                    <span className="thinking-tool-label">{ev.label}</span>
+                    {ev.detail ? (
+                      <span className="thinking-tool-detail">{ev.detail}</span>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            )}
+            {hasText && (
+              <div ref={bodyRef} className="thinking-body">
+                <div className="thinking-body-rail">{formattedText}</div>
+              </div>
+            )}
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 });
@@ -1927,12 +2203,12 @@ function FluidStreamingText({
   text: string;
   showCursor: boolean;
 }) {
-  const [shown, setShown] = useState(0);
+  const [shown, setShown] = useState(text.length);
   const targetRef = useRef(text);
-  const shownRef = useRef(0);
+  const shownRef = useRef(text.length);
   const lastFrameRef = useRef(0);
+  const lastCommitRef = useRef(0);
   const rafRef = useRef<number | null>(null);
-  const [prevTailStart, setPrevTailStart] = useState(0);
 
   useEffect(() => {
     targetRef.current = text;
@@ -1942,9 +2218,8 @@ function FluidStreamingText({
         rafRef.current = null;
       }
       shownRef.current = text.length;
-      setShown(text.length);
-      setPrevTailStart(text.length);
-      return;
+      const resetTimer = window.setTimeout(() => setShown(text.length), 0);
+      return () => window.clearTimeout(resetTimer);
     }
     if (rafRef.current !== null) return;
     lastFrameRef.current = performance.now();
@@ -1955,15 +2230,15 @@ function FluidStreamingText({
       const current = shownRef.current;
       if (current < target.length) {
         const next = smoothRevealIndex(current, target.length, dt, target, 100);
-        const wholePrev = Math.floor(current);
         const wholeNext = Math.floor(next);
         shownRef.current = next;
-        if (wholeNext > wholePrev) {
-          setPrevTailStart(Math.max(0, wholePrev));
+        if (wholeNext >= target.length || now - lastCommitRef.current >= 50) {
+          lastCommitRef.current = now;
           setShown(wholeNext);
         }
         rafRef.current = requestAnimationFrame(tick);
       } else {
+        setShown(target.length);
         rafRef.current = null;
       }
     };
@@ -1976,90 +2251,16 @@ function FluidStreamingText({
     };
   }, []);
 
-  const visible = text.slice(0, shown);
-  const stablePart = visible.slice(0, Math.min(prevTailStart, visible.length));
-  const freshPart = visible.slice(Math.min(prevTailStart, visible.length));
+  const visible = text.slice(0, Math.min(shown, text.length));
 
   return (
-    <div className="msg-prose">
-      <p style={{ whiteSpace: "pre-wrap" }}>
-        {stablePart}
-        {freshPart && (
-          <span key={prevTailStart} className="stream-fade-chunk">
-            {freshPart}
-          </span>
-        )}
-        {showCursor && <span className="stream-cursor" aria-hidden="true" />}
-      </p>
+    <div className="prose">
+      <AssistantMarkdown content={visible} streaming={showCursor} />
     </div>
   );
 }
 
 // Isolated subscriber so token updates NEVER re-render Workspace or sibling messages.
-const ToolActivityPills = memo(function ToolActivityPills({
-  events,
-}: {
-  events: { id: string; name: string; label: string; status: "running" | "done" | "error"; detail?: string }[];
-}) {
-  const [expanded, setExpanded] = useState(false);
-  if (events.length === 0) return null;
-  const activeEvent = [...events].reverse().find((ev) => ev.status === "running");
-  const hasMultiple = events.length > 1;
-  const single = events[0];
-  const summaryLabel = activeEvent
-    ? activeEvent.label
-    : hasMultiple
-      ? `${events.length} workspace checks`
-      : single.label;
-  const summaryDetail = !activeEvent && !hasMultiple ? single.detail : undefined;
-  const isExpandable = isToolActivityPillExpandable(events);
-  const isOpen = isExpandable && expanded;
-
-  return (
-    <div className={`tool-activity-group ${isOpen ? "is-open" : ""}`}>
-      <button
-        type="button"
-        className={`tool-activity-pill is-${activeEvent ? "running" : events.some((e) => e.status === "error") ? "error" : "done"}${isExpandable ? "" : " is-static"}`}
-        aria-expanded={isExpandable ? isOpen : undefined}
-        disabled={!isExpandable}
-        onClick={isExpandable ? () => setExpanded((v) => !v) : undefined}
-      >
-        <span className="tool-activity-pill-left">
-          {activeEvent ? (
-            <span className="thinking-dot" aria-hidden="true" />
-          ) : events.some((e) => e.status === "error") ? (
-            <AlertCircle size={12} strokeWidth={2.2} aria-hidden="true" />
-          ) : (
-            <Check size={12} strokeWidth={2.4} aria-hidden="true" />
-          )}
-          <span className="tool-activity-label">{summaryLabel}</span>
-          {summaryDetail ? <span className="tool-activity-detail">{summaryDetail}</span> : null}
-        </span>
-        {isExpandable && (
-          <ChevronRight size={13} strokeWidth={2} className="thinking-chevron" aria-hidden="true" />
-        )}
-      </button>
-      {isOpen && (
-        <div className="tool-activity-list">
-          {events.map((ev) => (
-            <div key={ev.id} className={`tool-activity-row is-${ev.status}`}>
-              {ev.status === "running" ? (
-                <span className="thinking-dot" aria-hidden="true" />
-              ) : ev.status === "error" ? (
-                <AlertCircle size={11} strokeWidth={2.2} aria-hidden="true" />
-              ) : (
-                <Check size={11} strokeWidth={2.4} aria-hidden="true" />
-              )}
-              <span className="tool-activity-label">{ev.label}</span>
-              {ev.detail ? <span className="tool-activity-detail">{ev.detail}</span> : null}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-});
-
 const LiveStreamingMessage = memo(function LiveStreamingMessage({
   channel,
   fallbackLabel,
@@ -2078,12 +2279,18 @@ const LiveStreamingMessage = memo(function LiveStreamingMessage({
   const hasContent = snap.reply.length > 0;
   const hasThinking = snap.thinking.length > 0;
   const hasTools = snap.toolEvents.length > 0;
+  const hasRunningTool = snap.toolEvents.some((ev) => ev.status === "running");
   const retryLabel = snap.retrying
     ? `Retrying (${snap.retrying.attempt}/${snap.retrying.maxAttempts})…`
     : null;
+  // Stay active across multi-round tool calls until final reply tokens begin streaming.
   const isThinkingActive =
-    snap.phase === "thinking" ||
-    (snap.phase === null && hasThinking && !hasContent && !hasTools);
+    !hasContent &&
+    (snap.phase === "thinking" ||
+      snap.phase === "tool_running" ||
+      hasRunningTool ||
+      hasThinking ||
+      hasTools);
 
   if (!hasContent && !hasThinking && !hasTools) {
     return (
@@ -2095,14 +2302,16 @@ const LiveStreamingMessage = memo(function LiveStreamingMessage({
 
   return (
     <div className="msg msg-assistant is-streaming">
-      {hasThinking && (
+      {(hasThinking || hasTools) && (
         <ThinkingBlock
           text={snap.thinking}
+          toolEvents={snap.toolEvents}
           streaming={isThinkingActive}
           defaultOpen={isThinkingActive}
+          startedAt={snap.thinkingStartedAt}
+          endedAt={snap.thinkingEndedAt}
         />
       )}
-      {hasTools && <ToolActivityPills events={snap.toolEvents} />}
       {retryLabel && <AiThinkingIndicator label={retryLabel} />}
       {hasContent ? (
         <FluidStreamingText text={snap.reply} showCursor={true} />
@@ -2439,7 +2648,6 @@ function ChatDrawerHeader({
   selectedModel,
   allModelsSheetOpen,
   allModelsOptions,
-  viewLabel,
   tag,
   calendarDate,
   openCountLabel,
@@ -2468,7 +2676,6 @@ function ChatDrawerHeader({
   selectedModel: string;
   allModelsSheetOpen: boolean;
   allModelsOptions: { value: string; label: string; description?: string }[];
-  viewLabel: string;
   tag: string | null;
   calendarDate: string | null;
   openCountLabel: string;
@@ -2490,11 +2697,9 @@ function ChatDrawerHeader({
   onClose: () => void;
 }) {
   return (
+    <>
     <header className="chat-header">
       <div className="header-identity">
-        <span className="brand-mark" aria-hidden="true">
-          <AiOrbLogo size={34} />
-        </span>
         <div className="header-copy" ref={modelWrapRef}>
           <button
             type="button"
@@ -2534,7 +2739,15 @@ function ChatDrawerHeader({
             options={allModelsOptions}
           />
           <p className="header-context tabular">
-            <strong>{viewLabel}</strong>
+            {openCountLabel}
+            <span className="sep">·</span>
+            {trackerCount} {trackerCount === 1 ? "tracker" : "trackers"}
+            {memoryCount > 0 && (
+              <>
+                <span className="sep">·</span>
+                {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
+              </>
+            )}
             {tag && (
               <>
                 <span className="sep">·</span>#{tag}
@@ -2546,53 +2759,24 @@ function ChatDrawerHeader({
                 {calendarDate}
               </>
             )}
-            <span className="sep">·</span>
-            {openCountLabel}
-            <span className="sep">·</span>
-            {trackerCount} {trackerCount === 1 ? "tracker" : "trackers"}
-            {memoryCount > 0 && (
-              <>
-                <span className="sep">·</span>
-                {memoryCount} {memoryCount === 1 ? "memory" : "memories"}
-              </>
-            )}
           </p>
         </div>
       </div>
 
       <div className="header-actions">
-        {canClear &&
-          (confirmClear ? (
-            <div className="clear-confirm" role="group" aria-label="Confirm clear conversation">
-              <button
-                type="button"
-                className="header-btn is-confirm"
-                disabled={aiBusy || clearingAi}
-                onClick={onClearConfirm}
-              >
-                {clearingAi ? "Clearing…" : "Clear"}
-              </button>
-              <button
-                type="button"
-                className="header-btn"
-                disabled={clearingAi}
-                onClick={onClearCancel}
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              className="header-btn"
-              disabled={aiBusy || clearingAi}
-              aria-label="Clear conversation"
-              onClick={onClearAsk}
-            >
-              <RotateCcw size={13.5} strokeWidth={2} aria-hidden="true" />
-              <span>Clear</span>
-            </button>
-          ))}
+        {canClear && (
+          <button
+            type="button"
+            className={`header-btn ${confirmClear ? "is-confirm" : ""}`}
+            disabled={aiBusy || clearingAi}
+            aria-label="Clear conversation"
+            aria-expanded={confirmClear}
+            onClick={confirmClear ? onClearCancel : onClearAsk}
+          >
+            <RotateCcw size={13.5} strokeWidth={2} aria-hidden="true" />
+            <span>Clear</span>
+          </button>
+        )}
         <button
           type="button"
           className="header-btn is-icon"
@@ -2603,6 +2787,30 @@ function ChatDrawerHeader({
         </button>
       </div>
     </header>
+    {canClear && confirmClear && (
+      <div className="clear-confirm-bar" role="region" aria-label="Confirm clear conversation">
+        <span className="clear-confirm-copy">Clear this conversation?</span>
+        <div className="clear-confirm">
+          <button
+            type="button"
+            className="header-btn"
+            disabled={clearingAi}
+            onClick={onClearCancel}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="header-btn is-confirm"
+            disabled={aiBusy || clearingAi}
+            onClick={onClearConfirm}
+          >
+            {clearingAi ? "Clearing…" : "Clear chat"}
+          </button>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
 
@@ -2621,9 +2829,6 @@ function ChatEmptyState({
 }) {
   return (
     <section className="empty-state" aria-label="Start conversation">
-      <span className="empty-mark" aria-hidden="true">
-        <AiOrbLogo size={44} />
-      </span>
       <h3>Ready for {viewLabel.toLowerCase()}</h3>
       <p>
         First message sends your full current task list with local times,{" "}
@@ -2989,6 +3194,7 @@ export function ChatDrawer({
   thinkingEnabled,
   thinkingByMessageId,
   toolEventsByMessageId,
+  thinkingDurationByMessageId,
   streamChannel,
   busyIds,
   liveMessageIds,
@@ -3253,7 +3459,6 @@ export function ChatDrawer({
           selectedModel={selectedModel}
           allModelsSheetOpen={allModelsSheetOpen}
           allModelsOptions={allModelsOptions}
-          viewLabel={viewLabel}
           tag={tag}
           calendarDate={calendarDate}
           openCountLabel={openCountLabel}
@@ -3291,7 +3496,7 @@ export function ChatDrawer({
           ) : (
             <>
               <div className="session-divider tabular">
-                {sessionDateLabel} · {tz}
+                {sessionDateLabel}
               </div>
               <div className="thread">
                 {threadRows.map(({ message: m, previousUserContent, previousUserId }) => (
@@ -3305,6 +3510,11 @@ export function ChatDrawer({
                     toolEvents={
                       m.role === "assistant"
                         ? toolEventsByMessageId?.[m.id]
+                        : undefined
+                    }
+                    thinkingDurationSec={
+                      m.role === "assistant"
+                        ? thinkingDurationByMessageId?.[m.id]
                         : undefined
                     }
                     message={m}

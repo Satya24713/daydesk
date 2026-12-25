@@ -83,7 +83,7 @@ test("ChatDrawer locks model switcher while streaming, supports Auto/auto/* visi
   assert.match(cdSrc, /className="model-trigger"[\s\S]{0,160}disabled=\{aiBusy\}/);
   assert.match(cdSrc, /lower\.startsWith\("auto\/"\) \|\| lower\.endsWith\("\/auto"\)/);
   assert.match(cdSrc, /toolEventsByMessageId\?\.\[m\.id\]/);
-  assert.match(cdSrc, /\{toolEvents && toolEvents\.length > 0 && <ToolActivityPills events=\{toolEvents\} \/>\}/);
+  assert.match(cdSrc, /<ThinkingBlock[\s\S]{0,120}text=\{thinkingText\}[\s\S]{0,80}toolEvents=\{toolEvents\}/);
 
   const wsSrc = fs.readFileSync(
     path.resolve("components/workspace.tsx"),
@@ -187,7 +187,8 @@ test("Android native P2 durability, foreground service, and custom instructions 
     path.resolve("android/app/src/main/java/dev/satya/secondbrain/DatabaseHelper.java"),
     "utf8",
   );
-  assert.match(dbSrc, /DATABASE_VERSION = 12;/);
+  const dbVersionMatch = dbSrc.match(/DATABASE_VERSION = (\d+);/);
+  assert.ok(dbVersionMatch && Number(dbVersionMatch[1]) >= 12);
   assert.match(dbSrc, /attachments_json/);
   assert.match(dbSrc, /beginStreamingTurn\(/);
   assert.match(dbSrc, /checkpointStreamingMessage\(/);

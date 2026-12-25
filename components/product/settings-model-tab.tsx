@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Check, ChevronDown, ExternalLink, Eye, EyeOff, Sparkles } from "lucide-react";
+import { Check, ChevronDown, Cpu, ExternalLink, Eye, EyeOff, SlidersHorizontal } from "lucide-react";
 import { api, type AiModelOption } from "@/lib/client";
 import { MAX_CUSTOM_INSTRUCTIONS_LEN, validateCustomInstructions } from "@/lib/attachments";
 import type { AppData } from "@/lib/types";
@@ -10,57 +10,98 @@ const OPENAI_BASE_URL_PLACEHOLDER = "https://api.example.com/v1";
 
 type ModelCardId = "gemini" | "openai" | "advanced" | "instructions";
 
-function DisconnectRow({
-  prompt,
+function GoogleProviderIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.24-.93 2.29-1.98 3v2.49h3.2c1.87-1.72 2.95-4.26 2.95-7.28 0-.4-.04-.78-.11-1.13h-.15z" />
+      <path d="M12.17 22c2.68 0 4.93-.89 6.57-2.41l-3.2-2.49c-.89.6-2.02.95-3.37.95-2.59 0-4.78-1.75-5.57-4.1H3.29v2.57A9.93 9.93 0 0 0 12.17 22z" />
+      <path d="M6.6 13.95a5.98 5.98 0 0 1 0-3.9V7.48H3.29a9.95 9.95 0 0 0 0 9.04l3.31-2.57z" />
+      <path d="M12.17 5.95c1.46 0 2.77.5 3.8 1.49l2.85-2.85C17.09 2.98 14.84 2 12.17 2A9.93 9.93 0 0 0 3.29 7.48l3.31 2.57c.79-2.35 2.98-4.1 5.57-4.1z" />
+    </svg>
+  );
+}
+
+function OpenAiProviderIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zm-9.66-4.13a4.47 4.47 0 0 1-.54-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0L4 14.01A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.83-3.39 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.41-.67zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86 6.29 11.7a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.46a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z" />
+    </svg>
+  );
+}
+
+function ProviderFooterActions({
+  connected,
   confirming,
+  confirmPrompt,
   busy,
-  onStart,
-  onCancel,
-  onConfirm,
+  primaryLabel,
+  primaryDisabled,
+  onPrimary,
+  onStartDisconnect,
+  onCancelDisconnect,
+  onConfirmDisconnect,
 }: {
-  prompt: string;
+  connected: boolean;
   confirming: boolean;
+  confirmPrompt: string;
   busy: boolean;
-  onStart: () => void;
-  onCancel: () => void;
-  onConfirm: () => void;
+  primaryLabel: string;
+  primaryDisabled: boolean;
+  onPrimary: () => void;
+  onStartDisconnect: () => void;
+  onCancelDisconnect: () => void;
+  onConfirmDisconnect: () => void;
 }) {
   return (
-    <div className="st-disconnect-row">
-      {!confirming ? (
-        <>
-          <span className="st-key-mask">Key stored on device</span>
-          <button
-            type="button"
-            className="st-btn st-btn-sm st-btn-danger-ghost"
-            disabled={busy}
-            onClick={onStart}
-          >
-            Disconnect
-          </button>
-        </>
-      ) : (
-        <>
-          <span className="st-key-mask">{prompt}</span>
-          <div className="st-confirm-actions">
+    <div className="st-provider-footer">
+      <div className="st-provider-footer-left">
+        {connected ? (
+          !confirming ? (
             <button
               type="button"
-              className="st-btn st-btn-sm st-btn-secondary"
+              className="st-btn st-btn-sm st-btn-danger-ghost"
               disabled={busy}
-              onClick={onCancel}
+              onClick={onStartDisconnect}
             >
-              Cancel
+              Disconnect
             </button>
-            <button
-              type="button"
-              className="st-btn st-btn-sm st-btn-danger"
-              disabled={busy}
-              onClick={onConfirm}
-            >
-              Confirm
-            </button>
-          </div>
-        </>
+          ) : (
+            <>
+              <span className="st-key-mask">{confirmPrompt}</span>
+              <div className="st-confirm-actions">
+                <button
+                  type="button"
+                  className="st-btn st-btn-sm st-btn-secondary"
+                  disabled={busy}
+                  onClick={onCancelDisconnect}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="st-btn st-btn-sm st-btn-danger"
+                  disabled={busy}
+                  onClick={onConfirmDisconnect}
+                >
+                  Confirm
+                </button>
+              </div>
+            </>
+          )
+        ) : (
+          <span className="st-key-mask">Stored locally on device</span>
+        )}
+      </div>
+
+      {!confirming && (
+        <button
+          type="button"
+          className="st-btn st-btn-primary"
+          disabled={primaryDisabled}
+          onClick={onPrimary}
+        >
+          {primaryLabel}
+        </button>
       )}
     </div>
   );
@@ -133,7 +174,7 @@ function GeminiProviderCard({
       >
         <div className="st-gemini-identity">
           <span className="st-gemini-icon" aria-hidden="true">
-            <Sparkles size={18} />
+            <GoogleProviderIcon />
           </span>
           <div>
             <h3 className="st-gemini-title">Gemini</h3>
@@ -184,71 +225,58 @@ function GeminiProviderCard({
             </div>
           </div>
 
-          <div className="st-gemini-actions" style={{ justifyContent: "flex-end" }}>
-            <button
-              type="button"
-              className="st-btn st-btn-primary"
-              disabled={!geminiKey.trim() || !!busy || !keyStorageReady}
-              onClick={connectGemini}
-            >
-              {busy === "gemini" ? "Saving…" : connected ? "Replace key" : "Connect"}
-            </button>
-          </div>
+          <ProviderFooterActions
+            connected={connected}
+            confirming={confirmDisconnect}
+            confirmPrompt="Disconnect Gemini?"
+            busy={!!busy}
+            primaryLabel={busy === "gemini" ? "Saving…" : connected ? "Replace key" : "Connect"}
+            primaryDisabled={!geminiKey.trim() || !!busy || !keyStorageReady}
+            onPrimary={connectGemini}
+            onStartDisconnect={() => setConfirmDisconnect(true)}
+            onCancelDisconnect={() => setConfirmDisconnect(false)}
+            onConfirmDisconnect={disconnectGemini}
+          />
 
-          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--muted)]/60">
+          <p className="st-guide-hint">
+            Need a free Gemini API key?
             <button
               type="button"
-              className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] font-medium text-[var(--foreground)]"
+              className="st-guide-link"
               aria-expanded={guideOpen}
               onClick={() => setGuideOpen((prev) => !prev)}
             >
-              <span>How to get a free Gemini API key</span>
-              <ChevronDown
-                size={14}
-                className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${guideOpen ? "rotate-180" : ""}`}
-                aria-hidden="true"
-              />
+              {guideOpen ? "Hide" : "Learn more"}
             </button>
-            {guideOpen && (
-              <div className="border-t border-[var(--border)] px-3 py-2.5 text-[12px] text-[var(--muted-foreground)]">
-                <ol className="list-decimal space-y-1 pl-4">
-                  <li>Sign in with Google</li>
-                  <li>Click &ldquo;Create API key&rdquo;</li>
-                  <li>Copy &amp; paste above</li>
-                </ol>
-                <div className="mt-2.5 flex flex-wrap gap-3">
-                  <a
-                    href="https://aistudio.google.com/apikey"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
-                  >
-                    Get API Key
-                    <ExternalLink size={12} aria-hidden="true" />
-                  </a>
-                  <a
-                    href="https://aistudio.google.com/docs/api-key"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-medium text-[var(--accent-foreground)] hover:underline"
-                  >
-                    Official Docs
-                    <ExternalLink size={12} aria-hidden="true" />
-                  </a>
-                </div>
+          </p>
+          {guideOpen && (
+            <div className="st-guide-panel">
+              <ol>
+                <li>Sign in with Google</li>
+                <li>Click &ldquo;Create API key&rdquo;</li>
+                <li>Copy &amp; paste above</li>
+              </ol>
+              <div className="st-guide-links">
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="st-external-link"
+                >
+                  Get API Key
+                  <ExternalLink size={12} aria-hidden="true" />
+                </a>
+                <a
+                  href="https://aistudio.google.com/docs/api-key"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="st-external-link"
+                >
+                  Official Docs
+                  <ExternalLink size={12} aria-hidden="true" />
+                </a>
               </div>
-            )}
-          </div>
-
-          {connected && (
-            <DisconnectRow
-              prompt="Disconnect Gemini?"
-              confirming={confirmDisconnect}
-              busy={!!busy}
-              onStart={() => setConfirmDisconnect(true)}
-              onCancel={() => setConfirmDisconnect(false)}
-              onConfirm={disconnectGemini}
-            />
+            </div>
           )}
         </>
       )}
@@ -332,7 +360,7 @@ function OpenAiProviderCard({
       >
         <div className="st-gemini-identity">
           <span className="st-gemini-icon" aria-hidden="true">
-            <Sparkles size={18} />
+            <OpenAiProviderIcon />
           </span>
           <div>
             <h3 className="st-gemini-title">OpenAI-compatible</h3>
@@ -397,56 +425,43 @@ function OpenAiProviderCard({
             </div>
           </div>
 
-          <div className="st-gemini-actions" style={{ justifyContent: "flex-end" }}>
-            <button
-              type="button"
-              className="st-btn st-btn-primary"
-              disabled={!baseUrl.trim() || (!key.trim() && !connected) || !!busy || !keyStorageReady}
-              onClick={connect}
-            >
-              {busy === "key" ? "Saving…" : connected ? "Save & test" : "Connect"}
-            </button>
-          </div>
+          <ProviderFooterActions
+            connected={connected}
+            confirming={confirmDisconnect}
+            confirmPrompt="Disconnect endpoint?"
+            busy={!!busy}
+            primaryLabel={busy === "key" ? "Saving…" : connected ? "Save & test" : "Connect"}
+            primaryDisabled={!baseUrl.trim() || (!key.trim() && !connected) || !!busy || !keyStorageReady}
+            onPrimary={connect}
+            onStartDisconnect={() => setConfirmDisconnect(true)}
+            onCancelDisconnect={() => setConfirmDisconnect(false)}
+            onConfirmDisconnect={disconnect}
+          />
 
-          <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--muted)]/60">
+          <p className="st-guide-hint">
+            How to connect an OpenAI-compatible API?
             <button
               type="button"
-              className="flex w-full items-center justify-between px-3 py-2 text-left text-[12px] font-medium text-[var(--foreground)]"
+              className="st-guide-link"
               aria-expanded={guideOpen}
               onClick={() => setGuideOpen((prev) => !prev)}
             >
-              <span>How to connect an OpenAI-compatible API</span>
-              <ChevronDown
-                size={14}
-                className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${guideOpen ? "rotate-180" : ""}`}
-                aria-hidden="true"
-              />
+              {guideOpen ? "Hide" : "Learn more"}
             </button>
-            {guideOpen && (
-              <div className="border-t border-[var(--border)] px-3 py-2.5 text-[12px] text-[var(--muted-foreground)]">
-                <ol className="list-decimal space-y-1 pl-4">
-                  <li>
-                    Enter your provider&apos;s base URL ending in <code>/v1</code>
-                  </li>
-                  <li>Paste your API key from your provider&apos;s dashboard</li>
-                  <li>
-                    Tap Connect &mdash; Daydesk loads available models automatically from{" "}
-                    <code>/models</code>
-                  </li>
-                </ol>
-              </div>
-            )}
-          </div>
-
-          {connected && (
-            <DisconnectRow
-              prompt="Disconnect endpoint?"
-              confirming={confirmDisconnect}
-              busy={!!busy}
-              onStart={() => setConfirmDisconnect(true)}
-              onCancel={() => setConfirmDisconnect(false)}
-              onConfirm={disconnect}
-            />
+          </p>
+          {guideOpen && (
+            <div className="st-guide-panel">
+              <ol>
+                <li>
+                  Enter your provider&apos;s base URL ending in <code>/v1</code>
+                </li>
+                <li>Paste your API key from your provider&apos;s dashboard</li>
+                <li>
+                  Tap Connect &mdash; Daydesk loads available models automatically from{" "}
+                  <code>/models</code>
+                </li>
+              </ol>
+            </div>
           )}
         </>
       )}
@@ -569,18 +584,18 @@ export function SettingsModelTab({
         >
           <div className="st-gemini-identity">
             <span className="st-gemini-icon" aria-hidden="true">
-              <Sparkles size={18} />
+              <Cpu size={17} />
             </span>
             <div>
-              <h3 className="st-gemini-title">Advanced · AI Model</h3>
-              <p className="st-gemini-sub">Auto (Recommended) or pick a specific model</p>
+              <h3 className="st-gemini-title">Default Model</h3>
+              <p className="st-gemini-sub">Auto (Recommended) or pick a model</p>
             </div>
           </div>
           <div className="st-accordion-right">
             <span
               className={`st-status-pill ${selectedModel !== "auto" ? "connected" : "disconnected"}`}
             >
-              {selectedModel !== "auto" ? "Configured" : "Off"}
+              {selectedModel !== "auto" ? "Custom" : "Auto"}
             </span>
             <ChevronDown
               size={16}
@@ -609,18 +624,21 @@ export function SettingsModelTab({
         )}
       </div>
 
-      <div className="st-card">
+      <div className="st-gemini-card">
         <button
           type="button"
           className="st-accordion-head"
           aria-expanded={expandedModelCard.instructions}
           onClick={() => toggleModelCard("instructions")}
         >
-          <div>
-            <h3 className="st-card-title">Custom Instructions</h3>
-            <p className="st-card-desc">
-              Standing tone, focus areas, or formatting preferences for Daydesk AI.
-            </p>
+          <div className="st-gemini-identity">
+            <span className="st-gemini-icon" aria-hidden="true">
+              <SlidersHorizontal size={17} />
+            </span>
+            <div>
+              <h3 className="st-gemini-title">Custom Instructions</h3>
+              <p className="st-gemini-sub">Tone, focus, and reply style</p>
+            </div>
           </div>
           <div className="st-accordion-right">
             <span
@@ -647,13 +665,13 @@ export function SettingsModelTab({
               className="st-textarea"
               rows={4}
               maxLength={MAX_CUSTOM_INSTRUCTIONS_LEN}
-              placeholder="e.g. Keep replies concise in 3 bullets max. Prioritize deep work before noon. Always flag overdue tasks first."
+              placeholder="e.g. Keep replies concise in 3 bullets max. Prioritize deep work before noon."
               value={currentInstructions}
               onChange={(e) => setDraftInstructions(e.target.value)}
             />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 8 }}>
               <span className="st-card-desc" style={{ margin: 0 }}>
-                Safety rules and action schemas always take precedence.
+                Applies to new replies
               </span>
               <button
                 type="button"
@@ -708,16 +726,7 @@ export function SettingsModelTab({
         </p>
       )}
 
-      <div className="st-info-box">
-        Gentle reminders appear while this app is open. Your dated tasks stay in Today and Upcoming
-        when you return.
-      </div>
 
-      <p className="st-version-footer">
-        {typeof window !== "undefined" && window.AndroidBridge
-          ? "Daydesk for Android · Offline Ready"
-          : "Daydesk · Local Preview"}
-      </p>
     </div>
   );
 }

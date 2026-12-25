@@ -2,10 +2,12 @@
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-set "MODE=release"
+set "MODE=both"
 set "SKIP_AUDIT=0"
 for %%A in (%*) do (
   if /I "%%~A"=="--debug" set "MODE=debug"
+  if /I "%%~A"=="--release" set "MODE=release"
+  if /I "%%~A"=="--both" set "MODE=both"
   if /I "%%~A"=="--no-audit" set "SKIP_AUDIT=1"
 )
 
@@ -38,29 +40,43 @@ echo [2/4] Building SPA...
 call npm run build:spa
 if errorlevel 1 goto :fail
 
+set "RELEASE_APK=android\app\build\outputs\apk\release\app-release.apk"
+set "RELEASE_PKG=dev.satya.secondbrain"
+set "DEBUG_APK=android\app\build\outputs\apk\debug\app-debug.apk"
+set "DEBUG_PKG=dev.satya.secondbrain.debug"
+
 if /I "%MODE%"=="debug" (
-  set "TASK=:app:assembleDebug"
-  set "APK=android\app\build\outputs\apk\debug\app-debug.apk"
-  set "PKG=dev.satya.secondbrain.debug"
+  set "TASKS=:app:assembleDebug"
+  set "AUDIT_PKG=%DEBUG_PKG%"
+) else if /I "%MODE%"=="release" (
+  set "TASKS=:app:assembleRelease"
+  set "AUDIT_PKG=%RELEASE_PKG%"
 ) else (
-  set "TASK=:app:assembleRelease"
-  set "APK=android\app\build\outputs\apk\release\app-release.apk"
-  set "PKG=dev.satya.secondbrain"
+  set "TASKS=:app:assembleRelease :app:assembleDebug"
+  set "AUDIT_PKG=%RELEASE_PKG%"
 )
 
-echo [3/4] Building %MODE% APK...
+echo [3/4] Building %MODE% APK^(s^)...
 pushd android
-call "%GRADLE_BIN%" %TASK%
+call "%GRADLE_BIN%" %TASKS%
 set "ERR=%ERRORLEVEL%"
 popd
 if not "%ERR%"=="0" goto :fail
 
-echo [4/4] Installing %APK% on connected device...
-adb install -r "%APK%"
-if errorlevel 1 goto :fail
+echo [4/4] Installing APK^(s^) on connected device...
+if /I not "%MODE%"=="debug" (
+  echo   Installing signed release APK ^(%RELEASE_PKG%^)...
+  adb install -r "%RELEASE_APK%"
+  if errorlevel 1 goto :fail
+)
+if /I not "%MODE%"=="release" (
+  echo   Installing debug APK ^(%DEBUG_PKG%^)...
+  adb install -r "%DEBUG_APK%"
+  if errorlevel 1 goto :fail
+)
 
-echo Launching %PKG%...
-adb shell monkey -p %PKG% -c android.intent.category.LAUNCHER 1 >nul 2>&1
+echo Launching %AUDIT_PKG%...
+adb shell monkey -p %AUDIT_PKG% -c android.intent.category.LAUNCHER 1 >nul 2>&1
 
 
 
@@ -69,12 +85,16 @@ if "%SKIP_AUDIT%"=="0" (
     echo.
     echo [5/5] Running perf audit and comparing with previous build...
     timeout /t 2 /nobreak >nul
-    python "%~dp0scripts\perf_audit.py" --pkg %PKG%
+    python "%~dp0scripts\perf_audit.py" --pkg %AUDIT_PKG%
   )
 )
 
 echo.
-echo [OK] Done! Updated app installed, launched, and audited.
+if /I "%MODE%"=="both" (
+  echo [OK] Done! Both signed release and debug APKs installed, %AUDIT_PKG% launched and audited.
+) else (
+  echo [OK] Done! Updated app installed, launched, and audited.
+)
 pause
 exit /b 0
 

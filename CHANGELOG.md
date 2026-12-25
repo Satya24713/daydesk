@@ -5,6 +5,26 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-12-25
+
+**Adds Markdown `Profile.md` with AI interview setup (SQLite schema v13), cross-workspace AI tools (`workspace_search`, `workspace_recap`, `automations_list`), automation proposal actions, self-correcting tool validation, and a multi-round UI polish pass across Settings, Journal, Upcoming, Chat, Voice, and Navigation.**
+
+### Added
+- **Markdown `Profile.md` & Build with AI (SQLite v13):** Store a 2,000-character structured `Profile.md` in `users.profile_md` (separate from Memories) with zero-loss migration of legacy `role`/`context`/`goals` into the 4-section starter template (`lib/profile.ts`), `Empty`/`Minimal`/`Ready` classification, `Profile.md` backup ZIP export/restore, `profile_interview` chat flow, and `profile` action modes (`patch`, `append_section`, `replace`).
+- **Expanded native AI tools & validation (`NativeToolValidation`):** Replace `journal_search` with cross-workspace `workspace_search` (`all`/`task`/`journal`/`memory`), add `workspace_recap` and `automations_list`, raise `MAX_NATIVE_TOOL_ROUNDS` from 4 to 5, and validate tool arguments with self-correcting error hints and retry examples (covered by `NativeToolValidationTest`).
+- **AI automation proposal actions:** Support `automation`, `automation_update`, and `automation_delete` actions in `AssistantValidation`, `DatabaseHelper`, `lib/validation.ts`, `lib/types.ts`, and `lib/action-snapshots.ts` with alias normalization (`create_automation`, `update_automation`, `delete_automation`).
+- **Persistent AI thinking timer & clear confirmation:** Track `thinkingStartedAt` and `getThinkingDurationSec` in `lib/stream-channel.ts`, render live streaming Markdown with `ToolActivityPills` inside `ThinkingBlock`, and add an inline `clear-confirm-bar` in `chat-drawer.tsx`.
+- **Journal titles, custom tags & tests:** Add `jn-title-input` and `+ Tag` custom tag management (`collectJournalTags`, `normalizeJournalTag`) in `journal-view.tsx` and `journal-reader.tsx`, plus `tests/profile-md.test.mjs`, `tests/ui-polish-regressions.test.mjs`, and new `action-snapshots` coverage in `tests/ui-fixes.test.mjs`.
+
+### Changed
+- **Settings architecture & Model tab:** Reorganize Settings into grouped `SETTINGS_SECTIONS` with `st-page-overlay` subpages and `window.__daydeskCloseSettingsStep` back-button support, switch timezone selection to `SheetSelect` (with `India (IST)` label), and replace styled info boxes with neutral provider icon/footer cards (`GoogleProviderIcon`, `OpenAiProviderIcon`, `ProviderFooterActions`) and `Default Model` heading.
+- **Navigation, Upcoming, Voice & Splash polish:** Use a concentric bottom-nav notch SVG (`viewBox="0 0 116 48"`), enable left/right/bottom swipe-to-dismiss on toasts, route Search note clicks directly to the full-screen `JournalView` reader, make the Voice Done button compact icon-only, add past-date prefill guard / `Order:` label / jump-to-top scrolling in `upcoming-view.tsx`, and simplify the launch splash greeting.
+- **Memory & Automations cards:** Derive memory filenames automatically via `deriveMemoryFilename` with a dedicated `st-mem-editor-footer`, stack notification preference cards (`auto-notif-stack`) with paused styling, and refine typography tokens and empty-state/journal tag row CSS (`app/tokens.css`, `app/globals.css`, `app/journal.css`, `app/task-workspace.css`, `app/chat.css`, `app/splash.css`, `app/motion.css`).
+- **Build & deploy script (`deploy.bat`):** Default `MODE` to `both` with `--release` and `--both` flags to build and install both signed release and debug APKs while launching and auditing the target package.
+
+### Fixed
+- **Action snapshot receipts (`lib/action-snapshots.ts`):** Avoid duplicate unit labels on metric goals via `sanitizeReceiptDetail` and derive `time_interval` durations from `recorded_at`/`end_at` via `deriveIntervalValue` (handling minutes, seconds, hours, and invalid ranges).
+
 ## [2.9.0] - 2026-12-24
 
 **Adds native AI tool calling with live activity pills, document/PDF chat attachments, custom instructions, foreground-service streaming durability with crash recovery, memory pinning/incremental edits, and retry/context-budget hardening (SQLite schema v10–v12).**

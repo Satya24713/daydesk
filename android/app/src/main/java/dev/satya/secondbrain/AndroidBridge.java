@@ -814,6 +814,9 @@ public class AndroidBridge {
         contextObj.put("timezone", resolvedZone);
         JSONObject uiContext = sanitizeUiContext(body.optJSONObject("ui_context"));
         if (uiContext != null) contextObj.put("ui_context", uiContext);
+        if (body.optBoolean("profile_interview", false)) {
+            contextObj.put("profile_interview", true);
+        }
 
         if ("/t".equalsIgnoreCase(message)) {
             return handleTimeSlashCommand(message, contextObj, resolvedZone, sentAt, listener, expectedGen, expectedAssistantGen);
@@ -2586,7 +2589,7 @@ public class AndroidBridge {
         "## ACTION SCHEMAS\n" +
         "- TASKS (task / task_update): title, notes, tag, kind ('task'|'event'), priority ('normal'|'high'|'low'), due_at (local timestamp or null), metric_id (optional existing tracker id from tracker_summaries when task relates to a tracker like Study, DSA, Workout, Sleep, Water, Reading; omit if none). task_update also supports done (boolean) and metric_id (tracker id or '' to unlink). Check task_buckets first to avoid duplicates.\n" +
         "- JOURNAL (journal / journal_update): body (preserve raw user writing verbatim), summary (concise reflection; on journal_update omitting summary preserves the existing summary, pass '' only to clear it).\n" +
-        "- PROFILE (profile): name, role, context, goals, timezone.\n" +
+        "- PROFILE (profile): Update structured fields (name, timezone) or Profile.md (max 2,000 chars, strictly separate from Memories) using mode:'patch' (old_text, new_text exact swap), mode:'append_section' (section heading like 'Current Focus & Goals', content bullet), or mode:'replace' (full profile_md, used at the end of a Build with AI profile interview). Routing rule: identity/routine/goals/preferences -> Profile.md; project notes/syllabi/specs/logs -> Memories (*.md); daily reflections/events -> Journal.\n" +
         "- TRACKERS (metric / metric_update): title, metric_type ('quantity'|'duration'|'count'|'score'|'event'|'yes_no'|'time_interval'), unit, goal (positive number or null), frequency ('daily'|'weekly'|'monthly'), aggregation ('sum'|'average'|'count'|'latest'|'max'|'streak'|'percentage'), category, tags, notes, icon (optional Lucide kebab-case ID e.g. 'droplets','scale','dumbbell','book-open','brain','code-2','calculator','moon','smile','sprout','coffee','flame','footprints','target', or single emoji, max 32 chars), pinned (boolean). Use tracker_summaries (today_value, week_value, today_goal_met, week_goal_met, week_elapsed_target, entry_count_total, last_entry_local) instead of guessing sums. Sensible defaults: Water=quantity/ml/sum/droplets/pinned:true, Weight=quantity/kg/latest/scale, Study=duration/min/sum/brain, Questions=count/problems/sum/calculator, Sleep=time_interval/hours/sum/moon/pinned:true, Mood=score/pts/average/smile, Habits=yes_no/percentage/sprout.\n" +
         "- METRIC ENTRIES (metric_entry / metric_entry_update): metric_id (or metric_ref: zero-based index of an earlier metric creation in the same plan), value (finite number; optional for time_interval when end_at is provided because duration is derived automatically), recorded_at (local timestamp), end_at (optional local timestamp; required for time_interval and must be after recorded_at), notes, tags. yes_no uses 1 or 0; count/event uses nonnegative whole numbers; duration >= 0.\n" +
         "- MEMORIES (memory / memory_update): filename (ends .md), title, summary (max 500), content (Markdown, max 20,000), pinned (optional boolean; pinned memories and active_memory.md are always injected in <active_memory_context>). On memory_update, optional mode is 'replace' (default), 'append' (appends content), or 'patch' (replaces unique old_string with new_string). Prefer mode='patch' or 'append' for targeted edits after reading the memory.\n\n" +
@@ -2598,10 +2601,10 @@ public class AndroidBridge {
         "Recall turn: {\"reply\":\"\",\"actions\":[],\"recall\":[\"mem-123\"]}\n" +
         "Proposal turn: {\"reply\":\"Ready to add your DSA session for tomorrow at 7:00 PM and log 7.5 hours of sleep.\",\"actions\":[{\"type\":\"task\",\"title\":\"DSA practice\",\"due_at\":\"2026-12-25T19:00\",\"priority\":\"normal\"},{\"type\":\"metric_entry\",\"metric_id\":\"m-sleep\",\"recorded_at\":\"2026-12-23T23:30\",\"end_at\":\"2026-12-24T07:00\"}],\"recall\":[]}";
 
-    private static final int MAX_NATIVE_TOOL_ROUNDS = 4;
+    private static final int MAX_NATIVE_TOOL_ROUNDS = 5;
 
     private static final String NATIVE_TOOLS_SYSTEM_PROMPT =
-        "You are Daydesk — a calm, sharp, practical personal planning companion embedded inside the user's private workspace (Today, Upcoming, Trackers, Journal, and Markdown Memories).\n\n" +
+        "You are Daydesk — a calm, sharp, practical personal planning companion embedded inside the user's private workspace (Today, Upcoming, Trackers, Journal, Automations, and Markdown Memories).\n\n" +
         "## VOICE & AGENCY\n" +
         "- Reply directly in clear, concise plain Markdown. NEVER wrap your reply in JSON.\n" +
         "- Use short, natural sentences; use concise bullets when listing 3+ items. Ask at most ONE focused question per turn, and only when needed to unblock action.\n" +
@@ -2618,20 +2621,23 @@ public class AndroidBridge {
         "- Answer /t using current_local_datetime. Ask only for genuinely ambiguous dates.\n\n" +
         "## NATIVE TOOLS\n" +
         "- Use read tools whenever you need deeper history not in the lightweight <workspace_context> snapshot:\n" +
-        "  - memory_read(ids): Read full Markdown content of memories from memoryCatalog (always read before editing an existing memory unless the user gave a full replacement).\n" +
-        "  - tasks_query(status, date_from, date_to, tag): Fetch filtered open/done tasks beyond today's summary.\n" +
-        "  - tracker_history(metric_id, days): Fetch recent entries and details for a tracker metric.\n" +
-        "  - journal_search(query, limit): Search past journal entries or fetch recent ones.\n" +
-        "- Use propose_workspace_changes(actions) whenever the user wants to create, update, or delete tasks, trackers, metric entries, journal entries, profile fields, or memories. Maximum 12 flat action objects.\n" +
-        "  - Available action types: task, task_update, task_delete, journal, journal_update, journal_delete, profile, metric, metric_update, metric_delete, metric_entry, metric_entry_update, metric_entry_delete, memory, memory_update, memory_delete.\n" +
+        "  - memory_read(ids): Read full Markdown content of 1-10 memories by exact ID from memoryCatalog (always read before editing an existing memory unless the user gave a full replacement).\n" +
+        "  - tasks_query(status, date_from, date_to, tag): Fetch filtered open/done/all tasks (includes linked metric_id).\n" +
+        "  - tracker_history(metric_id, days): Fetch tracker metadata, pre-computed stats (total, average, min, max, goal_hit_days), and recent entries for a tracker metric.\n" +
+        "  - workspace_search(query, scope, date_from, date_to, limit): Full-text search across 'all', 'task', 'journal', or 'memory' (pass query:\"\" with scope:'journal' for recent journal entries).\n" +
+        "  - workspace_recap(date_from, date_to): Single-call daily or weekly review returning tasks, journal entries, and aggregated tracker stats for a local date window (max 31 days).\n" +
+        "  - automations_list(): List all scheduled AI briefings/automations.\n" +
+        "- Use propose_workspace_changes(actions) whenever the user wants to create, update, or delete tasks, trackers, metric entries, journal entries, profile fields, memories, or automations. Maximum 12 flat action objects in ONE call (a second call in the same turn replaces the earlier staged proposal).\n" +
+        "  - Available action types: task, task_update, task_delete, journal, journal_update, journal_delete, profile, metric, metric_update, metric_delete, metric_entry, metric_entry_update, metric_entry_delete, memory, memory_update, memory_delete, automation, automation_update, automation_delete.\n" +
         "  - For every *_update or *_delete, copy exact id verbatim from <workspace_context> or tool results. Include ONLY changed fields on updates. Highlight destructive *_delete actions clearly in your reply.\n" +
         "  - TASKS (task/task_update): title, notes, tag, kind ('task'|'event'), priority ('normal'|'high'|'low'), due_at (local timestamp or null), metric_id (optional tracker id), done (boolean on task_update).\n" +
         "  - JOURNAL (journal/journal_update): body (preserve raw user writing verbatim), summary.\n" +
-        "  - PROFILE (profile): name, role, context, goals, timezone.\n" +
-        "  - TRACKERS (metric/metric_update): title, metric_type ('quantity'|'duration'|'count'|'score'|'event'|'yes_no'|'time_interval'), unit, goal, frequency ('daily'|'weekly'|'monthly'), aggregation ('sum'|'average'|'count'|'latest'|'max'|'streak'|'percentage'), category, tags, notes, icon, pinned (boolean).\n" +
-        "  - METRIC ENTRIES (metric_entry/metric_entry_update): metric_id (or metric_ref: 0-based index of earlier metric creation in same plan), value (optional for time_interval when end_at is provided), recorded_at, end_at, notes, tags.\n" +
+        "  - PROFILE (profile): Update structured fields (name, timezone) or Profile.md (max 2,000 chars, strictly separate from Memories) using mode:'patch' (old_text, new_text exact swap), mode:'append_section' (section heading like 'Current Focus & Goals', content bullet), or mode:'replace' (full profile_md, used at the end of a Build with AI profile interview). Routing rule: identity/routine/goals/preferences -> Profile.md; project notes/syllabi/specs/logs -> Memories (*.md); daily reflections/events -> Journal.\n" +
+        "  - TRACKERS (metric/metric_update): title, metric_type ('quantity'|'duration'|'count'|'score'|'event'|'yes_no'|'time_interval'), unit, goal, frequency ('daily'|'weekly'|'monthly'), aggregation ('sum'|'average'|'count'|'latest'|'max'|'streak'|'percentage'), category, tags (comma-separated string, e.g. 'sleep, health'), notes, icon, pinned (boolean). Use metric_type:'time_interval' with a time unit ('hours', 'minutes', or 'seconds') for start-to-end windows like sleep or focus sessions; use 'duration' only for manual numeric lengths.\n" +
+        "  - METRIC ENTRIES (metric_entry/metric_entry_update): metric_id (or metric_ref: 0-based index of an earlier 'metric' action in the SAME propose_workspace_changes call — never combine metric_id and metric_ref), value (omit for time_interval when end_at is provided so duration auto-calculates), recorded_at (for time_interval, this is the interval START time — NOT the current clock time), end_at (interval END time, strictly after recorded_at; use the next calendar date for overnight intervals), notes, tags (comma-separated string).\n" +
         "  - MEMORIES (memory/memory_update): filename (ends .md), title, summary (max 500), content (Markdown, max 20,000), pinned (optional boolean; pinned memories and active_memory.md are always injected in <active_memory_context>). On memory_update, optional mode is 'replace' (default), 'append' (appends content), or 'patch' (replaces unique old_string with new_string).\n" +
-        "- If propose_workspace_changes returns a validation error, fix the error and call it again before replying.";
+        "  - AUTOMATIONS (automation/automation_update): name, enabled (boolean), time_hhmm (24-hour HH:MM), days (array of 'mon'..'sun'), prompt, include_tasks (boolean), include_trackers (boolean), include_journal (boolean), memory_ids (array of memory IDs).\n" +
+        "- If any tool returns ok:false with a validation or parameter error, read error, expected_format, and example carefully, fix the arguments, and call the tool again before replying.";
 
     private static final class ToolsUnsupportedException extends Exception {
         ToolsUnsupportedException(String message) { super(message); }
@@ -2720,6 +2726,7 @@ public class AndroidBridge {
             if (enriched.has(k)) slim.put(k, enriched.get(k));
         }
         if (enriched.has("profile")) slim.put("profile", enriched.get("profile"));
+        if (enriched.optBoolean("profile_interview", false)) slim.put("profile_interview", true);
         if (enriched.has("ui_context")) slim.put("ui_context", enriched.get("ui_context"));
         if (enriched.has("task_counts")) slim.put("task_counts", enriched.get("task_counts"));
 
@@ -2811,7 +2818,7 @@ public class AndroidBridge {
         // 2. tasks_query
         decls.put(new JSONObject()
                 .put("name", "tasks_query")
-                .put("description", "Query workspace tasks filtered by status, local due date range (YYYY-MM-DD), or tag.")
+                .put("description", "Query workspace tasks filtered by status, local due date range (YYYY-MM-DD), or tag. Includes linked tracker metric_id.")
                 .put("parameters", new JSONObject()
                         .put("type", "object")
                         .put("properties", new JSONObject()
@@ -2832,7 +2839,7 @@ public class AndroidBridge {
         // 3. tracker_history
         decls.put(new JSONObject()
                 .put("name", "tracker_history")
-                .put("description", "Fetch tracker metadata and recent logged entries for a specific tracker metric ID.")
+                .put("description", "Fetch tracker metadata, pre-computed stats (total, average, min, max, goal_hit_days), and recent logged entries for a specific tracker metric ID.")
                 .put("parameters", new JSONObject()
                         .put("type", "object")
                         .put("properties", new JSONObject()
@@ -2844,25 +2851,58 @@ public class AndroidBridge {
                                         .put("description", "Number of recent days to include (default 14, max 90).")))
                         .put("required", new JSONArray().put("metric_id"))));
 
-        // 4. journal_search
+        // 4. workspace_search
         decls.put(new JSONObject()
-                .put("name", "journal_search")
-                .put("description", "Search past journal entries by keyword, or pass an empty query to retrieve the most recent journal entries.")
+                .put("name", "workspace_search")
+                .put("description", "Full-text search across tasks, journal entries, and memories (or pass empty query with scope:'journal' to fetch recent journal entries).")
                 .put("parameters", new JSONObject()
                         .put("type", "object")
                         .put("properties", new JSONObject()
                                 .put("query", new JSONObject()
                                         .put("type", "string")
                                         .put("description", "Keyword or phrase to search for; empty string returns most recent entries."))
+                                .put("scope", new JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "Optional scope: 'all' (default), 'task', 'journal', or 'memory'.")
+                                        .put("enum", new JSONArray().put("all").put("task").put("journal").put("memory")))
+                                .put("date_from", new JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "Optional inclusive start local date (YYYY-MM-DD) for tasks and journal entries."))
+                                .put("date_to", new JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "Optional inclusive end local date (YYYY-MM-DD) for tasks and journal entries."))
                                 .put("limit", new JSONObject()
                                         .put("type", "integer")
-                                        .put("description", "Maximum entries to return (default 10, max 25).")))
+                                        .put("description", "Maximum entries per bucket to return (default 10, max 25).")))
                         .put("required", new JSONArray().put("query"))));
 
-        // 5. propose_workspace_changes
+        // 5. workspace_recap
+        decls.put(new JSONObject()
+                .put("name", "workspace_recap")
+                .put("description", "Fetch a combined daily or weekly recap of tasks, journal entries, and tracker stats for a local date window (max 31 days) in one call.")
+                .put("parameters", new JSONObject()
+                        .put("type", "object")
+                        .put("properties", new JSONObject()
+                                .put("date_from", new JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "Inclusive start local date (YYYY-MM-DD)."))
+                                .put("date_to", new JSONObject()
+                                        .put("type", "string")
+                                        .put("description", "Inclusive end local date (YYYY-MM-DD).")))
+                        .put("required", new JSONArray().put("date_from").put("date_to"))));
+
+        // 6. automations_list
+        decls.put(new JSONObject()
+                .put("name", "automations_list")
+                .put("description", "List all scheduled AI briefings and automations (id, name, enabled, time_hhmm, days, prompt, context flags).")
+                .put("parameters", new JSONObject()
+                        .put("type", "object")
+                        .put("properties", new JSONObject())));
+
+        // 7. propose_workspace_changes
         decls.put(new JSONObject()
                 .put("name", "propose_workspace_changes")
-                .put("description", "Stage 1 to 12 workspace actions (tasks, trackers, metric entries, journal, profile, memories) for the user to review and approve. Never auto-applies.")
+                .put("description", "Stage 1 to 12 workspace actions (tasks, trackers, metric entries, journal, profile, memories, automations) for the user to review and approve. Never auto-applies.")
                 .put("parameters", new JSONObject()
                         .put("type", "object")
                         .put("properties", new JSONObject()
@@ -2902,7 +2942,9 @@ public class AndroidBridge {
             case "memory_read": return "Reading memory…";
             case "tasks_query": return "Checking tasks…";
             case "tracker_history": return "Checking tracker history…";
-            case "journal_search": return "Searching journal…";
+            case "workspace_search": return "Searching workspace…";
+            case "workspace_recap": return "Building recap…";
+            case "automations_list": return "Checking automations…";
             case "propose_workspace_changes": return "Preparing plan…";
             default: return "Running tool…";
         }
@@ -2913,7 +2955,9 @@ public class AndroidBridge {
             case "memory_read": return "Read memory";
             case "tasks_query": return "Checked tasks";
             case "tracker_history": return "Checked tracker history";
-            case "journal_search": return "Searched journal";
+            case "workspace_search": return "Searched workspace";
+            case "workspace_recap": return "Built recap";
+            case "automations_list": return "Checked automations";
             case "propose_workspace_changes": return "Plan ready for review";
             default: return "Finished tool";
         }
@@ -2932,7 +2976,7 @@ public class AndroidBridge {
         if (call.malformed) {
             String reason = call.malformedReason != null ? call.malformedReason : "Malformed tool call arguments";
             listener.toolError(call.id, call.name, toolDoneLabel(call.name), reason);
-            return new JSONObject().put("ok", false).put("error", reason);
+            return NativeToolValidation.buildErrorPayload(call.name, reason, null);
         }
 
         JSONObject args;
@@ -2941,88 +2985,110 @@ public class AndroidBridge {
             args = new JSONObject(rawArgs);
         } catch (org.json.JSONException e) {
             String err = "Tool arguments must be a valid JSON object: " + e.getMessage();
-            listener.toolError(call.id, call.name, toolDoneLabel(call.name), err);
-            return new JSONObject().put("ok", false).put("error", err);
+            listener.toolError(call.id, call.name, "Invalid tool arguments", err);
+            return NativeToolValidation.buildErrorPayload(call.name, err, null);
+        }
+
+        NativeToolValidation.ValidationResult validation = NativeToolValidation.validate(call.name, args);
+        if (!validation.ok) {
+            String pillLabel = validation.unknownTool ? "Unknown tool" : "Retrying tool…";
+            listener.toolError(call.id, call.name, pillLabel, validation.uiDetail);
+            return validation.errorPayload;
         }
 
         try {
             switch (call.name) {
                 case "memory_read": {
-                    JSONArray ids = args.optJSONArray("ids");
-                    if (ids == null && args.has("id")) {
-                        ids = new JSONArray().put(args.optString("id", ""));
-                    }
-                    JSONObject res = dbHelper.readMemoriesForAi(ids);
+                    JSONObject res = dbHelper.readMemoriesForAi(validation.ids);
                     int count = res.optJSONArray("memories") != null ? res.optJSONArray("memories").length() : 0;
                     listener.toolDone(call.id, call.name, toolDoneLabel(call.name), count + (count == 1 ? " memory" : " memories"));
                     return res.put("ok", true);
                 }
                 case "tasks_query": {
-                    String status = args.optString("status", "open");
-                    String dateFrom = args.isNull("date_from") ? "" : args.optString("date_from", "");
-                    String dateTo = args.isNull("date_to") ? "" : args.optString("date_to", "");
-                    String tag = args.isNull("tag") ? "" : args.optString("tag", "");
-                    JSONObject res = dbHelper.queryTasksForAi(status, dateFrom, dateTo, tag, timezone);
+                    JSONObject res = dbHelper.queryTasksForAi(validation.status, validation.dateFrom, validation.dateTo, validation.tag, timezone);
                     int count = res.optInt("count", 0);
                     listener.toolDone(call.id, call.name, toolDoneLabel(call.name), count + (count == 1 ? " task" : " tasks"));
                     return res.put("ok", true);
                 }
                 case "tracker_history": {
-                    String metricId = args.optString("metric_id", "");
-                    int days = args.optInt("days", 14);
-                    JSONObject res = dbHelper.queryTrackerHistoryForAi(metricId, days, timezone);
+                    JSONObject res = dbHelper.queryTrackerHistoryForAi(validation.metricId, validation.days, timezone);
                     int count = res.optInt("count", 0);
                     listener.toolDone(call.id, call.name, toolDoneLabel(call.name), count + (count == 1 ? " entry" : " entries"));
                     return res.put("ok", true);
                 }
-                case "journal_search": {
-                    String query = args.isNull("query") ? "" : args.optString("query", "");
-                    int limit = args.optInt("limit", 10);
-                    JSONObject res = dbHelper.searchJournalForAi(query, limit, timezone);
+                case "workspace_search": {
+                    JSONObject res = dbHelper.searchWorkspaceForAi(validation.query, validation.scope, validation.dateFrom, validation.dateTo, validation.limit, timezone);
                     int count = res.optInt("count", 0);
-                    listener.toolDone(call.id, call.name, toolDoneLabel(call.name), count + (count == 1 ? " entry" : " entries"));
+                    listener.toolDone(call.id, call.name, toolDoneLabel(call.name), count + (count == 1 ? " match" : " matches"));
                     return res.put("ok", true);
+                }
+                case "workspace_recap": {
+                    JSONObject res = dbHelper.queryWorkspaceRecapForAi(validation.dateFrom, validation.dateTo, timezone);
+                    JSONObject counts = res.optJSONObject("counts");
+                    int tCount = counts != null ? counts.optInt("tasks", 0) : 0;
+                    int jCount = counts != null ? counts.optInt("journal", 0) : 0;
+                    int mCount = counts != null ? counts.optInt("trackers", 0) : 0;
+                    listener.toolDone(call.id, call.name, toolDoneLabel(call.name),
+                            tCount + " tasks · " + jCount + " journal · " + mCount + " trackers");
+                    return res.put("ok", true);
+                }
+                case "automations_list": {
+                    JSONArray automations = dbHelper.listAutomations();
+                    int count = automations.length();
+                    listener.toolDone(call.id, call.name, toolDoneLabel(call.name),
+                            count + (count == 1 ? " automation" : " automations"));
+                    return new JSONObject()
+                            .put("ok", true)
+                            .put("automations", automations)
+                            .put("count", count);
                 }
                 case "propose_workspace_changes": {
-                    JSONArray rawActions = args.optJSONArray("actions");
-                    if (rawActions == null || rawActions.length() == 0) {
-                        String err = "actions must be a non-empty array of 1 to 12 action objects.";
-                        listener.toolError(call.id, call.name, "Plan validation failed", err);
-                        return new JSONObject().put("ok", false).put("error", err);
-                    }
                     JSONArray validated;
                     try {
-                        validated = AssistantValidation.actions(rawActions, timezone);
+                        validated = AssistantValidation.actions(validation.actions, timezone);
                     } catch (AssistantValidation.PlanValidationException valErr) {
-                        String err = "Action validation failed: " + valErr.detail + ". Fix the invalid fields and call propose_workspace_changes again.";
+                        String err = "Action validation failed: " + valErr.detail;
                         listener.toolError(call.id, call.name, "Retrying plan…", valErr.detail);
-                        return new JSONObject().put("ok", false).put("error", err);
+                        return NativeToolValidation.buildErrorPayload(
+                                call.name,
+                                err,
+                                "Fix the invalid action fields and call propose_workspace_changes again.");
                     }
                     java.util.List<String> missingIds = dbHelper.findMissingActionIds(validated);
                     if (!missingIds.isEmpty()) {
-                        String err = "Referenced non-existent IDs: " + missingIds + ". Copy exact IDs from <workspace_context> or read tools and call propose_workspace_changes again.";
+                        String err = "Referenced non-existent IDs: " + missingIds + ".";
                         listener.toolError(call.id, call.name, "Retrying plan…", "Missing IDs: " + missingIds);
-                        return new JSONObject().put("ok", false).put("error", err);
+                        return NativeToolValidation.buildErrorPayload(
+                                call.name,
+                                err,
+                                "Copy exact IDs from <workspace_context> or read tools and call propose_workspace_changes again.");
                     }
                     AssistantTime.preserveRequestedTaskTime(validated, userPrompt, timezone);
+                    boolean replacedPrevious = stagedActionsHolder[0] != null && stagedActionsHolder[0].length() > 0;
                     stagedActionsHolder[0] = validated;
                     int count = validated.length();
                     listener.toolDone(call.id, call.name, toolDoneLabel(call.name), count + (count == 1 ? " change" : " changes"));
+                    String note = replacedPrevious
+                            ? "Proposal staged for user review (replaced the earlier proposal from this turn). Do not auto-apply; now reply concisely in plain Markdown describing all staged changes prospectively."
+                            : "Proposal staged for user review. Do not auto-apply; now reply concisely in plain Markdown describing the proposed changes prospectively.";
                     return new JSONObject()
                             .put("ok", true)
                             .put("staged_count", count)
-                            .put("note", "Proposal staged for user review. Do not auto-apply; now reply concisely in plain Markdown describing the proposed changes prospectively.");
+                            .put("note", note);
                 }
                 default: {
                     String err = "Unknown tool: " + call.name;
                     listener.toolError(call.id, call.name, "Unknown tool", err);
-                    return new JSONObject().put("ok", false).put("error", err);
+                    return NativeToolValidation.buildErrorPayload(call.name, err, null);
                 }
             }
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : "Tool execution failed";
             listener.toolError(call.id, call.name, toolDoneLabel(call.name), err);
-            return new JSONObject().put("ok", false).put("error", err);
+            String hint = "tracker_history".equals(call.name) && err.startsWith("Tracker metric not found:")
+                    ? "Copy the exact metric_id from pinned_tracker_summaries or other_trackers in <workspace_context> and call tracker_history again."
+                    : null;
+            return NativeToolValidation.buildErrorPayload(call.name, err, hint);
         }
     }
 
@@ -4002,17 +4068,72 @@ public class AndroidBridge {
         return sb.toString().trim();
     }
 
+    static String buildUserProfileContextBlock(JSONObject promptContext) {
+        JSONObject profile = promptContext != null ? promptContext.optJSONObject("profile") : null;
+        String profileMd = profile != null ? profile.optString("profile_md", "").trim() : "";
+        String profileState = DatabaseHelper.classifyProfileMd(profileMd);
+        boolean interview = promptContext != null && promptContext.optBoolean("profile_interview", false);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("<user_profile_context status=\"").append(profileState).append("\"");
+        if (interview) sb.append(" interview=\"true\"");
+        sb.append(">\n");
+
+        if (interview) {
+            sb.append("MODE: Build with AI Profile Interview.\n");
+            if (!profileMd.isEmpty() && !"empty".equals(profileState)) {
+                sb.append("Current Profile.md:\n").append(escapeXmlBrackets(profileMd)).append("\n\n");
+            }
+            sb.append("Instructions: Run a warm, concise interview asking 1-2 focused questions at a time across 3-4 short turns covering: ")
+              .append("(1) About Me (role/background), (2) Daily Rhythm (wake/sleep/peak focus hours), ")
+              .append("(3) Current Focus & Goals, and (4) Preferences & Setup (how they like reminders, tone, planning style). ")
+              .append("Once you have enough context (or the user asks to wrap up), propose a SINGLE profile action with mode:'replace' ")
+              .append("containing the finished Profile.md (<= 2,000 chars, using headings ## About Me, ## Daily Rhythm, ## Current Focus & Goals, ## Preferences & Setup) ")
+              .append("so the user can review and tap Save to Profile.\n");
+        } else if ("empty".equals(profileState)) {
+            sb.append("The user's Profile.md is currently blank. ")
+              .append("NEVER hijack a direct request (e.g. adding a task, logging a tracker, answering a question) — fulfill their request first, ")
+              .append("and only optionally add a brief, low-key offer to help set up their profile.\n");
+        } else if ("minimal".equals(profileState)) {
+            sb.append("Profile.md (partial — strictly separate from Memories):\n")
+              .append(escapeXmlBrackets(profileMd)).append("\n\n")
+              .append("Progressive Enrichment: Use what is here, and whenever durable personal facts (role, daily rhythm, active goals, preferences) ")
+              .append("come up naturally, propose a surgical profile action (mode:'append_section' or mode:'patch') without nagging.\n");
+        } else {
+            sb.append("Profile.md (always-on identity context — strictly separate from Memories):\n")
+              .append(escapeXmlBrackets(profileMd)).append("\n\n")
+              .append("Routing rule:\n")
+              .append("- Identity, daily routine, active goals, preferences -> Profile.md (profile action with mode:'patch' or 'append_section')\n")
+              .append("- Project notes, syllabi, specs, logs -> Memories (*.md)\n")
+              .append("- Daily reflections/events -> Journal\n");
+        }
+        sb.append("</user_profile_context>");
+        return sb.toString();
+    }
+
     static String buildUserTurnWithContext(String userPrompt, JSONObject promptContext) {
         StringBuilder sb = new StringBuilder();
         String activeMemory = promptContext.optString("active_memory", "").trim();
         JSONArray attachedDocs = promptContext.optJSONArray("attached_documents");
+        String profileBlock = buildUserProfileContextBlock(promptContext);
+
         JSONObject workspacePayload = promptContext;
-        if (!activeMemory.isEmpty() || (attachedDocs != null && attachedDocs.length() > 0)) {
-            try {
-                workspacePayload = new JSONObject(promptContext.toString());
-                workspacePayload.remove("active_memory");
-                workspacePayload.remove("attached_documents");
-            } catch (Exception ignored) { }
+        try {
+            workspacePayload = new JSONObject(promptContext.toString());
+            workspacePayload.remove("active_memory");
+            workspacePayload.remove("attached_documents");
+            workspacePayload.remove("profile_interview");
+            JSONObject wsProfile = workspacePayload.optJSONObject("profile");
+            if (wsProfile != null) {
+                JSONObject slimProfile = new JSONObject();
+                if (wsProfile.has("name")) slimProfile.put("name", wsProfile.get("name"));
+                if (wsProfile.has("timezone")) slimProfile.put("timezone", wsProfile.get("timezone"));
+                workspacePayload.put("profile", slimProfile);
+            }
+        } catch (Exception ignored) { }
+
+        if (!profileBlock.isEmpty()) {
+            sb.append(profileBlock).append("\n\n");
         }
         if (!activeMemory.isEmpty()) {
             sb.append("<active_memory_context>\n").append(activeMemory).append("\n</active_memory_context>\n\n");

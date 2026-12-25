@@ -1,9 +1,23 @@
 "use client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowLeft,
+  BellRing,
+  BookMarked,
+  Check,
+  ChevronRight,
+  Cpu,
+  HardDriveDownload,
+  Sparkles,
+  UserRound,
+} from "lucide-react";
 import { api, type AiModelOption } from "@/lib/client";
 import { MOTION_DURATION } from "@/lib/motion";
-import { useSheetDrag } from "@/lib/use-sheet-drag";
+import {
+  classifyProfileMd,
+  PROFILE_MD_MAX_CHARS,
+  PROFILE_MD_TEMPLATE,
+} from "@/lib/profile";
 import type { AppData, Profile } from "@/lib/types";
 import { MemoryManager } from "./memory-manager";
 import {
@@ -17,42 +31,154 @@ import {
 import { AutomationsSettings } from "./automations-settings";
 import { SettingsModelTab } from "./settings-model-tab";
 import { SettingsAppTab } from "./settings-app-tab";
+import { SheetSelect } from "@/components/ui/native-pickers";
 
 type SettingsTab = "memories" | "automations" | "profile" | "model" | "app";
 
-const COMMON_TIMEZONES = [
-  "Asia/Kolkata",
-  "UTC",
-  "Europe/London",
-  "Europe/Berlin",
-  "America/New_York",
-  "America/Chicago",
-  "America/Los_Angeles",
-  "Asia/Tokyo",
-  "Australia/Sydney",
+type TimezoneOption = {
+  value: string;
+  label: string;
+  description: string;
+};
+
+const TIMEZONE_OPTIONS: TimezoneOption[] = [
+  { value: "Asia/Kolkata", label: "India (IST)", description: "Asia/Kolkata · UTC+5:30" },
+  { value: "America/New_York", label: "United States · Eastern", description: "America/New_York · ET" },
+  { value: "America/Chicago", label: "United States · Central", description: "America/Chicago · CT" },
+  { value: "America/Denver", label: "United States · Mountain", description: "America/Denver · MT" },
+  { value: "America/Los_Angeles", label: "United States · Pacific", description: "America/Los_Angeles · PT" },
+  { value: "America/Toronto", label: "Canada · Eastern", description: "America/Toronto · ET" },
+  { value: "America/Vancouver", label: "Canada · Pacific", description: "America/Vancouver · PT" },
+  { value: "Europe/London", label: "United Kingdom", description: "Europe/London · GMT/BST" },
+  { value: "Europe/Dublin", label: "Ireland", description: "Europe/Dublin · GMT/IST" },
+  { value: "Europe/Berlin", label: "Germany", description: "Europe/Berlin · CET/CEST" },
+  { value: "Europe/Paris", label: "France", description: "Europe/Paris · CET/CEST" },
+  { value: "Europe/Amsterdam", label: "Netherlands", description: "Europe/Amsterdam · CET/CEST" },
+  { value: "Europe/Madrid", label: "Spain", description: "Europe/Madrid · CET/CEST" },
+  { value: "Europe/Rome", label: "Italy", description: "Europe/Rome · CET/CEST" },
+  { value: "Europe/Zurich", label: "Switzerland", description: "Europe/Zurich · CET/CEST" },
+  { value: "Europe/Stockholm", label: "Sweden", description: "Europe/Stockholm · CET/CEST" },
+  { value: "Europe/Warsaw", label: "Poland", description: "Europe/Warsaw · CET/CEST" },
+  { value: "Europe/Istanbul", label: "Turkey", description: "Europe/Istanbul · UTC+3" },
+  { value: "Asia/Dubai", label: "United Arab Emirates", description: "Asia/Dubai · UTC+4" },
+  { value: "Asia/Riyadh", label: "Saudi Arabia", description: "Asia/Riyadh · UTC+3" },
+  { value: "Asia/Karachi", label: "Pakistan", description: "Asia/Karachi · UTC+5" },
+  { value: "Asia/Dhaka", label: "Bangladesh", description: "Asia/Dhaka · UTC+6" },
+  { value: "Asia/Colombo", label: "Sri Lanka", description: "Asia/Colombo · UTC+5:30" },
+  { value: "Asia/Kathmandu", label: "Nepal", description: "Asia/Kathmandu · UTC+5:45" },
+  { value: "Asia/Singapore", label: "Singapore", description: "Asia/Singapore · UTC+8" },
+  { value: "Asia/Kuala_Lumpur", label: "Malaysia", description: "Asia/Kuala_Lumpur · UTC+8" },
+  { value: "Asia/Bangkok", label: "Thailand", description: "Asia/Bangkok · UTC+7" },
+  { value: "Asia/Jakarta", label: "Indonesia · Western", description: "Asia/Jakarta · UTC+7" },
+  { value: "Asia/Manila", label: "Philippines", description: "Asia/Manila · UTC+8" },
+  { value: "Asia/Hong_Kong", label: "Hong Kong", description: "Asia/Hong_Kong · UTC+8" },
+  { value: "Asia/Shanghai", label: "China", description: "Asia/Shanghai · UTC+8" },
+  { value: "Asia/Taipei", label: "Taiwan", description: "Asia/Taipei · UTC+8" },
+  { value: "Asia/Tokyo", label: "Japan (JST)", description: "Asia/Tokyo · UTC+9" },
+  { value: "Asia/Seoul", label: "South Korea (KST)", description: "Asia/Seoul · UTC+9" },
+  { value: "Australia/Sydney", label: "Australia · Sydney", description: "Australia/Sydney · AEST/AEDT" },
+  { value: "Australia/Melbourne", label: "Australia · Melbourne", description: "Australia/Melbourne · AEST/AEDT" },
+  { value: "Australia/Perth", label: "Australia · Perth", description: "Australia/Perth · AWST" },
+  { value: "Pacific/Auckland", label: "New Zealand", description: "Pacific/Auckland · NZST/NZDT" },
+  { value: "America/Sao_Paulo", label: "Brazil · São Paulo", description: "America/Sao_Paulo · UTC-3" },
+  { value: "America/Mexico_City", label: "Mexico · Central", description: "America/Mexico_City · CST" },
+  { value: "America/Argentina/Buenos_Aires", label: "Argentina", description: "America/Argentina/Buenos_Aires · UTC-3" },
+  { value: "Africa/Johannesburg", label: "South Africa", description: "Africa/Johannesburg · UTC+2" },
+  { value: "Africa/Cairo", label: "Egypt", description: "Africa/Cairo · EET" },
+  { value: "Africa/Lagos", label: "Nigeria", description: "Africa/Lagos · WAT" },
+  { value: "Africa/Nairobi", label: "Kenya", description: "Africa/Nairobi · EAT" },
+  { value: "Asia/Jerusalem", label: "Israel", description: "Asia/Jerusalem · IST/IDT" },
+  { value: "UTC", label: "UTC (Coordinated Universal Time)", description: "UTC · UTC+0" },
 ];
 
-const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
-  { id: "memories", label: "Memories" },
-  { id: "automations", label: "Automations" },
-  { id: "profile", label: "Profile" },
-  { id: "model", label: "Model" },
-  { id: "app", label: "App" },
+const SETTINGS_SECTIONS: Array<{
+  group: string;
+  items: Array<{
+    id: SettingsTab;
+    title: string;
+    subtitle: string;
+    icon: typeof Cpu;
+  }>;
+}> = [
+  {
+    group: "Services",
+    items: [
+      {
+        id: "model",
+        title: "Providers & Model",
+        subtitle: "API keys, base URL, and model selection",
+        icon: Cpu,
+      },
+      {
+        id: "automations",
+        title: "Automations & Alerts",
+        subtitle: "Scheduled briefings and task reminders",
+        icon: BellRing,
+      },
+    ],
+  },
+  {
+    group: "Memory & Context",
+    items: [
+      {
+        id: "memories",
+        title: "Memories",
+        subtitle: "Markdown notes the assistant can recall",
+        icon: BookMarked,
+      },
+      {
+        id: "profile",
+        title: "Profile",
+        subtitle: "Name, focus, goals, and planning timezone",
+        icon: UserRound,
+      },
+    ],
+  },
+  {
+    group: "Data & App",
+    items: [
+      {
+        id: "app",
+        title: "Backup & App Tour",
+        subtitle: "Export or import your local .zip data",
+        icon: HardDriveDownload,
+      },
+    ],
+  },
 ];
+
+const SECTION_TITLE: Record<SettingsTab, string> = {
+  model: "Providers & Model",
+  automations: "Automations & Alerts",
+  memories: "Memories",
+  profile: "Profile",
+  app: "Backup & App Tour",
+};
 
 function SettingsProfileTab({
   profile,
+  editorProfileMd,
   timezoneOptions,
   error,
   onChangeProfile,
   onSubmit,
+  onBuildWithAI,
 }: {
   profile: Profile;
-  timezoneOptions: string[];
+  editorProfileMd: string;
+  timezoneOptions: TimezoneOption[];
   error: string;
   onChangeProfile: (next: Profile) => void;
   onSubmit: (e?: React.FormEvent) => Promise<void>;
+  onBuildWithAI?: () => void;
 }) {
+  const classification = useMemo(
+    () => classifyProfileMd(editorProfileMd),
+    [editorProfileMd],
+  );
+  const charCount = editorProfileMd.length;
+  const nearLimit = charCount >= PROFILE_MD_MAX_CHARS - 150;
+
   return (
     <form
       key="profile"
@@ -61,79 +187,81 @@ function SettingsProfileTab({
       className="st-form-stack st-tabpanel-enter"
       onSubmit={onSubmit}
     >
-      <div className="st-field">
-        <label className="st-label" htmlFor="stNameInput">
-          Your name
-        </label>
-        <input
-          id="stNameInput"
-          className="st-input"
-          required
-          value={profile.name}
-          maxLength={100}
-          onChange={(e) => onChangeProfile({ ...profile, name: e.target.value })}
-        />
-      </div>
-
-      <div className="st-field">
-        <label className="st-label" htmlFor="stRoleInput">
-          Role / focus
-        </label>
-        <input
-          id="stRoleInput"
-          className="st-input"
-          value={profile.role}
-          maxLength={100}
-          onChange={(e) => onChangeProfile({ ...profile, role: e.target.value })}
-          placeholder="Student, designer, figuring it out…"
-        />
-      </div>
-
-      <div className="st-field">
-        <label className="st-label" htmlFor="stWorldInput">
-          Current world
-        </label>
-        <input
-          id="stWorldInput"
-          className="st-input"
-          value={profile.context}
-          maxLength={1000}
-          onChange={(e) => onChangeProfile({ ...profile, context: e.target.value })}
-          placeholder="School, college, work, or what’s keeping you busy"
-        />
-      </div>
-
-      <div className="st-field">
-        <label className="st-label" htmlFor="stGoalsInput">
-          Goals
-        </label>
-        <textarea
-          id="stGoalsInput"
-          className="st-textarea"
-          rows={3}
-          value={profile.goals}
-          maxLength={2000}
-          onChange={(e) => onChangeProfile({ ...profile, goals: e.target.value })}
-          placeholder="No goal is too small."
-        />
-      </div>
-
-      <div className="st-field">
-        <label className="st-label" htmlFor="stTzSelect">
-          Planning timezone
-        </label>
-        <select
-          id="stTzSelect"
-          className="st-select"
-          value={profile.timezone}
-          onChange={(e) => onChangeProfile({ ...profile, timezone: e.target.value })}
+      <div className="st-profile-bar">
+        <span
+          className={`st-profile-pill is-${classification.state}`}
+          aria-label={`Profile status: ${classification.pillLabel}`}
         >
-          {timezoneOptions.map((tz) => (
-            <option key={tz} value={tz}>
-              {tz}
-            </option>
-          ))}
-        </select>
+          <span className="st-profile-pill-dot" aria-hidden="true" />
+          <span>{classification.pillLabel}</span>
+        </span>
+        {onBuildWithAI && (
+          <button
+            type="button"
+            className="st-profile-ai-btn"
+            onClick={onBuildWithAI}
+          >
+            <Sparkles size={14} aria-hidden="true" />
+            <span>Build with AI</span>
+          </button>
+        )}
+      </div>
+
+      <div className="st-profile-compact-card">
+        <div className="st-field">
+          <label className="st-label" htmlFor="stNameInput">
+            Display name
+          </label>
+          <input
+            id="stNameInput"
+            className="st-input"
+            required
+            value={profile.name}
+            maxLength={100}
+            onChange={(e) => onChangeProfile({ ...profile, name: e.target.value })}
+          />
+        </div>
+
+        <div className="st-field">
+          <label className="st-label" htmlFor="stTzSelect">
+            Planning timezone
+          </label>
+          <SheetSelect
+            id="stTzSelect"
+            className="st-select"
+            title="Planning timezone"
+            aria-label="Planning timezone"
+            searchable={true}
+            searchPlaceholder="Search country or city…"
+            value={profile.timezone}
+            onChange={(tz) => onChangeProfile({ ...profile, timezone: tz })}
+            options={timezoneOptions}
+          />
+        </div>
+      </div>
+
+      <div className="st-mem-editor-card">
+        <div className="st-profile-editor-head">
+          <label className="st-profile-editor-title" htmlFor="stProfileMdInput">
+            Profile.md
+          </label>
+          <span
+            className={`st-mem-char-count tabular ${nearLimit ? "st-profile-char-count is-near-limit" : ""}`}
+          >
+            {charCount.toLocaleString()} / {PROFILE_MD_MAX_CHARS.toLocaleString()}
+          </span>
+        </div>
+        <textarea
+          id="stProfileMdInput"
+          aria-label="Profile.md"
+          className="st-mem-body-textarea"
+          value={editorProfileMd}
+          maxLength={PROFILE_MD_MAX_CHARS}
+          onChange={(e) =>
+            onChangeProfile({ ...profile, profile_md: e.target.value })
+          }
+          placeholder={PROFILE_MD_TEMPLATE}
+        />
       </div>
 
       {error && (
@@ -155,6 +283,7 @@ export function SettingsSheet({
   onSaved,
   onChange,
   onOpenTour,
+  onBuildProfileWithAI,
 }: {
   data: AppData;
   models?: AiModelOption[];
@@ -165,39 +294,16 @@ export function SettingsSheet({
   onSaved: (m: string) => Promise<void>;
   onChange: () => Promise<void>;
   onOpenTour?: () => void;
+  onBuildProfileWithAI?: () => void;
 }) {
   const [draftProfile, setDraftProfile] = useState<Profile | null>(null);
   const profile = draftProfile ?? data.profile;
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const tabsNavRef = useRef<HTMLElement | null>(null);
-  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const [thumb, setThumb] = useState<{ x: number; width: number; ready: boolean }>({
-    x: 0,
-    width: 0,
-    ready: false,
-  });
-
+  const [section, setSection] = useState<SettingsTab | null>(
+    initialTab && initialTab !== "memories" ? initialTab : null,
+  );
   const memoriesCount = data.memories?.length ?? 0;
-  useLayoutEffect(() => {
-    const measure = () => {
-      const btn = tabBtnRefs.current[tab];
-      if (!btn) return;
-      setThumb({
-        x: btn.offsetLeft,
-        width: btn.offsetWidth,
-        ready: true,
-      });
-    };
-    measure();
-    const nav = tabsNavRef.current;
-    if (!nav || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(nav);
-    return () => ro.disconnect();
-  }, [tab, memoriesCount]);
-
   const [cachedAutomations, setCachedAutomations] = useState<AutomationItem[] | null>(() =>
     getCachedAutomations(),
   );
@@ -205,25 +311,38 @@ export function SettingsSheet({
     getCachedNotificationSettings(),
   );
   const [closing, setClosing] = useState(false);
+  const [memoryEditorMode, setMemoryEditorMode] = useState<"none" | "new" | "edit">("none");
+  const closeMemoryEditorRef = useRef<(() => boolean) | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const backdropRef = useRef<HTMLDivElement>(null);
-  const sheetRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-
-  const { handleProps } = useSheetDrag({
-    onClose,
-    sheetRef,
-    backdropRef,
-    scrollRef: bodyRef,
-    disabled: Boolean(busy),
-    active: !closing,
-  });
 
   useEffect(() => {
     return () => {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    window.__daydeskCloseSettingsStep = () => {
+      if (busy) return true;
+      if (section === "memories" && closeMemoryEditorRef.current?.()) {
+        setMemoryEditorMode("none");
+        bodyRef.current?.scrollTo({ top: 0 });
+        return true;
+      }
+      if (section !== null) {
+        setSection(null);
+        setMemoryEditorMode("none");
+        setError("");
+        bodyRef.current?.scrollTo({ top: 0 });
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__daydeskCloseSettingsStep;
+    };
+  }, [busy, section]);
 
   function requestClose() {
     if (closing || busy) return;
@@ -235,32 +354,40 @@ export function SettingsSheet({
     }, MOTION_DURATION.exit);
   }
 
+  const baseProfileMd = data.profile.profile_md || PROFILE_MD_TEMPLATE;
+  const editorProfileMd = draftProfile ? draftProfile.profile_md : baseProfileMd;
+
   const isProfileDirty = useMemo(() => {
     if (!draftProfile) return false;
     const base = data.profile;
     return (
       draftProfile.name !== base.name ||
-      draftProfile.role !== base.role ||
-      draftProfile.context !== base.context ||
-      draftProfile.goals !== base.goals ||
-      draftProfile.timezone !== base.timezone
+      draftProfile.timezone !== base.timezone ||
+      draftProfile.profile_md !== baseProfileMd
     );
-  }, [draftProfile, data.profile]);
+  }, [draftProfile, data.profile, baseProfileMd]);
 
-  const timezoneOptions = useMemo(
-    () =>
-      COMMON_TIMEZONES.includes(profile.timezone)
-        ? COMMON_TIMEZONES
-        : [profile.timezone, ...COMMON_TIMEZONES].filter(Boolean),
-    [profile.timezone],
-  );
+  const timezoneOptions = useMemo(() => {
+    if (!profile.timezone || TIMEZONE_OPTIONS.some((tz) => tz.value === profile.timezone)) {
+      return TIMEZONE_OPTIONS;
+    }
+    return [
+      { value: profile.timezone, label: profile.timezone, description: "Current timezone" },
+      ...TIMEZONE_OPTIONS,
+    ];
+  }, [profile.timezone]);
 
   async function saveProfile(e?: React.FormEvent) {
     e?.preventDefault();
     setBusy("profile");
     setError("");
     try {
-      await api("profile", "PATCH", { ...profile, onboarded: true });
+      await api("profile", "PATCH", {
+        name: profile.name,
+        timezone: profile.timezone,
+        profile_md: editorProfileMd,
+        onboarded: true,
+      });
       setDraftProfile(null);
       await onSaved("Profile saved");
     } catch (err) {
@@ -270,168 +397,196 @@ export function SettingsSheet({
     }
   }
 
+  function handleBack() {
+    if (busy) return;
+    if (section === "memories" && closeMemoryEditorRef.current?.()) {
+      setMemoryEditorMode("none");
+      bodyRef.current?.scrollTo({ top: 0 });
+      return;
+    }
+    if (section !== null) {
+      setSection(null);
+      setMemoryEditorMode("none");
+      setError("");
+      bodyRef.current?.scrollTo({ top: 0 });
+    } else {
+      requestClose();
+    }
+  }
+
   return (
     <div
-      ref={backdropRef}
-      className={`st-backdrop ${closing ? "is-closing" : ""}`}
+      className={`st-page-overlay ${closing ? "is-closing" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="stTitle"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) requestClose();
-      }}
     >
-      <section ref={sheetRef} className={`st-sheet ${closing ? "is-closing" : ""}`}>
-        <header className="st-header" {...handleProps}>
-          <div className="mx-auto -mt-2.5 mb-2 flex justify-center sm:hidden" aria-hidden="true">
-            <span className="h-1 w-9 rounded-full bg-[#dce0e7]" />
-          </div>
-          <div className="st-title-row">
-            <div>
-              <h2 id="stTitle" className="st-title">
-                Settings
-              </h2>
-              <p className="st-subtitle">
-                Customize your context, Markdown memories, and model connection.
-              </p>
-            </div>
+      <section className="st-page">
+        <header className="st-page-header">
+          <div className="st-page-header-inner">
             <button
               type="button"
-              className="st-close-btn"
-              aria-label="Close Settings"
-              onClick={requestClose}
+              className="st-back-icon-btn"
+              aria-label={
+                section === "memories" && memoryEditorMode !== "none"
+                  ? "Back to Memories"
+                  : section
+                    ? "Back to Settings"
+                    : "Close Settings"
+              }
+              onClick={handleBack}
             >
-              <X size={18} />
+              <ArrowLeft size={19} aria-hidden="true" />
             </button>
+            <h2 id="stTitle" className="st-page-title">
+              {section === "memories" && memoryEditorMode === "new"
+                ? "New memory"
+                : section === "memories" && memoryEditorMode === "edit"
+                  ? "Edit memory"
+                  : section
+                    ? SECTION_TITLE[section]
+                    : "Settings"}
+            </h2>
           </div>
-
-          <nav
-            ref={tabsNavRef}
-            className="st-tabs"
-            role="tablist"
-            aria-label="Workspace sections"
-          >
-            {thumb.ready && (
-              <span
-                className="st-tabs-thumb"
-                aria-hidden="true"
-                style={{
-                  width: `${thumb.width}px`,
-                  transform: `translate3d(${thumb.x}px, 0, 0)`,
-                }}
-              />
-            )}
-            {SETTINGS_TABS.map((item) => (
-              <button
-                key={item.id}
-                ref={(el) => {
-                  tabBtnRefs.current[item.id] = el;
-                }}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
-                className="st-tab"
-                onClick={() => {
-                  setTab(item.id);
-                  setError("");
-                }}
-              >
-                <span>{item.label}</span>
-                {item.id === "memories" && memoriesCount > 0 && (
-                  <span className="st-tab-count">{memoriesCount}</span>
-                )}
-              </button>
-            ))}
-          </nav>
         </header>
 
-        <div className="st-body" ref={bodyRef}>
-          {tab === "memories" && (
-            <div role="tabpanel" key="memories" className="st-tabpanel-enter">
-              <MemoryManager memories={data.memories || []} onChange={onChange} />
-            </div>
-          )}
+        <div className="st-page-body" ref={bodyRef}>
+          <div className="st-page-inner">
+            {section === null ? (
+              <div className="st-cat-list st-tabpanel-enter">
+                {SETTINGS_SECTIONS.map((group) => (
+                  <div key={group.group} className="st-cat-group">
+                    <h3 className="st-cat-group-label">{group.group}</h3>
+                    <div className="st-cat-card">
+                      {group.items.map((item) => {
+                        const Icon = item.icon;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className="st-cat-row"
+                            onClick={() => {
+                              setSection(item.id);
+                              setError("");
+                              bodyRef.current?.scrollTo({ top: 0 });
+                            }}
+                          >
+                            <span className="st-cat-icon" aria-hidden="true">
+                              <Icon size={18} strokeWidth={1.9} />
+                            </span>
+                            <span className="st-cat-copy">
+                              <span className="st-cat-title">{item.title}</span>
+                              <span className="st-cat-sub">{item.subtitle}</span>
+                            </span>
+                            {item.id === "memories" && memoriesCount > 0 && (
+                              <span className="st-cat-badge tabular">{memoriesCount}</span>
+                            )}
+                            <ChevronRight size={16} className="st-cat-chevron" aria-hidden="true" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="st-subpage st-tabpanel-enter" key={section}>
+                {section === "memories" && (
+                  <MemoryManager
+                    memories={data.memories || []}
+                    onChange={onChange}
+                    closeEditorRef={closeMemoryEditorRef}
+                    onEditingChange={setMemoryEditorMode}
+                  />
+                )}
 
-          {tab === "automations" && (
-            <div
-              role="tabpanel"
-              key="automations"
-              className="st-tabpanel-enter"
-              style={{ minHeight: 320 }}
-            >
-              <AutomationsSettings
-                memories={data.memories || []}
-                initialAutomations={cachedAutomations}
-                initialNotifSettings={cachedNotifSettings}
-                onAutomationsLoaded={(items) => {
-                  writeCachedAutomations(items);
-                  setCachedAutomations(items);
-                }}
-                onNotifSettingsLoaded={(next) => {
-                  writeCachedNotifSettings(next);
-                  setCachedNotifSettings(next);
-                }}
-              />
-            </div>
-          )}
+                {section === "automations" && (
+                  <AutomationsSettings
+                    memories={data.memories || []}
+                    initialAutomations={cachedAutomations}
+                    initialNotifSettings={cachedNotifSettings}
+                    onAutomationsLoaded={(items) => {
+                      writeCachedAutomations(items);
+                      setCachedAutomations(items);
+                    }}
+                    onNotifSettingsLoaded={(next) => {
+                      writeCachedNotifSettings(next);
+                      setCachedNotifSettings(next);
+                    }}
+                  />
+                )}
 
-          {tab === "profile" && (
-            <SettingsProfileTab
-              profile={profile}
-              timezoneOptions={timezoneOptions}
-              error={error}
-              onChangeProfile={setDraftProfile}
-              onSubmit={saveProfile}
-            />
-          )}
+                {section === "profile" && (
+                  <SettingsProfileTab
+                    profile={profile}
+                    editorProfileMd={editorProfileMd}
+                    timezoneOptions={timezoneOptions}
+                    error={error}
+                    onChangeProfile={setDraftProfile}
+                    onSubmit={saveProfile}
+                    onBuildWithAI={
+                      onBuildProfileWithAI
+                        ? () => {
+                            onClose();
+                            onBuildProfileWithAI();
+                          }
+                        : undefined
+                    }
+                  />
+                )}
 
-          {tab === "model" && (
-            <SettingsModelTab
-              data={data}
-              models={models}
-              selectedModel={selectedModel}
-              onSelectModel={onSelectModel}
-              busy={busy}
-              error={error}
-              setBusy={setBusy}
-              setError={setError}
-              onSaved={onSaved}
-            />
-          )}
+                {section === "model" && (
+                  <SettingsModelTab
+                    data={data}
+                    models={models}
+                    selectedModel={selectedModel}
+                    onSelectModel={onSelectModel}
+                    busy={busy}
+                    error={error}
+                    setBusy={setBusy}
+                    setError={setError}
+                    onSaved={onSaved}
+                  />
+                )}
 
-          {tab === "app" && (
-            <SettingsAppTab
-              data={data}
-              busy={busy}
-              error={error}
-              setBusy={setBusy}
-              setError={setError}
-              onSaved={onSaved}
-              onClose={onClose}
-              onOpenTour={onOpenTour}
-            />
-          )}
+                {section === "app" && (
+                  <SettingsAppTab
+                    data={data}
+                    busy={busy}
+                    error={error}
+                    setBusy={setBusy}
+                    setError={setError}
+                    onSaved={onSaved}
+                    onClose={onClose}
+                    onOpenTour={onOpenTour}
+                  />
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
-        {tab === "profile" && (
-          <footer className="st-footer">
-            <span className={`st-save-status ${!isProfileDirty ? "saved" : ""}`}>
-              {isProfileDirty ? (
-                "Unsaved changes"
-              ) : (
-                <>
-                  <Check size={14} /> Saved
-                </>
-              )}
-            </span>
-            <button
-              type="submit"
-              form="stProfileForm"
-              className="st-btn st-btn-primary"
-              disabled={!!busy || !isProfileDirty}
-            >
-              {busy === "profile" ? "Saving…" : "Save profile"}
-            </button>
+        {section === "profile" && (
+          <footer className="st-footer st-page-footer">
+            <div className="st-page-footer-inner">
+              <span className={`st-save-status ${!isProfileDirty ? "saved" : ""}`}>
+                {isProfileDirty ? (
+                  "Unsaved changes"
+                ) : (
+                  <>
+                    <Check size={14} /> Saved
+                  </>
+                )}
+              </span>
+              <button
+                type="submit"
+                form="stProfileForm"
+                className="st-btn st-btn-primary"
+                disabled={!!busy || !isProfileDirty}
+              >
+                {busy === "profile" ? "Saving…" : "Save profile"}
+              </button>
+            </div>
           </footer>
         )}
       </section>

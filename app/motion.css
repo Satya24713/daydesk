@@ -2237,12 +2237,11 @@
 }
 
 .voice-orb-btn-done {
+  width: 46px;
   height: 46px;
-  padding: 0 18px;
+  padding: 0;
   background: #f3ede2;
   color: #1c1917;
-  font-size: var(--text-body);
-  font-weight: 600;
 }
 
 .voice-orb-btn-done:hover {

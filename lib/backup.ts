@@ -1,4 +1,5 @@
 import type { AppData, Memory } from "./types";
+import { migrateLegacyProfileToMarkdown } from "./profile.ts";
 import { hasNativeBridge, replaceTaskTrackerLinksApi } from "./client.ts";
 import { hydrateTaskTrackerLinks, loadTaskTrackerLinks, replaceTaskTrackerLinks } from "./task-tracker-links.ts";
 
@@ -325,6 +326,19 @@ export async function readBackupZip(fileBytes: Uint8Array): Promise<Record<strin
     throw new Error("Invalid workspace backup format.");
   }
   const obj = stripUnsafeKeys(parsed) as Record<string, unknown>;
+  if (obj.profile && typeof obj.profile === "object" && !Array.isArray(obj.profile)) {
+    const prof = obj.profile as Record<string, unknown>;
+    const profileMdBytes = files.get("Profile.md");
+    if (profileMdBytes) {
+      prof.profile_md = decoder.decode(profileMdBytes);
+    } else if (typeof prof.profile_md !== "string") {
+      prof.profile_md = migrateLegacyProfileToMarkdown({
+        role: typeof prof.role === "string" ? prof.role : "",
+        context: typeof prof.context === "string" ? prof.context : "",
+        goals: typeof prof.goals === "string" ? prof.goals : "",
+      });
+    }
+  }
   if (Array.isArray(obj.memories)) {
     obj.memories = obj.memories.map((m) => {
       if (!m || typeof m !== "object") return m;
@@ -418,6 +432,9 @@ export async function exportWorkspaceBackup(
         2,
       ),
     },
+    ...(data.profile.profile_md
+      ? [{ name: "Profile.md", content: data.profile.profile_md }]
+      : []),
     ...fullMemories.map((m) => ({
       name: `memories/${m.filename || `${m.id}.md`}`,
       content: m.content ?? "",

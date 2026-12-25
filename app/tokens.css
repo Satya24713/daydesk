@@ -34,8 +34,8 @@
   /* Typography */
   --font-sans: Inter, system-ui, -apple-system, sans-serif;
   --font-display: Inter, system-ui, -apple-system, sans-serif;
-  --font-editorial: "Instrument Serif", Georgia, serif;
-  --font-empty-serif: "Instrument Serif", Georgia, "Iowan Old Style", serif;
+  --font-editorial: Georgia, "Noto Serif", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, serif;
+  --font-empty-serif: Georgia, "Noto Serif", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
   --text-display: 28px;
   --text-page-title: 26px;
@@ -142,4 +142,16 @@
   --motion-ai-glow: rgba(37, 99, 235, 0.22);
   --motion-ai-glow-cyan: rgba(2, 132, 199, 0.22);
   --motion-success-glow: rgba(5, 150, 105, 0.22);
+}
+
+@media (max-width: 600px) {
+  :root {
+    --text-display: 24px;
+    --text-page-title: 22px;
+    --text-section: 15px;
+    --text-card-title: 14px;
+    --text-body: 13.5px;
+    --text-meta: 11.5px;
+    --text-micro: 10.5px;
+  }
 }

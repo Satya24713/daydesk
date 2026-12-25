@@ -201,7 +201,7 @@ function AutomationNotificationsCard({
   onToggle: (key: "taskRemindersEnabled" | "aiNotificationsEnabled") => void;
 }) {
   return (
-    <section className="auto-card" aria-label="Notification preferences">
+    <section className="auto-notif-stack" aria-label="Notification preferences">
       {!notif.hasPermission && (
         <div className="auto-perm-bar" role="status">
           <div className="auto-perm-copy">
@@ -227,35 +227,37 @@ function AutomationNotificationsCard({
         </p>
       )}
 
-      <div className="auto-notif-row">
-        <div className="auto-notif-text">
-          <span className="auto-row-title">Task due reminders</span>
-          <span className="auto-row-sub">
-            Notify at scheduled task times with 1-tap Mark Done
-          </span>
+      <article className={`auto-card auto-notif-card ${!notif.taskRemindersEnabled ? "is-paused" : ""}`}>
+        <div className="auto-notif-row">
+          <div className="auto-notif-text">
+            <span className="auto-row-title">Task due reminders</span>
+            <span className="auto-row-sub">
+              Notify at scheduled task times with 1-tap Mark Done
+            </span>
+          </div>
+          <ToggleSwitch
+            checked={notif.taskRemindersEnabled}
+            label="Task due reminders"
+            onChange={() => onToggle("taskRemindersEnabled")}
+          />
         </div>
-        <ToggleSwitch
-          checked={notif.taskRemindersEnabled}
-          label="Task due reminders"
-          onChange={() => onToggle("taskRemindersEnabled")}
-        />
-      </div>
+      </article>
 
-      <div className="auto-divider" />
-
-      <div className="auto-notif-row">
-        <div className="auto-notif-text">
-          <span className="auto-row-title">AI reply notifications</span>
-          <span className="auto-row-sub">
-            Notify when automations or background replies finish
-          </span>
+      <article className={`auto-card auto-notif-card ${!notif.aiNotificationsEnabled ? "is-paused" : ""}`}>
+        <div className="auto-notif-row">
+          <div className="auto-notif-text">
+            <span className="auto-row-title">AI reply notifications</span>
+            <span className="auto-row-sub">
+              Notify when automations or background replies finish
+            </span>
+          </div>
+          <ToggleSwitch
+            checked={notif.aiNotificationsEnabled}
+            label="AI reply notifications"
+            onChange={() => onToggle("aiNotificationsEnabled")}
+          />
         </div>
-        <ToggleSwitch
-          checked={notif.aiNotificationsEnabled}
-          label="AI reply notifications"
-          onChange={() => onToggle("aiNotificationsEnabled")}
-        />
-      </div>
+      </article>
     </section>
   );
 }

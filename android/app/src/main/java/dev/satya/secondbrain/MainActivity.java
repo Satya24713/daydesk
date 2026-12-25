@@ -875,6 +875,14 @@ public class MainActivity extends AppCompatActivity {
                     }
                     zos.closeEntry();
 
+                    JSONObject exportedProfile = workspaceHolder[0] != null ? workspaceHolder[0].optJSONObject("profile") : null;
+                    String profileMd = exportedProfile != null ? exportedProfile.optString("profile_md", "") : "";
+                    if (!profileMd.isEmpty()) {
+                        zos.putNextEntry(new ZipEntry("Profile.md"));
+                        zos.write(profileMd.getBytes(StandardCharsets.UTF_8));
+                        zos.closeEntry();
+                    }
+
                     for (String[] entry : memoryEntries) {
                         zos.putNextEntry(new ZipEntry("memories/" + entry[0]));
                         zos.write(entry[1].getBytes(StandardCharsets.UTF_8));

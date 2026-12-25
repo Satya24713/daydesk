@@ -76,6 +76,46 @@ function truncateExcerpt(text?: string | null, max = 90): string | undefined {
   return clean.length > max ? `${clean.slice(0, max)}…` : clean;
 }
 
+/** Drops a redundant trailing unit/detail when valueText already ends with it (handles cached snapshots). */
+export function sanitizeReceiptDetail(
+  valueText?: string,
+  detailText?: string,
+): string | undefined {
+  if (!detailText) return undefined;
+  const cleanDetail = detailText.trim();
+  if (!cleanDetail) return undefined;
+  if (valueText) {
+    const cleanVal = valueText.trim().toLowerCase();
+    const lowerDetail = cleanDetail.toLowerCase();
+    if (cleanVal === lowerDetail || cleanVal.endsWith(` ${lowerDetail}`)) {
+      return undefined;
+    }
+  }
+  return cleanDetail;
+}
+
+/** Derives duration between two ISO timestamps in the metric's unit (defaults to hours). */
+export function deriveIntervalValue(
+  startIso?: string | null,
+  endIso?: string | null,
+  unit?: string | null,
+): number | undefined {
+  if (!startIso || !endIso) return undefined;
+  const startMs = new Date(startIso).getTime();
+  const endMs = new Date(endIso).getTime();
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return undefined;
+  }
+  const u = (unit || "").trim().toLowerCase();
+  let divisor = 3_600_000;
+  if (u.startsWith("sec") || u === "s") {
+    divisor = 1_000;
+  } else if (u.startsWith("min") || u === "m") {
+    divisor = 60_000;
+  }
+  return Math.round(((endMs - startMs) / divisor) * 100) / 100;
+}
+
 /** Captures a static display snapshot of an action before any mutation removes the live record. */
 function snapshotMetricEntryAction(
   action: Action,
@@ -98,20 +138,24 @@ function snapshotMetricEntryAction(
     "Tracker entry";
   const unit = action.unit || metric?.unit || refMetric?.unit || "";
   const metricType = metric?.type || refMetric?.metric_type;
+  const startIso = action.recorded_at ?? existingEntry?.recorded_at;
+  const endIso = action.end_at ?? existingEntry?.end_at;
   const rawVal = action.value ?? existingEntry?.value;
+  const derivedVal =
+    (metricType === "time_interval" || Boolean(endIso)) &&
+    (rawVal === undefined || rawVal === 0)
+      ? deriveIntervalValue(startIso, endIso, unit)
+      : undefined;
+  const effectiveVal = derivedVal ?? rawVal;
   const valueText =
-    rawVal !== undefined
+    effectiveVal !== undefined
       ? metricType === "yes_no"
-        ? rawVal
+        ? effectiveVal
           ? "Yes"
           : "No"
-        : `${action.type === "metric_entry" ? "+" : ""}${formatNum(rawVal)}${unit ? ` ${unit}` : ""}`
+        : `${action.type === "metric_entry" ? "+" : ""}${formatNum(effectiveVal)}${unit ? ` ${unit}` : ""}`
       : undefined;
-  const rawTs =
-    action.end_at ||
-    existingEntry?.end_at ||
-    action.recorded_at ||
-    existingEntry?.recorded_at;
+  const rawTs = endIso || startIso;
   const timestampText = rawTs
     ? formatSnapshotTime(rawTs, tz, todayIso)
     : undefined;
@@ -183,7 +227,9 @@ function snapshotMetricAction(
       ? action.pinned
         ? "Pinned"
         : "Unpinned"
-      : unit || undefined;
+      : valueText
+        ? undefined
+        : unit || undefined;
 
   return {
     actionType: action.type,
@@ -272,6 +318,38 @@ function buildActionSnapshot(
     case "memory_update":
     case "memory_delete":
       return snapshotMemoryAction(action, data, verb, isDelete);
+    case "automation":
+    case "automation_update":
+    case "automation_delete":
+      return {
+        actionType: action.type,
+        title: action.name || "Automation",
+        detailText: action.time_hhmm
+          ? `${action.time_hhmm}${action.days?.length ? ` · ${action.days.join(", ")}` : ""}`
+          : undefined,
+        isDelete,
+        verb,
+      };
+    case "profile": {
+      const mode = action.mode;
+      const detail =
+        mode === "append_section" && action.section
+          ? `+ under ## ${action.section.replace(/^#{1,6}\s+/, "")}`
+          : mode === "patch"
+            ? "Patched Profile.md"
+            : mode === "replace" || action.profile_md !== undefined
+              ? "Saved Profile.md"
+              : action.timezone
+                ? `Timezone · ${action.timezone}`
+                : undefined;
+      return {
+        actionType: action.type,
+        title: action.name || "Profile.md",
+        detailText: detail,
+        isDelete: false,
+        verb,
+      };
+    }
     default:
       return {
         actionType: action.type,
@@ -331,6 +409,12 @@ function groupTitleForType(
       return `Created ${n} memories`;
     case "memory_update":
       return `Updated ${n} memories`;
+    case "automation_delete":
+      return `Deleted ${n} automations`;
+    case "automation":
+      return `Created ${n} automations`;
+    case "automation_update":
+      return `Updated ${n} automations`;
     default:
       return `${items[0]?.verb || "Updated"} ${n} items`;
   }

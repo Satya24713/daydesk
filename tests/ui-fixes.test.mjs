@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { entryControlForMetric } from "../lib/tracker-entry-controls.ts";
 import {
   buildActionSnapshots,
+  deriveIntervalValue,
   groupAppliedSnapshots,
+  sanitizeReceiptDetail,
 } from "../lib/action-snapshots.ts";
 import { metricStats, trackingRange } from "../lib/tracking.ts";
 
@@ -252,4 +254,53 @@ test("groupAppliedSnapshots keeps singletons separate and groups homogeneous act
   assert.equal(grouped[1].kind, "group");
   assert.equal(grouped[1].groupLabel, "Deleted 2 entries");
   assert.equal(grouped[1].sharedTitle, undefined);
+});
+
+test("buildActionSnapshots avoids duplicate unit on metric goals and derives time_interval duration", () => {
+  const proposal = [
+    {
+      type: "metric",
+      title: "Sleep",
+      metric_type: "time_interval",
+      unit: "hours",
+      goal: 8,
+    },
+    {
+      type: "metric_entry",
+      metric_ref: 0,
+      value: 0,
+      recorded_at: "2026-12-25T01:00:00+05:30",
+      end_at: "2026-12-25T10:38:00+05:30",
+    },
+    {
+      type: "metric",
+      title: "Focus",
+      metric_type: "duration",
+      unit: "minutes",
+    },
+  ];
+
+  const snapshots = buildActionSnapshots(proposal, null, "Asia/Kolkata", "2026-12-25", proposal);
+  assert.equal(snapshots[0].valueText, "Goal 8 hours");
+  assert.equal(snapshots[0].detailText, undefined);
+  assert.equal(snapshots[1].title, "Sleep");
+  assert.equal(snapshots[1].valueText, "+9.63 hours");
+  assert.equal(snapshots[2].valueText, undefined);
+  assert.equal(snapshots[2].detailText, "minutes");
+
+  assert.equal(
+    deriveIntervalValue("2026-12-25T01:00:00+05:30", "2026-12-25T01:45:00+05:30", "minutes"),
+    45,
+  );
+  assert.equal(
+    deriveIntervalValue("2026-12-25T01:00:00+05:30", "2026-12-25T01:00:30+05:30", "seconds"),
+    30,
+  );
+  assert.equal(
+    deriveIntervalValue("2026-12-25T10:38:00+05:30", "2026-12-25T01:00:00+05:30", "hours"),
+    undefined,
+  );
+  assert.equal(sanitizeReceiptDetail("Goal 8 hours", "hours"), undefined);
+  assert.equal(sanitizeReceiptDetail("Goal 8 hours", "Pinned"), "Pinned");
+  assert.equal(sanitizeReceiptDetail(undefined, "hours"), "hours");
 });

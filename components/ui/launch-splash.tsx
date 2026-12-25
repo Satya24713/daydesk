@@ -73,13 +73,9 @@ function buildSplashGreeting({
     }
   }
 
-  if (!dataReady) return greeting;
-  if (openTodayCount === 0 && completedTodayCount > 0) {
-    return `${greeting} · All done today`;
-  }
-  if (openTodayCount > 0) {
-    return `${greeting} · ${openTodayCount} left today`;
-  }
+  void dataReady;
+  void openTodayCount;
+  void completedTodayCount;
   return greeting;
 }
 

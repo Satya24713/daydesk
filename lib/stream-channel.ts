@@ -22,6 +22,8 @@ export type StreamSnapshot = {
   thinking: string;
   hasProgress: boolean;
   startedAt: number;
+  thinkingStartedAt: number | null;
+  thinkingEndedAt: number | null;
   phase: StreamPhase | null;
   toolEvents: ToolActivityEvent[];
   retrying: RetryStatus | null;
@@ -33,10 +35,21 @@ const EMPTY_SNAPSHOT: StreamSnapshot = {
   thinking: "",
   hasProgress: false,
   startedAt: 0,
+  thinkingStartedAt: null,
+  thinkingEndedAt: null,
   phase: null,
   toolEvents: [],
   retrying: null,
 };
+
+export function getThinkingDurationSec(
+  snapshot: Pick<StreamSnapshot, "thinkingStartedAt" | "thinkingEndedAt">,
+  now: number = Date.now(),
+): number {
+  if (snapshot.thinkingStartedAt === null) return 0;
+  const end = snapshot.thinkingEndedAt ?? now;
+  return Math.max(1, Math.round((end - snapshot.thinkingStartedAt) / 1000));
+}
 
 export class StreamChannel {
   private snapshot: StreamSnapshot = EMPTY_SNAPSHOT;
@@ -64,6 +77,8 @@ export class StreamChannel {
       thinking: "",
       hasProgress: false,
       startedAt: Date.now(),
+      thinkingStartedAt: null,
+      thinkingEndedAt: null,
       phase: null,
       toolEvents: [],
       retrying: null,
@@ -75,10 +90,17 @@ export class StreamChannel {
     if (!this.snapshot.active) return;
     const nextPhase = reply.length > 0 ? "answering" : this.snapshot.phase;
     const nextRetrying = reply.length > 0 ? null : this.snapshot.retrying;
+    const nextThinkingEndedAt =
+      reply.length > 0 &&
+      this.snapshot.thinkingStartedAt !== null &&
+      this.snapshot.thinkingEndedAt === null
+        ? Date.now()
+        : this.snapshot.thinkingEndedAt;
     if (
       this.snapshot.reply === reply &&
       this.snapshot.phase === nextPhase &&
-      this.snapshot.retrying === nextRetrying
+      this.snapshot.retrying === nextRetrying &&
+      this.snapshot.thinkingEndedAt === nextThinkingEndedAt
     ) {
       return;
     }
@@ -88,6 +110,7 @@ export class StreamChannel {
       hasProgress: true,
       phase: nextPhase,
       retrying: nextRetrying,
+      thinkingEndedAt: nextThinkingEndedAt,
     };
     this.emit();
   }
@@ -98,6 +121,8 @@ export class StreamChannel {
       ...this.snapshot,
       thinking: this.snapshot.thinking + delta,
       hasProgress: true,
+      thinkingStartedAt: this.snapshot.thinkingStartedAt ?? Date.now(),
+      thinkingEndedAt: null,
       phase: "thinking",
       retrying: null,
     };
@@ -131,6 +156,8 @@ export class StreamChannel {
       ...this.snapshot,
       reply: "",
       thinking: "",
+      thinkingStartedAt: null,
+      thinkingEndedAt: null,
       phase: null,
     };
     this.emit();
@@ -186,6 +213,8 @@ export class StreamChannel {
     this.snapshot = {
       ...this.snapshot,
       toolEvents: nextTools,
+      thinkingStartedAt: this.snapshot.thinkingStartedAt ?? Date.now(),
+      thinkingEndedAt: this.snapshot.reply.length > 0 ? this.snapshot.thinkingEndedAt : null,
       phase: nextPhase,
       hasProgress: true,
       retrying: null,

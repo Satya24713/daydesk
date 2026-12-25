@@ -24,9 +24,10 @@ export const taskPatch = taskSchema
 export const profileSchema = z
   .object({
     name: text(100).min(1),
-    role: text(100),
-    context: text(1000),
-    goals: text(2000),
+    role: text(100).optional().default(""),
+    context: text(1000).optional().default(""),
+    goals: text(2000).optional().default(""),
+    profile_md: z.string().max(2000).optional().default(""),
     timezone: z
       .string()
       .max(100)
@@ -99,6 +100,36 @@ const baseActionSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("memory_delete"), id: text(100).min(1) }).strict(),
+  z
+    .object({
+      type: z.literal("automation"),
+      name: text(120).min(1),
+      time_hhmm: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+      prompt: text(4000).min(1),
+      enabled: z.boolean().optional(),
+      days: z.array(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).min(1).optional(),
+      include_tasks: z.boolean().optional(),
+      include_trackers: z.boolean().optional(),
+      include_journal: z.boolean().optional(),
+      memory_ids: z.array(text(100).min(1)).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("automation_update"),
+      id: text(100).min(1),
+      name: text(120).min(1).optional(),
+      time_hhmm: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+      prompt: text(4000).min(1).optional(),
+      enabled: z.boolean().optional(),
+      days: z.array(z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun"])).min(1).optional(),
+      include_tasks: z.boolean().optional(),
+      include_trackers: z.boolean().optional(),
+      include_journal: z.boolean().optional(),
+      memory_ids: z.array(text(100).min(1)).optional(),
+    })
+    .strict(),
+  z.object({ type: z.literal("automation_delete"), id: text(100).min(1) }).strict(),
   taskSchema.extend({
     type: z.literal("task"),
     metric_id: text(100).min(1).optional(),
@@ -118,6 +149,12 @@ const baseActionSchema = z.discriminatedUnion("type", [
       context: text(1000).optional(),
       goals: text(2000).optional(),
       timezone: profileSchema.shape.timezone.optional(),
+      mode: z.enum(["patch", "append_section", "replace"]).optional(),
+      old_text: z.string().max(2000).optional(),
+      new_text: z.string().max(2000).optional(),
+      section: text(120).min(1).optional(),
+      content: z.string().max(1500).optional(),
+      profile_md: z.string().max(2000).optional(),
     })
     .strict(),
 ]);
@@ -149,6 +186,89 @@ const validatedActionSchema = baseActionSchema.superRefine((action, ctx) => {
       message: "Time intervals need a unit of min, hours, or seconds.",
       path: ["unit"],
     });
+  }
+  if (action.type === "profile") {
+    const mode = action.mode;
+    if (mode === "patch") {
+      if (!action.old_text || !action.old_text.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile patch requires a non-empty old_text.",
+          path: ["old_text"],
+        });
+      }
+      if (action.new_text === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile patch requires new_text.",
+          path: ["new_text"],
+        });
+      }
+      if (action.section !== undefined || action.content !== undefined || action.profile_md !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile patch cannot be combined with section, content, or profile_md.",
+          path: ["mode"],
+        });
+      }
+    } else if (mode === "append_section") {
+      if (!action.section || !action.section.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile append_section requires section.",
+          path: ["section"],
+        });
+      }
+      if (!action.content || !action.content.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile append_section requires non-empty content.",
+          path: ["content"],
+        });
+      }
+      if (action.old_text !== undefined || action.new_text !== undefined || action.profile_md !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile append_section cannot be combined with old_text, new_text, or profile_md.",
+          path: ["mode"],
+        });
+      }
+    } else if (mode === "replace") {
+      if (action.profile_md === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile replace requires profile_md.",
+          path: ["profile_md"],
+        });
+      }
+      if (
+        action.old_text !== undefined ||
+        action.new_text !== undefined ||
+        action.section !== undefined ||
+        action.content !== undefined
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "profile replace cannot be combined with patch or append_section fields.",
+          path: ["mode"],
+        });
+      }
+    } else {
+      if (action.old_text !== undefined || action.new_text !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Set mode: 'patch' when using old_text and new_text.",
+          path: ["mode"],
+        });
+      }
+      if (action.section !== undefined || action.content !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Set mode: 'append_section' when using section and content.",
+          path: ["mode"],
+        });
+      }
+    }
   }
   if (action.type === "metric_entry") {
     const hasId = Boolean(action.metric_id);
