@@ -1,6 +1,6 @@
 "use client";
 
-import { createElement, useMemo, useState, type ComponentType } from "react";
+import { createElement, useEffect, useMemo, useState, type ComponentType } from "react";
 import { createPortal } from "react-dom";
 import {
   Activity,
@@ -474,6 +474,17 @@ export function TrackerIconPicker({
   const [query, setQuery] = useState("");
   const vp = useVisualViewport();
   const normalizedQuery = query.trim().toLowerCase();
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const groupedIcons = useMemo(
     () =>

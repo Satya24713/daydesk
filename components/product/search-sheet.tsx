@@ -6,7 +6,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { ArrowLeft, Check, ChevronRight, FileText, Search, X } from "lucide-react";
+import { ArrowLeft, Brain, Check, ChevronRight, FileText, Search, X } from "lucide-react";
 import { api } from "@/lib/client";
 import {
   buildSearchIndex,
@@ -20,7 +20,7 @@ import {
 import { priorityLabel, tagColors } from "@/lib/task-display";
 import { MOTION_DURATION, staggerStyle } from "@/lib/motion";
 import { useSheetDrag } from "@/lib/use-sheet-drag";
-import type { Journal, Task } from "@/lib/types";
+import type { Journal, Memory, Task } from "@/lib/types";
 
 function HighlightedText({ text, query }: { text: string; query: string }) {
   const ranges = getHighlightRanges(text, query);
@@ -44,6 +44,7 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
 type ResultAction =
   | { kind: "task"; task: Task }
   | { kind: "note"; note: Journal }
+  | { kind: "brain"; memory: Memory }
   | { kind: "tag"; tag: string };
 
 import { readStorage, writeStorage } from "@/lib/storage";
@@ -216,7 +217,8 @@ function SearchResultsList({
 }) {
   const tagOffset = 0;
   const taskOffset = results.tags.length;
-  const noteOffset = taskOffset + results.tasks.length;
+  const brainOffset = taskOffset + results.tasks.length;
+  const noteOffset = brainOffset + results.memories.length;
   return (
     <>
       {results.tags.length > 0 && (
@@ -299,6 +301,49 @@ function SearchResultsList({
         </div>
       )}
 
+      {results.memories.length > 0 && (
+        <div className="ss-group">
+          <p className="ss-section-label">Brain ({results.memories.length})</p>
+          <div className="ss-result-list">
+            {results.memories.map(({ memory, snippet }, i) => {
+              const idx = brainOffset + i;
+              const isSolution = memory.area === "solution";
+              return (
+                <button
+                  key={memory.id}
+                  type="button"
+                  data-ss-item
+                  className={`ss-result-row ss-stagger-item ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  style={staggerStyle(idx)}
+                  onClick={() => onTrigger({ kind: "brain", memory })}
+                >
+                  <span className="ss-row-icon" aria-hidden="true">
+                    <Brain size={15} />
+                  </span>
+                  <div className="ss-row-main">
+                    <p className="ss-row-title">
+                      <HighlightedText
+                        text={memory.title || memory.filename || "Brain page"}
+                        query={trimmedQuery}
+                      />
+                    </p>
+                    <p className="ss-row-snippet">
+                      <HighlightedText text={snippet} query={trimmedQuery} />
+                    </p>
+                  </div>
+                  <div className="ss-task-right">
+                    <span className="ss-cat-tag">
+                      {isSolution ? "Solution" : "Note"}
+                    </span>
+                    <ChevronRight size={15} className="ss-chevron" />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {results.notes.length > 0 && (
         <div className="ss-group">
           <p className="ss-section-label">Notes ({results.notes.length})</p>
@@ -343,6 +388,7 @@ const SCOPE_OPTIONS = [
   ["all", "All"],
   ["task", "Tasks"],
   ["note", "Notes"],
+  ["brain", "Brain"],
   ["tag", "Tags"],
 ] as const;
 
@@ -351,6 +397,7 @@ export function SearchSheet({
   initialScope = "all",
   tasks,
   journal,
+  memories = [],
   tags,
   tagItems,
   timezone,
@@ -358,12 +405,14 @@ export function SearchSheet({
   onClose,
   onSelectTask,
   onSelectNote,
+  onSelectMemory,
   onSelectTag,
 }: {
   open: boolean;
   initialScope?: SearchScope;
   tasks: Task[];
   journal: Journal[];
+  memories?: Memory[];
   tags: string[];
   tagItems: SearchTagItem[];
   timezone: string;
@@ -371,6 +420,7 @@ export function SearchSheet({
   onClose: () => void;
   onSelectTask: (task: Task) => void;
   onSelectNote: (note: Journal) => void;
+  onSelectMemory?: (memory: Memory) => void;
   onSelectTag: (tag: string) => void;
 }) {
   const [query, setQuery] = useState("");
@@ -413,8 +463,8 @@ export function SearchSheet({
   }
 
   const index = useMemo(
-    () => buildSearchIndex(tasks, journal, tagItems, timezone, now),
-    [tasks, journal, tagItems, timezone, now],
+    () => buildSearchIndex(tasks, journal, tagItems, timezone, now, memories),
+    [tasks, journal, tagItems, timezone, now, memories],
   );
 
   const normalizedQuery = query.trim();
@@ -447,7 +497,7 @@ export function SearchSheet({
     if (!shouldQueryFts) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      const ftsScope = scope === "task" || scope === "note" ? scope : "all";
+      const ftsScope = scope === "brain" ? "memory" : scope === "task" || scope === "note" ? scope : "all";
       api<RemoteFtsPayload>(
         `search?q=${encodeURIComponent(normalizedQuery)}&scope=${encodeURIComponent(ftsScope)}&limit=40`,
       )
@@ -487,6 +537,7 @@ export function SearchSheet({
     return [
       ...results.tags.map((r) => ({ kind: "tag" as const, tag: r.tag.name })),
       ...results.tasks.map((r) => ({ kind: "task" as const, task: r.task })),
+      ...results.memories.map((r) => ({ kind: "brain" as const, memory: r.memory })),
       ...results.notes.map((r) => ({ kind: "note" as const, note: r.note })),
     ];
   }, [showCalmState, upNextTasks, results]);
@@ -533,6 +584,7 @@ export function SearchSheet({
     requestClose();
     if (action.kind === "task") onSelectTask(action.task);
     else if (action.kind === "note") onSelectNote(action.note);
+    else if (action.kind === "brain") onSelectMemory?.(action.memory);
     else onSelectTag(action.tag);
   }
 
@@ -598,7 +650,7 @@ export function SearchSheet({
                 className="ss-input"
                 type="search"
                 value={query}
-                placeholder="Search tasks, notes, tags…"
+                placeholder="Search tasks, notes, brain, tags…"
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}

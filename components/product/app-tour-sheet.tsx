@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity, BookOpen, Check, ChevronLeft, ChevronRight,
   KeyRound, LayoutGrid, Mic, Plus, Sparkles, Sun, X,
@@ -38,6 +38,17 @@ export function AppTourSheet({
   const [waterCount, setWaterCount] = useState(2);
   const [activePrompt, setActivePrompt] = useState<string | null>(null);
   const swipeX = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose]);
 
   const total = STEPS.length;
   const current = STEPS[step];
@@ -208,7 +219,7 @@ export function AppTourSheet({
               {chosen ? (
                 <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--muted)]/60 p-3.5 text-[13px]">
                   <p className="text-[var(--foreground,#111827)]">{chosen.reply}</p>
-                  <div className="flex items-center gap-2 rounded-xl border border-[var(--accent)]/30 bg-white px-2.5 py-2 text-[12px] font-medium text-[var(--accent-foreground,#294cdd)]">
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--accent)]/30 bg-[var(--bg-surface,#ffffff)] px-2.5 py-2 text-[12px] font-medium text-[var(--accent-foreground,#294cdd)]">
                     <Sparkles size={13} />
                     <span>{chosen.action}</span>
                   </div>
@@ -259,7 +270,7 @@ export function AppTourSheet({
         <footer className="flex items-center justify-between gap-2 border-t border-[var(--border)] px-5 py-3">
           <button
             type="button"
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] disabled:opacity-40"
+            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] disabled:opacity-40"
             disabled={step === 0}
             onClick={() => goTo(step - 1)}
           >
@@ -267,7 +278,7 @@ export function AppTourSheet({
             <span>Back</span>
           </button>
 
-          <div className="flex items-center gap-1.5" role="tablist" aria-label="Tour progress">
+          <div className="flex items-center gap-0.5" role="tablist" aria-label="Tour progress">
             {STEPS.map((s, idx) => (
               <button
                 key={s.id}
@@ -275,16 +286,21 @@ export function AppTourSheet({
                 role="tab"
                 aria-selected={idx === step}
                 aria-label={`Go to card ${idx + 1}: ${s.title}`}
-                className={`h-1.5 rounded-full transition-all ${idx === step ? "w-5 bg-[var(--accent)]" : "w-1.5 bg-[var(--border-strong,rgba(15,23,42,0.2))]"}`}
+                className="flex h-9 items-center justify-center rounded-full px-1.5"
                 onClick={() => goTo(idx)}
-              />
+              >
+                <span
+                  aria-hidden="true"
+                  className={`block h-1.5 rounded-full transition-all ${idx === step ? "w-5 bg-[var(--accent)]" : "w-1.5 bg-[var(--border-strong,rgba(15,23,42,0.2))]"}`}
+                />
+              </button>
             ))}
           </div>
 
           {!isLast ? (
             <button
               type="button"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-semibold text-[var(--accent-foreground,#294cdd)]"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-semibold text-[var(--accent-foreground,#294cdd)]"
               onClick={() => goTo(step + 1)}
             >
               <span>Next</span>
@@ -293,7 +309,7 @@ export function AppTourSheet({
           ) : (
             <button
               type="button"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)]"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-[var(--muted-foreground)]"
               onClick={() => { haptic("light"); onClose(); }}
             >
               <span>Done</span>

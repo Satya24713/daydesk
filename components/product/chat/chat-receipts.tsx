@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useMemo, useState } from "react";
-import { Check, ChevronRight, Trash2 } from "lucide-react";
+import { Check, ChevronRight, RotateCcw, Trash2 } from "lucide-react";
 import {
   buildActionSnapshots,
   deriveIntervalValue,
@@ -13,11 +13,16 @@ import type { Action, AppData } from "@/lib/types";
 import { NUMBER_FMT, formatShortDate, resolveReferencedMetric } from "./chat-formatters";
 
 type AppliedReceiptListProps = {
+  messageId?: string;
   actions: Action[];
   snapshots?: AppliedActionSnapshot[];
   data: AppData | null;
   tz: string;
   todayIso: string;
+  isAutoApplied?: boolean;
+  canUndo?: boolean;
+  isUndoing?: boolean;
+  onUndo?: (id: string) => void;
 };
 
 export const AiThinkingIndicator = memo(function AiThinkingIndicator({ label }: { label: string }) {
@@ -196,12 +201,18 @@ function GenericReceiptRow({ item }: { item: AppliedActionSnapshot }) {
 }
 
 export const AppliedReceiptList = memo(function AppliedReceiptList({
+  messageId,
   actions,
   snapshots,
   data,
   tz,
   todayIso,
+  isAutoApplied = false,
+  canUndo = false,
+  isUndoing = false,
+  onUndo,
 }: AppliedReceiptListProps) {
+  const [diffExpanded, setDiffExpanded] = useState(false);
   const resolved = useMemo(
     () =>
       snapshots && snapshots.length === actions.length
@@ -213,6 +224,68 @@ export const AppliedReceiptList = memo(function AppliedReceiptList({
     () => groupAppliedSnapshots(resolved, actions),
     [resolved, actions],
   );
+
+  if (isAutoApplied) {
+    const showUndo = Boolean(canUndo && messageId && onUndo);
+    const label =
+      resolved.length === 1
+        ? "Auto-applied · 1 change"
+        : `Auto-applied · ${resolved.length} changes`;
+    return (
+      <div className={`receipt-card is-auto-applied ${diffExpanded ? "is-expanded" : ""}`}>
+        <div className="receipt-auto-bar">
+          <button
+            type="button"
+            className="receipt-auto-toggle"
+            aria-expanded={diffExpanded}
+            onClick={() => setDiffExpanded((open) => !open)}
+          >
+            <span className="receipt-dot">
+              <Check size={11} strokeWidth={2.7} aria-hidden="true" />
+            </span>
+            <span className="receipt-auto-label">{label}</span>
+            <ChevronRight
+              size={13.5}
+              strokeWidth={2.2}
+              className="receipt-group-chevron"
+              aria-hidden="true"
+            />
+          </button>
+          {showUndo && (
+            <button
+              type="button"
+              className="receipt-undo-btn"
+              disabled={isUndoing}
+              onClick={() => onUndo!(messageId!)}
+            >
+              <RotateCcw size={11.5} strokeWidth={2.2} aria-hidden="true" />
+              <span>{isUndoing ? "Undoing…" : "Undo"}</span>
+            </button>
+          )}
+        </div>
+        {diffExpanded && (
+          <ul className="receipt-tree" aria-label={label}>
+            {resolved.map((item, idx) => {
+              const meta = [item.verb, item.timestampText, item.detailText]
+                .filter(Boolean)
+                .join(" · ");
+              return (
+                <li className="receipt-tree-item" key={idx}>
+                  <div className="receipt-tree-main">
+                    <span className={item.isDelete || item.verb === "Completed" ? "is-strike" : undefined}>
+                      <strong>{item.title}</strong>
+                      {item.valueText ? ` · ${item.valueText}` : ""}
+                    </span>
+                    {meta && <span className="receipt-tree-meta tabular">{meta}</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="receipt-card">

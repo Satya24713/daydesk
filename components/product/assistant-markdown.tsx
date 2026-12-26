@@ -155,15 +155,53 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
   content,
   streaming = false,
   compact = false,
+  onWikiLinkClick,
 }: {
   content: string;
   streaming?: boolean;
   compact?: boolean;
+  onWikiLinkClick?: (target: string) => void;
 }) {
   const normalized = useMemo(
     () => normalizeMarkdownForRender(content, streaming),
     [content, streaming],
   );
+
+  const components = useMemo<Components>(() => {
+    if (!onWikiLinkClick) return MARKDOWN_COMPONENTS;
+    return {
+      ...MARKDOWN_COMPONENTS,
+      a({ href, children, ...props }) {
+        if (href && href.startsWith("#brain-link:")) {
+          const target = decodeURIComponent(href.slice("#brain-link:".length));
+          return (
+            <button
+              type="button"
+              className="md-wikilink"
+              onClick={() => onWikiLinkClick(target)}
+            >
+              {children}
+            </button>
+          );
+        }
+        if (!isSafeMarkdownUrl(href)) {
+          return <span className="md-link-disabled">{children}</span>;
+        }
+        const isHash = href?.trim().startsWith("#");
+        return (
+          <a
+            href={href}
+            className="md-link"
+            target={isHash ? undefined : "_blank"}
+            rel={isHash ? undefined : "noopener noreferrer"}
+            {...props}
+          >
+            {children}
+          </a>
+        );
+      },
+    };
+  }, [onWikiLinkClick]);
 
   if (!normalized) return null;
 
@@ -175,7 +213,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
     >
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
-        components={MARKDOWN_COMPONENTS}
+        components={components}
       >
         {normalized}
       </ReactMarkdown>

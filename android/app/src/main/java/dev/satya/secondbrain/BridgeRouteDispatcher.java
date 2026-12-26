@@ -32,13 +32,15 @@ final class BridgeRouteDispatcher {
             }
             JSONObject ws = dbHelper.getWorkspaceData(bridge.hasGeminiKey(), bridge.hasAiKey(), bridge.getAiBaseUrl(), true, busy);
             ws.put("customInstructions", bridge.getCustomInstructions());
+            ws.put("autonomyPolicy", AutonomyPolicy.getPolicyJson(context));
             return ws.toString();
         }
         if ("search".equals(route) && "GET".equals(method)) {
             String q = uri.getQueryParameter("q");
             String scope = uri.getQueryParameter("scope");
             int limit = parseQueryInt(uri.getQueryParameter("limit"), 40);
-            return dbHelper.searchWorkspaceFts(q, scope, limit).toString();
+            return HybridSearchEngine.hybridSearchWorkspace(
+                    dbHelper, LocalEmbedder.getInstance(context), q, scope, limit).toString();
         }
         if ("tasks/archive".equals(route) && "GET".equals(method)) {
             String before = uri.getQueryParameter("before");
@@ -61,11 +63,17 @@ final class BridgeRouteDispatcher {
             return dbHelper.listJournalPage(before, beforeId, limit).toString();
         }
         if ("journal".equals(route) && "POST".equals(method)) {
-            return dbHelper.createJournal(body).toString();
+            JSONObject created = dbHelper.createJournal(body);
+            BrainIndexer.getInstance(context, dbHelper).scheduleJournal(created.optString("id", ""));
+            return created.toString();
         }
         if (route.startsWith("journal/")) {
             String id = route.substring("journal/".length());
-            if ("PATCH".equals(method)) return dbHelper.updateJournal(id, body).toString();
+            if ("PATCH".equals(method)) {
+                String res = dbHelper.updateJournal(id, body).toString();
+                BrainIndexer.getInstance(context, dbHelper).scheduleJournal(id);
+                return res;
+            }
             if ("DELETE".equals(method)) return dbHelper.deleteJournal(id).toString();
         }
         if ("profile".equals(route) && ("POST".equals(method) || "PATCH".equals(method))) {
@@ -114,15 +122,91 @@ final class BridgeRouteDispatcher {
         if (route.startsWith("metric-entries/")) {
             return handleMetricEntryItemRoute(route.substring("metric-entries/".length()), method, body);
         }
+        if ("brain/health".equals(route) || "brain/lint".equals(route)) {
+            if ("GET".equals(method) || "POST".equals(method)) {
+                JSONArray allMems = dbHelper.listMemories(true);
+                JSONObject report = BrainEngine.analyzeBrain(allMems);
+                HybridSearchEngine.enrichBrainHealthWithSemanticDuplicates(report, dbHelper, allMems);
+                return report.toString();
+            }
+        }
+        if ("brain/embeddings/status".equals(route) && "GET".equals(method)) {
+            LocalEmbedder embedder = LocalEmbedder.getInstance(context);
+            BrainIndexer indexer = BrainIndexer.getInstance(context, dbHelper);
+            return embedder.getStatusJson(dbHelper, indexer).toString();
+        }
+        if ("brain/embeddings/toggle".equals(route) && "POST".equals(method)) {
+            LocalEmbedder embedder = LocalEmbedder.getInstance(context);
+            boolean enabled = body != null && body.optBoolean("enabled", true);
+            embedder.setEnabled(enabled);
+            BrainIndexer indexer = BrainIndexer.getInstance(context, dbHelper);
+            if (enabled && embedder.isModelDownloaded()) {
+                indexer.scheduleFullReindex(false);
+            }
+            return embedder.getStatusJson(dbHelper, indexer).toString();
+        }
+        if ("brain/embeddings/download".equals(route) && "POST".equals(method)) {
+            LocalEmbedder embedder = LocalEmbedder.getInstance(context);
+            BrainIndexer indexer = BrainIndexer.getInstance(context, dbHelper);
+            embedder.startDownload(() -> indexer.scheduleFullReindex(false));
+            return embedder.getStatusJson(dbHelper, indexer).toString();
+        }
+        if ("brain/embeddings/cancel".equals(route) && "POST".equals(method)) {
+            LocalEmbedder embedder = LocalEmbedder.getInstance(context);
+            embedder.cancelDownload();
+            return embedder.getStatusJson(dbHelper, BrainIndexer.getInstance(context, dbHelper)).toString();
+        }
+        if ("brain/embeddings/reindex".equals(route) && "POST".equals(method)) {
+            LocalEmbedder embedder = LocalEmbedder.getInstance(context);
+            BrainIndexer indexer = BrainIndexer.getInstance(context, dbHelper);
+            boolean force = body != null && body.optBoolean("force", false);
+            indexer.scheduleFullReindex(force);
+            return embedder.getStatusJson(dbHelper, indexer).toString();
+        }
+        if ("brain/embeddings/delete".equals(route) && ("POST".equals(method) || "DELETE".equals(method))) {
+            LocalEmbedder embedder = LocalEmbedder.getInstance(context);
+            embedder.deleteModel();
+            dbHelper.clearAllVectorChunks();
+            return embedder.getStatusJson(dbHelper, BrainIndexer.getInstance(context, dbHelper)).toString();
+        }
         if ("memories".equals(route)) {
             if ("GET".equals(method)) return dbHelper.listMemories(false).toString();
-            if ("POST".equals(method)) return dbHelper.createMemory(body).toString();
+            if ("POST".equals(method)) {
+                JSONObject created = dbHelper.createMemory(body);
+                BrainIndexer.getInstance(context, dbHelper).scheduleMemory(created.optString("id", ""));
+                return created.toString();
+            }
         }
         if (route.startsWith("memories/")) {
             String id = route.substring("memories/".length());
             if ("GET".equals(method)) return dbHelper.getMemory(id).toString();
-            if ("PATCH".equals(method)) return dbHelper.updateMemory(id, body).toString();
+            if ("PATCH".equals(method)) {
+                String res = dbHelper.updateMemory(id, body).toString();
+                BrainIndexer.getInstance(context, dbHelper).scheduleMemory(id);
+                return res;
+            }
             if ("DELETE".equals(method)) return dbHelper.deleteMemory(id).toString();
+        }
+        if ("reminders".equals(route)) {
+            if ("GET".equals(method)) return dbHelper.listReminders().toString();
+            if ("POST".equals(method)) {
+                JSONObject created = dbHelper.createReminder(body);
+                AlarmScheduler.scheduleReminder(context.getApplicationContext(), created);
+                return created.toString();
+            }
+        }
+        if (route.startsWith("reminders/")) {
+            String id = route.substring("reminders/".length());
+            if ("GET".equals(method)) return dbHelper.getReminder(id).toString();
+            if ("PATCH".equals(method)) {
+                JSONObject updated = dbHelper.updateReminder(id, body);
+                AlarmScheduler.scheduleReminder(context.getApplicationContext(), updated);
+                return updated.toString();
+            }
+            if ("DELETE".equals(method)) {
+                AlarmScheduler.cancelReminder(context.getApplicationContext(), id);
+                return dbHelper.deleteReminder(id).toString();
+            }
         }
         return null;
     }
@@ -187,6 +271,37 @@ final class BridgeRouteDispatcher {
         dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
         WidgetUpdater.refreshAll(context);
         return applyResult.toString();
+    }
+
+    String handleAssistantUndoRoute(JSONObject body) throws Exception {
+        String messageId = body.optString("messageId", "").trim();
+        if (messageId.isEmpty()) throw new Exception("Choose a change to undo.");
+        JSONObject undoResult = dbHelper.undoProposal(messageId);
+        JSONArray affectedTasks = undoResult.optJSONArray("affectedTaskIds");
+        if (affectedTasks != null) {
+            for (int i = 0; i < affectedTasks.length(); i++) {
+                bridge.syncTaskAlarm(affectedTasks.optString(i, ""));
+            }
+            undoResult.remove("affectedTaskIds");
+        }
+        BrainIndexer indexer = BrainIndexer.getInstance(context, dbHelper);
+        JSONArray affectedMemories = undoResult.optJSONArray("affectedMemoryIds");
+        if (affectedMemories != null) {
+            for (int i = 0; i < affectedMemories.length(); i++) {
+                indexer.scheduleMemory(affectedMemories.optString(i, ""));
+            }
+            undoResult.remove("affectedMemoryIds");
+        }
+        JSONArray affectedJournal = undoResult.optJSONArray("affectedJournalIds");
+        if (affectedJournal != null) {
+            for (int i = 0; i < affectedJournal.length(); i++) {
+                indexer.scheduleJournal(affectedJournal.optString(i, ""));
+            }
+            undoResult.remove("affectedJournalIds");
+        }
+        dbExecutor.execute(() -> AlarmScheduler.rescheduleAll(context.getApplicationContext()));
+        WidgetUpdater.refreshAll(context);
+        return undoResult.toString();
     }
 
     String handleAutomationsAndLinksRoute(String route, String method, JSONObject body) throws Exception {

@@ -30,6 +30,7 @@ function tagHue(tag: string) {
 }
 
 export type TagColorVars = {
+  "--tag-hue": string;
   "--tag-color": string;
   "--tag-bg": string;
   "--tag-border": string;
@@ -63,8 +64,13 @@ export function computeAllTagColors(allTags: string[]): Map<string, TagColorVars
       candidate = (candidate + 137) % 360;
     }
     used.push(candidate);
+    // Yellow/lime/green hues have higher relative luminance in HSL and need
+    // lower lightness to maintain >= 4.5:1 contrast on pale tinted backgrounds.
+    const needsDarker = candidate >= 35 && candidate <= 175;
+    const lightness = needsDarker ? 26 : 33;
     palette.set(name, {
-      "--tag-color": `hsl(${candidate} 58% 34%)`,
+      "--tag-hue": String(candidate),
+      "--tag-color": `hsl(${candidate} 60% ${lightness}%)`,
       "--tag-bg": `hsl(${candidate} 70% 96%)`,
       "--tag-border": `hsl(${candidate} 52% 86%)`,
     });
@@ -77,11 +83,14 @@ export function computeAllTagColors(allTags: string[]): Map<string, TagColorVars
 export function tagColors(tag: string, allTags: string[] = [tag]): TagColorVars {
   const list = allTags.includes(tag) ? allTags : [...allTags, tag];
   const palette = computeAllTagColors(list);
+  const hue = tagHue(tag);
+  const lightness = hue >= 35 && hue <= 175 ? 26 : 33;
   return (
     palette.get(tag) ?? {
-      "--tag-color": `hsl(${tagHue(tag)} 58% 34%)`,
-      "--tag-bg": `hsl(${tagHue(tag)} 70% 96%)`,
-      "--tag-border": `hsl(${tagHue(tag)} 52% 86%)`,
+      "--tag-hue": String(hue),
+      "--tag-color": `hsl(${hue} 60% ${lightness}%)`,
+      "--tag-bg": `hsl(${hue} 70% 96%)`,
+      "--tag-border": `hsl(${hue} 52% 86%)`,
     }
   );
 }

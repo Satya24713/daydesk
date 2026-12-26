@@ -18,6 +18,7 @@ final class KeystoreHelper {
     static final String PREF_GEMINI_KEY_ENC = "gemini_api_key_enc";
     static final String PREF_AI_KEY_ENC = "ai_api_key_enc";
     static final String PREF_AI_BASE_URL = "ai_base_url";
+    static final String PREF_GROQ_KEY_ENC = "groq_api_key_enc";
     static final String DEFAULT_AI_BASE_URL = "";
     private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
     private static final String KEY_ALIAS = "second_brain_gemini_key_v1";
@@ -113,6 +114,28 @@ final class KeystoreHelper {
                 && key.length() >= 20
                 && key.length() <= 256
                 && key.matches("^[\\x21-\\x7E]{20,256}$");
+    }
+
+    static String getGroqKey(SharedPreferences prefs) {
+        synchronized (KEY_LOCK) {
+            String encrypted = prefs.getString(PREF_GROQ_KEY_ENC, null);
+            if (encrypted != null && !encrypted.isEmpty()) {
+                try {
+                    String decrypted = decryptKey(encrypted);
+                    return decrypted != null && !decrypted.trim().isEmpty() ? decrypted.trim() : null;
+                } catch (Exception ignored) {
+                    return null;
+                }
+            }
+            return null;
+        }
+    }
+
+    static boolean isValidGroqKey(String key) {
+        return key != null
+                && key.length() >= 16
+                && key.length() <= 256
+                && key.matches("^[\\x21-\\x7E]{16,256}$");
     }
 
     static String getAiKey(SharedPreferences prefs) {

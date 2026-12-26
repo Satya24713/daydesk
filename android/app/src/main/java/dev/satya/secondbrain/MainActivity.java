@@ -15,9 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
-import android.speech.RecognitionListener;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
+
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -36,6 +34,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
 import java.util.ArrayList;
 import java.io.IOException;
@@ -50,6 +49,7 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
+    private FrameLayout rootLayout;
     private DatabaseHelper dbHelper;
     private AndroidBridge bridge;
     private ValueCallback<Uri[]> fileCallback;
@@ -63,15 +63,8 @@ public class MainActivity extends AppCompatActivity {
     private static final int REQUEST_RECORD_AUDIO = 505;
     private static final int REQUEST_POST_NOTIFICATIONS = 506;
     public static volatile boolean isAppInForeground = false;
-    private SpeechRecognizer speechRecognizer;
+    private VoiceController voiceController;
     private boolean pendingVoiceStart = false;
-    private boolean voiceActive = false;
-    private int voiceConsecutiveErrors = 0;
-    private static final int MAX_CONSECUTIVE_VOICE_ERRORS = 3;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private Runnable voiceRestartRunnable;
-    private Intent voiceRecognizerIntent;
-    private long lastVoiceRmsAt = 0L;
     private static final String STATE_PENDING_EXPORT_FILENAME = "pending_export_filename";
     private static final String STATE_PENDING_EXPORT_CONTENT = "pending_export_content";
 
@@ -86,24 +79,22 @@ public class MainActivity extends AppCompatActivity {
             pendingExportContent = savedInstanceState.getString(STATE_PENDING_EXPORT_CONTENT);
         }
 
-        Window window = getWindow();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-            window.setStatusBarColor(Color.parseColor("#FCFCFD"));
-        }
-
         dbHelper = DatabaseHelper.getInstance(getApplicationContext());
+        voiceController = new VoiceController(getApplicationContext());
 
-        FrameLayout root = new FrameLayout(this);
-        root.setFitsSystemWindows(true);
-        root.setBackgroundColor(Color.parseColor("#FCFCFD"));
+        rootLayout = new FrameLayout(this);
+        rootLayout.setFitsSystemWindows(true);
+        String savedUiTheme = getSharedPreferences(AndroidBridge.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString("ui_theme", "light");
+        applySystemBarsTheme("dark".equals(savedUiTheme) ? "dark" : "light");
 
         webView = new WebView(this);
-        root.addView(webView, new FrameLayout.LayoutParams(
+        webView.setBackgroundColor(Color.parseColor("dark".equals(savedUiTheme) ? "#1B1612" : "#F4EEE4"));
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
-        setContentView(root);
+        setContentView(rootLayout);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -258,7 +249,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         isAppInForeground = false;
         WidgetUpdater.setMutationListener(null);
-        if (voiceActive) {
+        if (voiceController != null && voiceController.isRecording()) {
             stopVoiceInput();
         }
         if (!exportExecutor.isShutdown()) {
@@ -320,28 +311,6 @@ public class MainActivity extends AppCompatActivity {
         intent.setAction(Intent.ACTION_MAIN);
     }
 
-    private void cancelVoiceRestart() {
-        if (voiceRestartRunnable != null) {
-            mainHandler.removeCallbacks(voiceRestartRunnable);
-            voiceRestartRunnable = null;
-        }
-    }
-
-    private void scheduleVoiceRestart(long delayMs) {
-        cancelVoiceRestart();
-        voiceRestartRunnable = () -> {
-            if (!voiceActive || isFinishing() || isDestroyed()
-                    || speechRecognizer == null || voiceRecognizerIntent == null) {
-                return;
-            }
-            try {
-                speechRecognizer.cancel();
-                speechRecognizer.startListening(voiceRecognizerIntent);
-            } catch (Exception ignored) { }
-        };
-        mainHandler.postDelayed(voiceRestartRunnable, delayMs);
-    }
-
     public void startVoiceInput() {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
@@ -356,106 +325,20 @@ public class MainActivity extends AppCompatActivity {
                 );
                 return;
             }
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                if (bridge != null) bridge.emitVoiceEvent("error", "Speech recognition is not available on this device.");
-                return;
+            if (voiceController == null) {
+                voiceController = new VoiceController(getApplicationContext());
             }
-            voiceActive = true;
-            voiceConsecutiveErrors = 0;
-            cancelVoiceRestart();
-            if (speechRecognizer == null) {
-                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-                speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                    @Override
-                    public void onReadyForSpeech(Bundle params) {
-                        lastVoiceRmsAt = 0L;
-                        if (bridge != null) bridge.emitVoiceEvent("listening", "");
-                    }
-                    @Override
-                    public void onBeginningOfSpeech() { }
-                    @Override
-                    public void onRmsChanged(float rmsdB) {
-                        long now = SystemClock.elapsedRealtime();
-                        if (now - lastVoiceRmsAt < 60L) return;
-                        lastVoiceRmsAt = now;
-                        float level = Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f));
-                        if (bridge != null) bridge.emitVoiceRms(level);
-                    }
-                    @Override
-                    public void onBufferReceived(byte[] buffer) { }
-                    @Override
-                    public void onEndOfSpeech() {
-                        if (!voiceActive && bridge != null) bridge.emitVoiceEvent("ended", "");
-                    }
-                    @Override
-                    public void onError(int error) {
-                        if (!voiceActive) return;
-                        if (error == SpeechRecognizer.ERROR_NO_MATCH
-                                || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                            scheduleVoiceRestart(180L);
-                            return;
-                        }
-                        if (error == SpeechRecognizer.ERROR_AUDIO
-                                || error == SpeechRecognizer.ERROR_NETWORK
-                                || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                            voiceActive = false;
-                            voiceConsecutiveErrors = 0;
-                            cancelVoiceRestart();
-                            String msg = error == SpeechRecognizer.ERROR_AUDIO
-                                    ? "Audio recording error."
-                                    : error == SpeechRecognizer.ERROR_NETWORK
-                                    ? "Network error during voice input."
-                                    : "Microphone permission denied.";
-                            if (bridge != null) bridge.emitVoiceEvent("error", msg);
-                            return;
-                        }
-                        voiceConsecutiveErrors++;
-                        if (voiceConsecutiveErrors >= MAX_CONSECUTIVE_VOICE_ERRORS) {
-                            voiceActive = false;
-                            voiceConsecutiveErrors = 0;
-                            cancelVoiceRestart();
-                            if (bridge != null) bridge.emitVoiceEvent("error", "Voice input stopped. Try again.");
-                            return;
-                        }
-                        scheduleVoiceRestart(180L);
-                    }
-                    @Override
-                    public void onResults(Bundle results) {
-                        voiceConsecutiveErrors = 0;
-                        String text = extractTopTranscript(results);
-                        if (voiceActive) {
-                            if (!text.isEmpty() && bridge != null) bridge.emitVoiceEvent("segment", text);
-                            scheduleVoiceRestart(120L);
-                        } else {
-                            if (bridge != null) bridge.emitVoiceEvent("final", text);
-                        }
-                    }
-                    @Override
-                    public void onPartialResults(Bundle partialResults) {
-                        if (!voiceActive) return;
-                        voiceConsecutiveErrors = 0;
-                        String text = extractTopTranscript(partialResults);
-                        if (!text.isEmpty() && bridge != null) bridge.emitVoiceEvent("partial", text);
-                    }
-                    @Override
-                    public void onEvent(int eventType, Bundle params) { }
-                });
-            }
-            voiceRecognizerIntent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
-            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L);
-            voiceRecognizerIntent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
-            try {
-                speechRecognizer.cancel();
-                speechRecognizer.startListening(voiceRecognizerIntent);
-                if (bridge != null) bridge.emitVoiceEvent("listening", "");
-            } catch (Exception e) {
-                voiceActive = false;
-                cancelVoiceRestart();
-                if (bridge != null) bridge.emitVoiceEvent("error", "Could not start voice input.");
+            voiceController.start(bridge);
+        });
+    }
+
+    public void finishVoiceInput() {
+        runOnUiThread(() -> {
+            pendingVoiceStart = false;
+            if (voiceController != null) {
+                voiceController.finishAndTranscribe(bridge);
+            } else if (bridge != null) {
+                bridge.emitVoiceEvent("ended", "");
             }
         });
     }
@@ -463,25 +346,12 @@ public class MainActivity extends AppCompatActivity {
     public void stopVoiceInput() {
         runOnUiThread(() -> {
             pendingVoiceStart = false;
-            voiceActive = false;
-            voiceConsecutiveErrors = 0;
-            cancelVoiceRestart();
-            lastVoiceRmsAt = 0L;
-            if (speechRecognizer != null) {
-                try { speechRecognizer.stopListening(); } catch (Exception ignored) { }
-                try { speechRecognizer.cancel(); } catch (Exception ignored) { }
+            if (voiceController != null) {
+                voiceController.cancel(bridge);
+            } else if (bridge != null) {
+                bridge.emitVoiceEvent("cancelled", "");
             }
-            if (bridge != null) bridge.emitVoiceEvent("cancelled", "");
         });
-    }
-
-    private static String extractTopTranscript(Bundle bundle) {
-        if (bundle == null) return "";
-        ArrayList<String> matches = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-        if (matches != null && !matches.isEmpty() && matches.get(0) != null) {
-            return matches.get(0).trim();
-        }
-        return "";
     }
 
     @Override
@@ -712,17 +582,40 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    public void applySystemBarsTheme(String resolvedMode) {
+        boolean isDark = "dark".equals(resolvedMode);
+        int barColor = Color.parseColor(isDark ? "#14100D" : "#E8DFD2");
+        int bgColor = Color.parseColor(isDark ? "#1B1612" : "#F4EEE4");
+
+        Window window = getWindow();
+        if (window != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                window.setStatusBarColor(barColor);
+                window.setNavigationBarColor(barColor);
+            }
+            WindowInsetsControllerCompat controller =
+                    new WindowInsetsControllerCompat(window, window.getDecorView());
+            controller.setAppearanceLightStatusBars(!isDark);
+            controller.setAppearanceLightNavigationBars(!isDark);
+        }
+        if (rootLayout != null) {
+            rootLayout.setBackgroundColor(bgColor);
+        }
+        if (webView != null) {
+            webView.setBackgroundColor(bgColor);
+        }
+    }
+
     @Override
     protected void onDestroy() {
-        voiceActive = false;
-        cancelVoiceRestart();
         if (fileCallback != null) {
             try { fileCallback.onReceiveValue(null); } catch (Exception ignored) { }
             fileCallback = null;
         }
-        if (speechRecognizer != null) {
-            try { speechRecognizer.destroy(); } catch (Exception ignored) { }
-            speechRecognizer = null;
+        if (voiceController != null) {
+            try { voiceController.close(); } catch (Exception ignored) { }
+            voiceController = null;
         }
         exportExecutor.shutdownNow();
         if (bridge != null) {

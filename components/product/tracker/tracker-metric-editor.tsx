@@ -137,6 +137,23 @@ export function MetricEditor({
     };
   }, []);
 
+  useEffect(() => {
+    if (iconPickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy && !closing && !e.defaultPrevented) {
+        e.preventDefault();
+        setClosing(true);
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          onClose();
+        }, MOTION_DURATION.exit);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, closing, iconPickerOpen, onClose]);
+
   function requestClose() {
     if (closing || busy) return;
     setClosing(true);

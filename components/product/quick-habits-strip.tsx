@@ -51,21 +51,19 @@ export function QuickHabitsStrip({
     <div className="hydration-band">
       <div className="quick-strip-wrap">
         {canLeft && (
-          <div className="quick-fade-edge is-left">
-            <button
-              type="button"
-              className="quick-scroll-btn"
-              aria-label="Scroll shortcuts left"
-              onClick={() => scrollByDir(-1)}
-            >
-              <ChevronLeft size={14} strokeWidth={2.4} />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="quick-scroll-btn"
+            aria-label="Scroll shortcuts left"
+            onClick={() => scrollByDir(-1)}
+          >
+            <ChevronLeft size={14} strokeWidth={2.4} />
+          </button>
         )}
 
         <div
           ref={scrollerRef}
-          className="quick-strip-scroller"
+          className={`quick-strip-scroller ${canLeft ? "has-fade-left" : ""} ${canRight ? "has-fade-right" : ""}`}
           role="group"
           aria-label="Quick log habits"
           onScroll={syncScroll}
@@ -107,16 +105,14 @@ export function QuickHabitsStrip({
         </div>
 
         {canRight && (
-          <div className="quick-fade-edge is-right">
-            <button
-              type="button"
-              className="quick-scroll-btn"
-              aria-label="Scroll shortcuts right"
-              onClick={() => scrollByDir(1)}
-            >
-              <ChevronRight size={14} strokeWidth={2.4} />
-            </button>
-          </div>
+          <button
+            type="button"
+            className="quick-scroll-btn"
+            aria-label="Scroll shortcuts right"
+            onClick={() => scrollByDir(1)}
+          >
+            <ChevronRight size={14} strokeWidth={2.4} />
+          </button>
         )}
       </div>
     </div>

@@ -60,7 +60,16 @@ export function mergeAssistantTurnIntoData(
   current: AppData | null,
   optimisticUser: Message,
   optimisticReply: Message,
-  result: { id: string; userId?: string; reply: string; proposal_error?: string },
+  result: {
+    id: string;
+    userId?: string;
+    reply: string;
+    proposal_error?: string;
+    applied?: boolean;
+    auto_applied?: boolean;
+    can_undo?: boolean;
+    tool_trace?: Message["tool_trace"];
+  },
   finalThinking: string | undefined,
   actions: NonNullable<Message["proposal"]>,
 ): AppData | null {
@@ -71,6 +80,10 @@ export function mergeAssistantTurnIntoData(
     id: result.id,
     content: result.reply,
     ...(finalThinking ? { thinking: finalThinking } : {}),
+    ...(result.applied ? { applied: 1 } : {}),
+    ...(result.auto_applied ? { auto_applied: true } : {}),
+    ...(result.can_undo ? { can_undo: true } : {}),
+    ...(result.tool_trace?.length ? { tool_trace: result.tool_trace } : {}),
     proposal: actions,
     proposal_error: result.proposal_error,
   };

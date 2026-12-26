@@ -5,6 +5,29 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-26
+
+**Espresso & Linen light/dark redesign, on-device Semantic Brain (EmbeddingGemma 2), Brain Notes & Solutions with wiki-links, Groq + offline sherpa-onnx voice pipeline, dedicated Reminders, granular AI Autonomy with Undo (SQLite v15–v17), and Android 9+ / arm64-v8a baseline.**
+
+### Breaking Changes
+- **Android baseline raised to `minSdk 28` (Android 9) & `arm64-v8a` only**: Updated `android/app/build.gradle` to support LiteRT-LM on-device embeddings and `sherpa-onnx` speech engines.
+- **Explicit model selection**: Removed the legacy `auto` model entry in Settings → Model; users now choose their exact default model for chat and tools.
+
+### Added
+- **Espresso & Linen + Dark Mode**: New warm daylight (`#f4eee4` / `#fffcf7`) and Walnut-Espresso dark (`#1b1612` / `#251e19`) themes with Light / Dark / System selector (`app/theme.css`, `lib/theme.ts`), pre-paint theme bootstrapping (`spa/main.tsx`, `spa/index.html`), and native Android status/navigation bar sync (`setSystemTheme`).
+- **On-device Semantic Brain (SQLite v16, `vector_chunks`)**: Optional, user-downloaded **EmbeddingGemma 2** (`270M`, LiteRT-LM) with 256-dim int8 Matryoshka vectors (`Int8VectorCodec`), heading-aware SHA-256 incremental chunk indexing (`TextChunker`, `BrainIndexer`), FTS5 + vector Reciprocal Rank Fusion (`HybridSearchEngine`), semantic duplicate detection, 150s idle unload, and `SettingsSemanticBrainTab`.
+- **Brain Notes & Solutions + Health Audit (SQLite v15)**: Added `memories.area` (`note` | `solution`), Read/Edit toggle, `[[wikilink]]` parsing and backlinks (`lib/brain-links.ts`, `BrainEngine`), `brain/health` & `brain/lint` routes, the `brain_lint` native tool, and Solution-boosted local auto-recall.
+- **Dedicated Reminders (SQLite v15, `reminders`)**: First-class `reminders` table with FTS triggers, custom sections (`Birthdays`, `Bills`, `Health`, `General`), `once`/`daily`/`weekly`/`monthly`/`yearly` repeats, lead-time alerts (`AlarmScheduler.scheduleReminder`, `TaskReminderReceiver`), `RemindersPanel` under Upcoming, `reminders_query` tool, `reminder`/`reminder_update`/`reminder_delete` actions, and backup ZIP validation parity (`BackupZipHelper`).
+- **Granular AI Autonomy & Undo (SQLite v17)**: Added `AutonomyPolicy` and `SettingsAutonomyTab` (all categories default to ask-before-applying; deletes require explicit `auto_delete = true`; full-content Brain replacements and background automations always wait for approval), `require_approval` override, persisted `tool_trace_json`/`auto_applied`/`undo_json` columns, and one-tap atomic rollback (`POST assistant/undo`).
+- **Groq Whisper & Offline `sherpa-onnx` Voice Pipeline**: Replaced legacy `SpeechRecognizer` with `VoiceController` and `VoiceCaptureEngine` (16 kHz mono PCM + RMS metering), online Groq `whisper-large-v3-turbo` (+ optional `llama-3.1-8b-instant` cleanup, Keystore-encrypted Groq key), downloadable offline `sherpa-onnx` models with Silero VAD (`SherpaVoiceManager`), and `SettingsVoiceTab`.
+- **Test coverage**: Added `AutonomyPolicyAndPhase1Test`, `BrainEngineTest`, `HybridSearchEngineTest`, `VectorFoundationTest`, `VoicePipelineTest`, `tests/phase1-brain-reminders-autonomy.test.mjs`, and `tests/phase2-brain-engine.test.mjs`, plus expanded `ChatPipelineRegressionTest`, `assistant-contract`, `search-fts-window`, and `stream-channel` tests.
+
+### Changed
+- **UI, Settings & Widgets**: Harmonized CSS tokens, stylesheets (`tokens.css`, `task-workspace.css`, `chat.css`, `globals.css`, `journal.css`, `motion.css`, `tracker.css`), and Home Screen widget layouts for Espresso & Linen and dark mode; reorganized Settings into `Providers & Model`, `Voice Input`, `AI Autonomy`, `Automations & Alerts`, `Brain`, `Semantic Brain`, `Profile`, and `Appearance & App`.
+- **AI tool surface & receipts**: Expanded native tools to 10 (adding `brain_lint`, `reminders_query`, `reminder` scope in `workspace_search`, and `require_approval` in `propose_workspace_changes`), suppressed internal UUIDs in replies, and added expandable auto-applied undo receipts (`chat-receipts.tsx`, `chat-proposal-rows.tsx`).
+- **Packaging & ProGuard**: Added LiteRT-LM and `sherpa-onnx` keep rules and Apache Commons Compress `-dontwarn` in `proguard-rules.pro`.
+- **Docs**: Updated `README.md`, `DESIGN.md`, `SECURITY.md`, `CONTRIBUTING.md`, and `PRODUCT.md` for v3.0.0, SQLite v17, `minSdk 28`, and `arm64-v8a`.
+
 ## [2.11.0] - 2026-12-26
 
 ﻿**AI workflow skills, offline `/context` budget command, interactive automation proposals, and tighter tool-loop reliability (SQLite v14).**

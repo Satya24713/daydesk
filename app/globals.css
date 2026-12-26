@@ -71,7 +71,28 @@ body {
   font-family: var(--font-sans);
   font-size: var(--text-section);
   line-height: 1.5;
+  accent-color: var(--accent);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(24, 24, 27, 0.2) transparent;
   -webkit-font-smoothing: antialiased;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(24, 24, 27, 0.18) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(24, 24, 27, 0.18);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(24, 24, 27, 0.32);
 }
 button,
 a,
@@ -107,10 +128,21 @@ a {
 
 button:focus-visible,
 a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
   outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 svg {
   flex-shrink: 0;
@@ -128,7 +160,8 @@ select {
   max-width: 100%;
 }
 ::selection {
-  background: #dce3ff;
+  background: rgba(37, 99, 235, 0.16);
+  color: var(--text-primary);
 }
 .workspace {
   display: grid;
@@ -372,7 +405,7 @@ select {
   box-shadow: 0 2px 3px #294cdd15;
 }
 .button.primary:not(:disabled):hover {
-  background: #2442c2;
+  background: #27272a;
 }
 .button.secondary {
   background: var(--bg-surface);
@@ -579,9 +612,9 @@ select {
   height: 48px;
   align-items: center;
   justify-content: center;
-  background: #f3f5fb;
-  color: #97a5c2;
-  border: 1px solid #ebeff7;
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   margin: 0 auto 16px;
 }
@@ -610,12 +643,12 @@ select {
   padding: 0 18px;
   border-radius: 999px;
   border: 0;
-  background: var(--ink-primary, #18181b);
-  color: #faf9f6;
+  background: var(--surface-cta);
+  color: var(--surface-cta-ink);
   font-size: 0.84rem;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 2px 6px rgba(24, 24, 27, 0.14);
+  box-shadow: var(--shadow-sm);
   transition: transform 120ms ease, background 150ms ease;
 }
 .empty-action-btn:active {
@@ -2044,8 +2077,11 @@ select {
   .top-mobile-btn,
   .jn-icon-btn,
   .cm-close-btn,
+  .cm-clear-btn,
   .up-btn-ghost,
   .up-btn-primary,
+  .up-util-btn,
+  .up-util-clear,
   .up-tag-filter-btn,
   .today-chip,
   .detail-pin-btn,
@@ -2055,8 +2091,23 @@ select {
   .jn-reset-pill,
   .jn-edit-btn,
   .jn-reader-save-btn,
+  .jn-nav-btn,
+  .jn-delete-btn,
+  .filter-trigger-btn,
+  .filter-clear-btn,
+  .sort-btn,
+  .ritual-pill-dismiss,
+  .quick-scroll-btn,
+  .rem-add-tab-btn,
+  .rem-chip,
+  .st-back-icon-btn,
+  .st-icon-action,
+  .calendar-nav button,
+  .task-surface .row-edit,
+  #upcomingView .up-day-list .row-edit,
   .ai-drawer .header-btn,
   .ai-drawer .icon-action,
+  .ai-drawer .receipt-undo-btn,
   .ai-drawer .send-button,
   .ai-drawer .mem-chip-x {
     position: relative;
@@ -2067,6 +2118,8 @@ select {
   .cm-close-btn::after,
   .up-btn-ghost::after,
   .up-btn-primary::after,
+  .up-util-btn::after,
+  .up-util-clear::after,
   .up-tag-filter-btn::after,
   .today-chip::after,
   .detail-pin-btn::after,
@@ -2076,12 +2129,33 @@ select {
   .jn-reset-pill::after,
   .jn-edit-btn::after,
   .jn-reader-save-btn::after,
+  .jn-nav-btn::after,
+  .jn-delete-btn::after,
+  .filter-trigger-btn::after,
+  .filter-clear-btn::after,
+  .sort-btn::after,
+  .rem-add-tab-btn::after,
+  .rem-chip::after,
+  .st-back-icon-btn::after,
+  .st-icon-action::after,
+  .calendar-nav button::after,
   .ai-drawer .header-btn::after,
   .ai-drawer .icon-action::after,
+  .ai-drawer .receipt-undo-btn::after,
   .ai-drawer .send-button::after,
   .ai-drawer .mem-chip-x::after {
     content: "";
     position: absolute;
     inset: -6px;
+  }
+
+  .cm-clear-btn::after,
+  .ritual-pill-dismiss::after,
+  .quick-scroll-btn::after,
+  .task-surface .row-edit::after,
+  #upcomingView .up-day-list .row-edit::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
   }
 }

@@ -109,7 +109,7 @@ final class AssistantTime {
         localizeTaskTimes(context.optJSONArray("followups"), timezone);
         localizeEntryTimes(context.optJSONArray("metricEntries"), timezone);
         localizeJournalTimes(context.optJSONArray("journal"), timezone);
-        addTaskBuckets(context, messageLocal.substring(0, 10));
+        addTaskBuckets(context, messageLocal.substring(0, 10), DatabaseHelper.parseUtcMillis(now));
         addTrackerSummaries(context, messageLocal.substring(0, 10));
     }
 
@@ -191,7 +191,7 @@ final class AssistantTime {
         return task.isNull("due_date_local") ? "" : task.optString("due_date_local", "");
     }
 
-    private static void addTaskBuckets(JSONObject context, String todayLocal) throws Exception {
+    private static void addTaskBuckets(JSONObject context, String todayLocal, long nowMillis) throws Exception {
         JSONArray source = context.optJSONArray("open_tasks");
         if (source == null) source = context.optJSONArray("tasks");
         if (source == null) return;
@@ -200,6 +200,7 @@ final class AssistantTime {
         JSONArray todayDone = new JSONArray();
         JSONArray upcoming = new JSONArray();
         JSONArray unscheduled = new JSONArray();
+        int pastDueTodayCount = 0;
         for (int i = 0; i < source.length(); i++) {
             JSONObject task = source.optJSONObject(i);
             if (task == null) continue;
@@ -210,8 +211,20 @@ final class AssistantTime {
             }
             if (dueDate.isEmpty()) unscheduled.put(compactTask(task));
             else if (dueDate.compareTo(todayLocal) < 0) overdue.put(compactTask(task));
-            else if (dueDate.equals(todayLocal)) todayOpen.put(compactTask(task));
-            else upcoming.put(compactTask(task));
+            else if (dueDate.equals(todayLocal)) {
+                JSONObject compact = compactTask(task);
+                String dueRaw = task.isNull("due_at") ? "" : task.optString("due_at", "");
+                if (!dueRaw.isEmpty()) {
+                    try {
+                        long dueMs = DatabaseHelper.parseUtcMillis(DatabaseHelper.validTimestamp(dueRaw));
+                        if (dueMs < nowMillis) {
+                            compact.put("past_due_today", true);
+                            pastDueTodayCount++;
+                        }
+                    } catch (Exception ignored) { }
+                }
+                todayOpen.put(compact);
+            } else upcoming.put(compactTask(task));
         }
         if (context.has("open_tasks") && context.optJSONArray("tasks") != null) {
             JSONArray all = context.getJSONArray("tasks");
@@ -222,9 +235,13 @@ final class AssistantTime {
                 }
             }
         }
+        int openTotal = overdue.length() + todayOpen.length() + upcoming.length() + unscheduled.length();
         context.put("task_counts", new JSONObject()
             .put("overdue", overdue.length())
             .put("today_open", todayOpen.length())
+            .put("past_due_today", pastDueTodayCount)
+            .put("open_today_count", todayOpen.length())
+            .put("open_total_count", openTotal)
             .put("today_done", todayDone.length())
             .put("upcoming", upcoming.length())
             .put("unscheduled", unscheduled.length()));

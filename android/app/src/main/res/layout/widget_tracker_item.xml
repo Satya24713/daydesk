@@ -26,8 +26,9 @@
 
             <TextView
                 android:id="@+id/widget_tracker_item_title"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_weight="1"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="Water"
@@ -37,14 +38,12 @@
 
             <TextView
                 android:id="@+id/widget_tracker_item_value"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
                 android:maxLines="1"
                 android:text="0 ml"
-                android:textColor="#75716A"
+                android:textColor="#5F5A53"
                 android:textSize="11.5sp" />
         </LinearLayout>
 
@@ -67,7 +66,7 @@
         <TextView
             android:id="@+id/widget_tracker_btn_pill"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="34dp"
             android:background="@drawable/widget_pill_btn"
             android:gravity="center"
             android:paddingStart="12dp"
@@ -80,7 +79,7 @@
         <TextView
             android:id="@+id/widget_tracker_btn_done"
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="34dp"
             android:background="@drawable/widget_pill_done"
             android:gravity="center"
             android:paddingStart="10dp"
@@ -93,8 +92,8 @@
 
         <TextView
             android:id="@+id/widget_tracker_btn_plus"
-            android:layout_width="30dp"
-            android:layout_height="30dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
             android:background="@drawable/widget_circle_outline_btn"
             android:contentDescription="Log tracker"
             android:gravity="center"

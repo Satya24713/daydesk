@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp, Check, X } from "lucide-react";
 
@@ -26,6 +26,8 @@ export function VoiceOrbOverlay({
   onSend,
 }: VoiceOrbOverlayProps) {
   const [mounted, setMounted] = useState(false);
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -33,14 +35,33 @@ export function VoiceOrbOverlay({
 
   useEffect(() => {
     if (!open) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    cancelBtnRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
         onCancel();
+      } else if (e.key === "Tab" && controlsRef.current) {
+        const focusables = Array.from(
+          controlsRef.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prevFocus?.focus?.();
+    };
   }, [open, onCancel]);
 
   if (!mounted || !open) return null;
@@ -48,7 +69,7 @@ export function VoiceOrbOverlay({
   const clampedRms = Number.isFinite(rms) ? Math.max(0, Math.min(1, rms)) : 0;
   const energy = mode === "processing" ? 0.22 : clampedRms;
   const hasTranscript = transcript.trim().length > 0;
-  const statusLabel = mode === "processing" ? "Processing..." : "Listening...";
+  const statusLabel = mode === "processing" ? "Transcribing..." : "Listening...";
 
   const overlayStyle = {
     "--orb-energy": energy.toFixed(3),
@@ -91,8 +112,9 @@ export function VoiceOrbOverlay({
       </div>
 
       <div className="voice-orb-controls-wrap">
-        <div className="voice-orb-controls" role="group" aria-label="Voice actions">
+        <div ref={controlsRef} className="voice-orb-controls" role="group" aria-label="Voice actions">
           <button
+            ref={cancelBtnRef}
             type="button"
             className="voice-orb-btn voice-orb-btn-cancel"
             aria-label="Cancel voice input"
@@ -105,6 +127,7 @@ export function VoiceOrbOverlay({
             type="button"
             className="voice-orb-btn voice-orb-btn-done"
             aria-label="Done and edit in chat"
+            disabled={mode === "processing"}
             onClick={onDone}
           >
             <Check size={20} strokeWidth={2.3} aria-hidden="true" />
@@ -114,7 +137,7 @@ export function VoiceOrbOverlay({
             type="button"
             className="voice-orb-btn voice-orb-btn-send"
             aria-label="Send voice message"
-            disabled={!hasTranscript}
+            disabled={mode === "processing"}
             onClick={onSend}
           >
             <ArrowUp size={20} strokeWidth={2.3} aria-hidden="true" />

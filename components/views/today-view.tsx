@@ -264,7 +264,7 @@ export const TodayView = memo(function TodayView({
   onEditTask: (task: Task) => void;
 }) {
   return (
-    <section className="today-scroll-list" aria-label="Tasks">
+    <>
       <header className="top-header today-sticky-header">
         <h1 className="date-title">
           <span className="weekday">
@@ -280,8 +280,8 @@ export const TodayView = memo(function TodayView({
           onNewTask={onNewTask}
         />
       </header>
-
-      <div className="today-scroll-intro">
+      <section className="today-scroll-list" aria-label="Tasks">
+        <div className="today-scroll-intro">
         <TodaySummaryCard
           pending={pending}
           completed={completed}
@@ -302,7 +302,7 @@ export const TodayView = memo(function TodayView({
               type="button"
               disabled={triagingOverdue}
               onClick={onTriageOverdue}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#fef3c7]/75 border border-[#f59e0b]/25 px-3 py-1.5 text-[12px] font-medium text-[#92400e] hover:bg-[#fef3c7] active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--med-soft)] border border-[var(--accent)]/25 px-3 py-1.5 text-[12px] font-medium text-[var(--accent-foreground)] hover:opacity-90 active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
             >
               <CalendarDays size={13} strokeWidth={2.2} aria-hidden="true" />
               <span>{triagingOverdue ? "Moving…" : `Move ${overdueCount} overdue to Today`}</span>
@@ -415,6 +415,7 @@ export const TodayView = memo(function TodayView({
           </div>
         )}
       </div>
-    </section>
+      </section>
+    </>
   );
 });

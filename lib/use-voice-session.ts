@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { finishVoiceInputApi } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 
 export type VoiceState = "idle" | "listening" | "permission_needed";
@@ -22,7 +23,7 @@ export function useVoiceSession({
   const [voiceMode, setVoiceMode] = useState<VoiceMode>("idle");
   const [voiceRms, setVoiceRms] = useState(0);
 
-  const voiceActionRef = useRef<"edit" | "cancel">("edit");
+  const voiceActionRef = useRef<"edit" | "send" | "cancel">("edit");
   const voiceCommittedRef = useRef("");
   const voiceTranscriptRef = useRef("");
   const orbPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -138,6 +139,15 @@ export function useVoiceSession({
         setVoiceRms(0);
         return;
       }
+      if (state === "processing") {
+        clearProcessingTimer();
+        voiceActiveRef.current = false;
+        setVoiceState("idle");
+        setVoiceMode("processing");
+        lastRmsValRef.current = 0;
+        setVoiceRms(0);
+        return;
+      }
       if (state === "partial" || state === "segment") {
         clearProcessingTimer();
         setVoiceState("listening");
@@ -148,11 +158,17 @@ export function useVoiceSession({
       }
       if (state === "final") {
         clearProcessingTimer();
-        if (voiceActionRef.current === "cancel") {
+        const action = voiceActionRef.current;
+        if (action === "cancel") {
           resetVoiceUi();
         } else {
           commitVoiceText(text);
-          setVoiceMode((prev) => (prev === "processing" ? "idle" : prev));
+          const finalText = voiceTranscriptRef.current.trim();
+          resetVoiceUi();
+          if (finalText) {
+            if (action === "send") onSendRef.current(finalText);
+            else onInsertRef.current(finalText);
+          }
         }
         return;
       }
@@ -239,6 +255,20 @@ export function useVoiceSession({
 
   const handleVoiceDone = useCallback(() => {
     const text = voiceTranscriptRef.current.trim();
+    if (voiceActiveRef.current && !text) {
+      voiceActionRef.current = "edit";
+      voiceActiveRef.current = false;
+      setVoiceState("idle");
+      setVoiceMode("processing");
+      lastRmsValRef.current = 0;
+      setVoiceRms(0);
+      void finishVoiceInputApi().catch(() => {
+        safeStopNativeVoice();
+        setVoiceSurface(null);
+        setVoiceMode("idle");
+      });
+      return;
+    }
     clearProcessingTimer();
     voiceActionRef.current = "cancel";
     safeStopNativeVoice();
@@ -255,6 +285,20 @@ export function useVoiceSession({
 
   const handleVoiceSend = useCallback(() => {
     const text = voiceTranscriptRef.current.trim();
+    if (voiceActiveRef.current && !text) {
+      voiceActionRef.current = "send";
+      voiceActiveRef.current = false;
+      setVoiceState("idle");
+      setVoiceMode("processing");
+      lastRmsValRef.current = 0;
+      setVoiceRms(0);
+      void finishVoiceInputApi().catch(() => {
+        safeStopNativeVoice();
+        setVoiceSurface(null);
+        setVoiceMode("idle");
+      });
+      return;
+    }
     clearProcessingTimer();
     voiceActionRef.current = "cancel";
     safeStopNativeVoice();

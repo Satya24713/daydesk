@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, useEffect } from "react";
 import { createPortal } from "react-dom";
 import {
   CalendarDays,
@@ -440,6 +440,18 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
   const avgStat = getDetailAverageStat(selected, selectedStats, range.start, today);
   const freqLabel = selected.frequency[0].toUpperCase() + selected.frequency.slice(1);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !detailClosing) {
+        if (document.querySelectorAll('[role="dialog"]').length > 1) return;
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detailClosing, onClose]);
+
   return createPortal(
     <div
       className={`detail-sheet is-open ${detailClosing ? "is-closing" : ""}`}
@@ -452,7 +464,7 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
     >
       <div className={`detail-sheet-frame ${detailClosing ? "is-closing" : ""}`}>
         <div className="detail-topbar">
-          <button type="button" className="back-btn" onClick={onClose}>
+          <button type="button" className="back-btn" aria-label="Back to Trackers" onClick={onClose}>
             <ChevronLeft size={18} />
             <span>Trackers</span>
           </button>
@@ -530,16 +542,18 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
               </div>
               <div className="kpi-tile">
                 <div className="kpi-value">
-                  <AnimatedNumber value={selectedStats.consistency} decimals={0} />%
+                  <span>
+                    <AnimatedNumber value={selectedStats.consistency} decimals={0} />%
+                  </span>
                 </div>
                 <div className="kpi-label">periods logged</div>
               </div>
               <div className="kpi-tile">
                 <div className="kpi-value">
                   {selected.goal !== null ? (
-                    <>
+                    <span>
                       <AnimatedNumber value={selectedStats.goalCompletion} decimals={0} />%
-                    </>
+                    </span>
                   ) : (
                     "—"
                   )}

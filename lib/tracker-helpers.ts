@@ -11,11 +11,11 @@ import {
 export const PERIODS: TrackerRange[] = ["day", "week", "month", "year", "custom"];
 export const PERIOD_STORAGE_KEY = "daydesk_tracker_period";
 
-export const CHART_ACCENT = "#2563EB";
-export const CHART_ACCENT_SOFT = "rgba(37, 99, 235, 0.36)";
-export const CHART_GRID_STROKE = "rgba(31, 30, 28, 0.08)";
-export const CHART_TICK_STYLE = { fontSize: 11, fill: "#78736A" };
-export const CHART_DIST_X_TICK_STYLE = { fontSize: 10.5, fill: "#78736A" };
+export const CHART_ACCENT = "var(--accent)";
+export const CHART_ACCENT_SOFT = "rgba(var(--accent-rgb), 0.36)";
+export const CHART_GRID_STROKE = "var(--border-hairline)";
+export const CHART_TICK_STYLE = { fontSize: 11, fill: "var(--text-muted)" };
+export const CHART_DIST_X_TICK_STYLE = { fontSize: 10.5, fill: "var(--text-muted)" };
 export const CHART_MARGIN = { top: 12, right: 10, left: 0, bottom: 2 };
 export const GROUPING_OPTIONS: { value: Metric["frequency"]; label: string }[] = [
   { value: "daily", label: "Daily" },

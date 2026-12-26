@@ -19,6 +19,7 @@ export function AssistantProposalSection({
   deselectedIndices,
   actionSnapshots,
   onApplyProposal,
+  onUndoProposal,
   onToggleActionIndex,
   onToggleDismissProposal,
 }: Pick<
@@ -34,6 +35,7 @@ export function AssistantProposalSection({
   | "deselectedIndices"
   | "actionSnapshots"
   | "onApplyProposal"
+  | "onUndoProposal"
   | "onToggleActionIndex"
   | "onToggleDismissProposal"
 >) {
@@ -41,11 +43,16 @@ export function AssistantProposalSection({
   if (m.applied) {
     return (
       <AppliedReceiptList
+        messageId={m.id}
         actions={m.proposal}
         snapshots={actionSnapshots}
         data={data}
         tz={tz}
         todayIso={todayIso}
+        isAutoApplied={Boolean(m.auto_applied)}
+        canUndo={Boolean(m.can_undo)}
+        isUndoing={isApplying}
+        onUndo={onUndoProposal}
       />
     );
   }
@@ -86,17 +93,13 @@ export function AssistantProposalSection({
 
 
 export function ModelPickerPopover({
-  isAutoModel,
   activeModel,
   selectedModel,
-  onSelectAuto,
   onClose,
   onOpenAllModels,
 }: {
-  isAutoModel: boolean;
   activeModel: AiModelOption | undefined;
   selectedModel: string;
-  onSelectAuto: () => void;
   onClose: () => void;
   onOpenAllModels: () => void;
 }) {
@@ -106,46 +109,28 @@ export function ModelPickerPopover({
       <button
         type="button"
         role="option"
-        aria-selected={isAutoModel}
-        className={`model-pop-item ${isAutoModel ? "is-selected" : ""}`}
-        onClick={onSelectAuto}
+        aria-selected={true}
+        className="model-pop-item is-selected"
+        onClick={onClose}
       >
         <span className="model-pop-copy">
-          <span className="model-pop-name">Auto (Recommended)</span>
-          <span className="model-pop-meta">Best available model + fallback</span>
+          <span className="model-pop-name">
+            {activeModel ? activeModel.name : selectedModel}
+          </span>
+          <span className="model-pop-meta">{selectedModel}</span>
         </span>
         <span className="model-pop-right">
-          <span className="model-pop-badge is-vision">Vision</span>
-          {isAutoModel && <Check size={14} strokeWidth={2.5} aria-hidden="true" />}
+          {activeModel && (
+            <span className={`model-pop-badge ${activeModel.supportsImages ? "is-vision" : ""}`}>
+              {activeModel.supportsImages ? "Vision" : "Text"}
+            </span>
+          )}
+          <Check size={14} strokeWidth={2.5} aria-hidden="true" />
         </span>
       </button>
-      {!isAutoModel && (
-        <button
-          type="button"
-          role="option"
-          aria-selected={true}
-          className="model-pop-item is-selected"
-          onClick={onClose}
-        >
-          <span className="model-pop-copy">
-            <span className="model-pop-name">
-              {activeModel ? activeModel.name : selectedModel}
-            </span>
-            <span className="model-pop-meta">{selectedModel}</span>
-          </span>
-          <span className="model-pop-right">
-            {activeModel && (
-              <span className={`model-pop-badge ${activeModel.supportsImages ? "is-vision" : ""}`}>
-                {activeModel.supportsImages ? "Vision" : "Text"}
-              </span>
-            )}
-            <Check size={14} strokeWidth={2.5} aria-hidden="true" />
-          </span>
-        </button>
-      )}
       <button type="button" className="model-pop-item" onClick={onOpenAllModels}>
         <span className="model-pop-copy">
-          <span className="model-pop-name">All models…</span>
+          <span className="model-pop-name">Switch model…</span>
           <span className="model-pop-meta">Search and pick any model</span>
         </span>
       </button>

@@ -9,7 +9,7 @@ import { readStorage } from "./storage.ts";
 import { priorityRank, tagColors, taskVisibleOnView } from "./task-display.ts";
 import type { Task } from "./types";
 
-export const HORIZONS = ["all", "7days", "unscheduled"] as const;
+export const HORIZONS = ["all", "7days", "unscheduled", "reminders"] as const;
 export type Horizon = (typeof HORIZONS)[number];
 export type View = "today" | "upcoming" | "tracker" | "journal";
 export type SortMode = string;
@@ -17,6 +17,7 @@ export type SortMode = string;
 export const MAX_ATTACHED_MEMORIES = 20;
 export const MAX_ATTACHED_IMAGES = 4;
 export const MODEL_STORAGE_KEY = "daydesk:selected-model";
+export const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 export interface TodayGroup {
   key: string;
@@ -32,7 +33,9 @@ export interface UpcomingGroup {
 }
 
 export function loadSavedModel(): string {
-  return readStorage(MODEL_STORAGE_KEY) || "auto";
+  const saved = readStorage(MODEL_STORAGE_KEY)?.trim();
+  if (!saved || saved.toLowerCase() === "auto") return DEFAULT_MODEL;
+  return saved;
 }
 
 export function createBusyLock() {

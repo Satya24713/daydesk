@@ -30,6 +30,7 @@ export type ChatMessageItemProps = {
   onRegenerate: (id: string, userText: string, userMessageId?: string | null) => void;
   onEditMessage: (id: string, nextText: string) => void;
   onApplyProposal: (id: string, selectedIndices?: number[]) => void;
+  onUndoProposal?: (id: string) => void;
   onToggleActionIndex: (messageId: string, idx: number) => void;
   onToggleDismissProposal: (id: string) => void;
 };

@@ -372,6 +372,10 @@ final class AiContextQueries {
 
     /** Native AI read tool: unified full-workspace search across tasks, journal, and memories with optional local date filter. */
     static JSONObject searchWorkspaceForAi(DatabaseHelper helper, String query, String scope, String dateFrom, String dateTo, int limit, String timezone) throws Exception {
+        return searchWorkspaceForAi(helper, query, scope, dateFrom, dateTo, limit, timezone, null);
+    }
+
+    static JSONObject searchWorkspaceForAi(DatabaseHelper helper, String query, String scope, String dateFrom, String dateTo, int limit, String timezone, LocalEmbedder embedder) throws Exception {
         int safeLimit = limit <= 0 ? 10 : Math.min(25, limit);
         String normScope = scope == null || scope.trim().isEmpty() ? "all" : scope.trim().toLowerCase(Locale.US);
         String trimmed = query == null ? "" : query.trim();
@@ -381,6 +385,7 @@ final class AiContextQueries {
         JSONArray tasks = new JSONArray();
         JSONArray journal = new JSONArray();
         JSONArray memories = new JSONArray();
+        JSONArray reminders = new JSONArray();
         boolean truncated = false;
 
         if (trimmed.isEmpty()) {
@@ -422,12 +427,20 @@ final class AiContextQueries {
                             .put("id", m.optString("id", ""))
                             .put("filename", m.optString("filename", ""))
                             .put("title", m.optString("title", ""))
+                            .put("area", m.optString("area", "note"))
                             .put("summary", m.optString("summary", "")));
+                }
+            }
+            if ("reminder".equals(normScope)) {
+                JSONArray rems = helper.listReminders();
+                if (rems.length() > safeLimit) truncated = true;
+                for (int i = 0; i < rems.length() && reminders.length() < safeLimit; i++) {
+                    reminders.put(rems.getJSONObject(i));
                 }
             }
         } else {
             String ftsScope = "journal".equals(normScope) ? "note" : normScope;
-            JSONObject found = helper.searchWorkspaceFts(trimmed, ftsScope, Math.min(50, safeLimit * 2));
+            JSONObject found = (embedder != null && embedder.isReady()) ? HybridSearchEngine.hybridSearchWorkspace(helper, embedder, trimmed, ftsScope, Math.min(50, safeLimit * 2)) : helper.searchWorkspaceFts(trimmed, ftsScope, Math.min(50, safeLimit * 2));
 
             JSONArray foundTasks = found.optJSONArray("tasks");
             if (foundTasks != null && ("all".equals(normScope) || "task".equals(normScope))) {
@@ -481,20 +494,61 @@ final class AiContextQueries {
                             .put("id", m.optString("id", ""))
                             .put("filename", m.optString("filename", ""))
                             .put("title", m.optString("title", ""))
+                            .put("area", m.optString("area", "note"))
                             .put("summary", m.optString("summary", "")));
+                }
+            }
+
+            JSONArray foundRems = found.optJSONArray("reminders");
+            if (foundRems != null && ("all".equals(normScope) || "reminder".equals(normScope))) {
+                if (foundRems.length() > safeLimit) truncated = true;
+                for (int i = 0; i < foundRems.length() && reminders.length() < safeLimit; i++) {
+                    reminders.put(foundRems.getJSONObject(i));
                 }
             }
         }
 
-        int total = tasks.length() + journal.length() + memories.length();
+        int total = tasks.length() + journal.length() + memories.length() + reminders.length();
         return new JSONObject()
                 .put("scope", normScope)
                 .put("query", trimmed)
                 .put("tasks", tasks)
                 .put("journal", journal)
                 .put("memories", memories)
+                .put("reminders", reminders)
                 .put("count", total)
                 .put("truncated", truncated);
+    }
+
+    /** Native AI read tool: query saved reminders by optional section and keyword. */
+    static JSONObject queryRemindersForAi(DatabaseHelper helper, String section, String query, String timezone) throws Exception {
+        String normSec = section == null ? "" : section.trim().toLowerCase(Locale.US);
+        String normQ = query == null ? "" : query.trim().toLowerCase(Locale.US);
+        JSONArray all = helper.listReminders();
+        JSONArray matched = new JSONArray();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject r = all.optJSONObject(i);
+            if (r == null) continue;
+            if (!normSec.isEmpty() && !r.optString("section", "").toLowerCase(Locale.US).equals(normSec)) {
+                continue;
+            }
+            if (!normQ.isEmpty()) {
+                String hay = (r.optString("title", "") + " " + r.optString("notes", "") + " " + r.optString("section", "")).toLowerCase(Locale.US);
+                if (!hay.contains(normQ)) continue;
+            }
+            JSONObject copy = new JSONObject(r.toString());
+            String trig = copy.optString("next_trigger_at", "");
+            if (!trig.isEmpty()) {
+                Long ms = DatabaseHelper.parseUtcMillis(trig);
+                if (ms != null) {
+                    copy.put("next_trigger_local", AssistantTime.formatLongDayAndClock(new java.util.Date(ms), timezone));
+                }
+            }
+            matched.put(copy);
+        }
+        return new JSONObject()
+                .put("reminders", matched)
+                .put("count", matched.length());
     }
 
     /** Native AI read tool: single-round daily/weekly recap of tasks, journal entries, and tracker totals in a local date window. */

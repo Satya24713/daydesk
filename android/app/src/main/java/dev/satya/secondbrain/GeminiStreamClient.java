@@ -17,6 +17,59 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Gemini HTTP/SSE streaming client and reply reader for {@link AndroidBridge}. */
 final class GeminiStreamClient {
+    static final class GeminiStreamTransientException extends Exception {
+        GeminiStreamTransientException(String message) { super(message); }
+    }
+
+    static void logWarn(String message) {
+        try {
+            android.util.Log.w("DaydeskAI", message);
+        } catch (Throwable ignored) {
+            // Pure JVM unit tests stub android.util.Log.
+        }
+    }
+
+    static void checkGeminiErrorOrBlock(JSONObject packet) throws Exception {
+        if (packet == null) return;
+        if (packet.has("error") && !packet.isNull("error")) {
+            JSONObject err = packet.optJSONObject("error");
+            int code = err != null ? err.optInt("code", 0) : 0;
+            String status = err != null ? err.optString("status", "").trim() : "";
+            String msg = err != null
+                    ? err.optString("message", "").trim()
+                    : packet.optString("error", "").trim();
+            msg = msg
+                    .replaceAll("(?i)Bearer\\s+[\\w.\\-]+", "Bearer [redacted]")
+                    .replaceAll("(AIza|nvapi-|sk-)[\\w\\-]+", "[redacted]")
+                    .replaceAll("[\\r\\n\\t]+", " ")
+                    .trim();
+            if (msg.length() > 220) msg = msg.substring(0, 219).trim() + "…";
+            logWarn("Gemini SSE error packet: code=" + code + " status=" + status + " message=" + msg);
+            String detail = !msg.isEmpty() ? msg : (!status.isEmpty() ? status : "stream error");
+            String lower = (status + " " + msg).toLowerCase(Locale.US);
+            if (code == 429 || "RESOURCE_EXHAUSTED".equalsIgnoreCase(status)) {
+                throw new GeminiStreamTransientException("Gemini rate limit reached: " + detail);
+            }
+            if (code >= 500
+                    || "INTERNAL".equalsIgnoreCase(status)
+                    || "UNAVAILABLE".equalsIgnoreCase(status)
+                    || "DEADLINE_EXCEEDED".equalsIgnoreCase(status)
+                    || lower.contains("overloaded")
+                    || lower.contains("temporarily unavailable")) {
+                String tag = !status.isEmpty() ? status : (code > 0 ? String.valueOf(code) : "transient");
+                throw new GeminiStreamTransientException("Gemini temporary error (" + tag + "): " + detail);
+            }
+            throw new Exception("Gemini error: " + detail);
+        }
+        JSONObject feedback = packet.optJSONObject("promptFeedback");
+        if (feedback != null && !feedback.isNull("blockReason")) {
+            String reason = feedback.optString("blockReason", "").trim();
+            if (!reason.isEmpty() && !"BLOCK_REASON_UNSPECIFIED".equalsIgnoreCase(reason)) {
+                logWarn("Gemini promptFeedback blockReason=" + reason);
+                throw new Exception("Gemini blocked this reply (" + reason + "). Try rephrasing your message.");
+            }
+        }
+    }
     private GeminiStreamClient() {}
 
     static boolean isRetryableGeminiStatus(int statusCode) {
@@ -102,6 +155,7 @@ final class GeminiStreamClient {
                             long now = android.os.SystemClock.elapsedRealtime();
                             long delayMs = GeminiFailure.computeRetryDelayMillis(attempt, retryAfter, now, deadlineAt);
                             if (delayMs > 0L) {
+                                logWarn("Gemini retry " + (attempt + 1) + "/" + maxAttempts + " on " + model + ": " + failure.message);
                                 listener.retrying(attempt + 1, maxAttempts, "HTTP " + statusCode);
                                 AndroidBridge.sleepCancellable(delayMs, cancelCheck);
                                 continue;
@@ -122,6 +176,7 @@ final class GeminiStreamClient {
                     if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (GeminiFailure.isTransientTransportError(networkError) && attempt < maxAttempts && now < deadlineAt - 2000L) {
+                        logWarn("Gemini retry " + (attempt + 1) + "/" + maxAttempts + " on " + model + ": " + networkError.getClass().getSimpleName() + " " + networkError.getMessage());
                         if (watchdog != null && watchdog.hasSeenData()) listener.resetStream();
                         listener.retrying(attempt + 1, maxAttempts, "connection interrupted");
                         AndroidBridge.sleepCancellable(GeminiFailure.computeRetryDelayMillis(attempt, null, now, deadlineAt), cancelCheck);
@@ -136,8 +191,10 @@ final class GeminiStreamClient {
                     if (cancelCheck.isCancelled()) throw new AndroidBridge.CancelledByReloadException();
                     long now = android.os.SystemClock.elapsedRealtime();
                     if (AndroidBridge.isRetryableSseOrIncompleteError(parseOrStreamErr) && attempt < maxAttempts && now < deadlineAt - 2000L) {
+                        String reason = parseOrStreamErr instanceof GeminiStreamTransientException ? "temporary server error" : "incomplete stream";
+                        logWarn("Gemini retry " + (attempt + 1) + "/" + maxAttempts + " on " + model + ": " + parseOrStreamErr.getClass().getSimpleName() + " " + parseOrStreamErr.getMessage());
                         if (watchdog != null && watchdog.hasSeenData()) listener.resetStream();
-                        listener.retrying(attempt + 1, maxAttempts, "incomplete stream");
+                        listener.retrying(attempt + 1, maxAttempts, reason);
                         AndroidBridge.sleepCancellable(GeminiFailure.computeRetryDelayMillis(attempt, null, now, deadlineAt), cancelCheck);
                         continue;
                     }
@@ -375,6 +432,9 @@ final class GeminiStreamClient {
                 if (!chunkFinish.isEmpty()) finish = chunkFinish;
             }
         }
+        if (!finish.isEmpty() && !"STOP".equals(finish) && !"MAX_TOKENS".equals(finish)) {
+            logWarn("Gemini non-STOP finishReason=" + finish);
+        }
         if ("MAX_TOKENS".equals(finish)) throw new Exception("The plan exceeded the reply limit. Your message is still here; send fewer tasks at once.");
         if (!sawDone && finish.isEmpty()) throw new Exception("The reply was interrupted. Please try again.");
         if (raw.toString().trim().isEmpty() && sawThinking[0]) {
@@ -391,9 +451,7 @@ final class GeminiStreamClient {
             android.util.Log.w("DaydeskAI", "Malformed Gemini SSE payload: " + malformed.getMessage());
             throw new Exception("Received malformed streaming data from Gemini. Please try again.");
         }
-        JSONObject feedback = packet.optJSONObject("promptFeedback");
-        if (packet.has("error") || (feedback != null && feedback.has("blockReason")))
-            throw new Exception("Gemini could not complete the reply. Try rephrasing your message.");
+        checkGeminiErrorOrBlock(packet);
         JSONArray candidates = packet.optJSONArray("candidates");
         if (candidates == null || candidates.length() == 0) return "";
         JSONObject candidate = candidates.getJSONObject(0);

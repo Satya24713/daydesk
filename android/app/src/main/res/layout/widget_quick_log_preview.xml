@@ -33,7 +33,7 @@
 
         <TextView
             android:layout_width="wrap_content"
-            android:layout_height="28dp"
+            android:layout_height="34dp"
             android:background="@drawable/widget_pill_btn"
             android:gravity="center"
             android:paddingStart="12dp"
@@ -69,8 +69,11 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="Water"
                     android:textColor="#1F1E1C"
                     android:textSize="13.5sp"
@@ -80,8 +83,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
+                    android:maxLines="1"
                     android:text="750 / 2,000 ml"
-                    android:textColor="#75716A"
+                    android:textColor="#5F5A53"
                     android:textSize="11.5sp" />
             </LinearLayout>
 
@@ -97,7 +101,7 @@
 
         <TextView
             android:layout_width="wrap_content"
-            android:layout_height="30dp"
+            android:layout_height="34dp"
             android:layout_marginStart="10dp"
             android:background="@drawable/widget_pill_btn"
             android:gravity="center"
@@ -134,8 +138,11 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="Sleep"
                     android:textColor="#1F1E1C"
                     android:textSize="13.5sp"
@@ -145,8 +152,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
+                    android:maxLines="1"
                     android:text="7.2 / 8 h"
-                    android:textColor="#75716A"
+                    android:textColor="#5F5A53"
                     android:textSize="11.5sp" />
             </LinearLayout>
 
@@ -161,8 +169,8 @@
         </LinearLayout>
 
         <TextView
-            android:layout_width="30dp"
-            android:layout_height="30dp"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
             android:layout_marginStart="10dp"
             android:background="@drawable/widget_circle_outline_btn"
             android:gravity="center"

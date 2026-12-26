@@ -11,7 +11,7 @@ export type AttachedImage = ChatImagePayload & {
 };
 
 export type View = "today" | "upcoming" | "tracker" | "journal";
-export type TagColors = { "--tag-color": string; "--tag-bg": string; "--tag-border": string };
+export type TagColors = { "--tag-hue"?: string; "--tag-color": string; "--tag-bg": string; "--tag-border": string };
 
 
 

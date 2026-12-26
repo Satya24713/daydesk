@@ -1012,7 +1012,7 @@
   max-width: 540px;
   height: calc(100dvh - max(10px, env(safe-area-inset-top)));
   margin-top: max(10px, env(safe-area-inset-top));
-  background: #f6f5f1;
+  background: var(--bg-canvas);
   border-radius: 26px 26px 0 0;
   display: flex;
   flex-direction: column;
@@ -1036,9 +1036,8 @@
   position: relative;
   z-index: 10;
   flex-shrink: 0;
-  background: rgba(246, 245, 241, 0.96);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-hairline);
   padding: 12px 14px;
   display: flex;
   align-items: center;
@@ -1270,6 +1269,8 @@
 .detail-hero-stat {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .detail-hero-val {
@@ -1340,13 +1341,13 @@
 
 .kpi-streak-icon {
   flex-shrink: 0;
-  color: #78736a;
+  color: var(--text-muted);
 }
 
 .kpi-value {
   font-size: 19px;
   font-weight: 700;
-  color: #1f1e1c;
+  color: var(--text-primary);
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1358,7 +1359,7 @@
 
 .kpi-label {
   font-size: var(--text-meta);
-  color: #78736a;
+  color: var(--text-muted);
   margin-top: 3px;
   line-height: 1.25;
 }
@@ -1629,7 +1630,7 @@
   transition: transform 140ms ease, background-color 160ms ease;
 }
 .tk-new-btn:hover {
-  background: #1f2937;
+  background: #27272a;
 }
 .tk-new-btn:active {
   transform: scale(0.96);
@@ -1817,21 +1818,26 @@
   gap: 10px;
 }
 .tk-identity {
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 .tk-name {
   margin: 0;
+  max-width: 100%;
   font-size: var(--text-body);
   font-weight: 600;
   letter-spacing: -0.015em;
-  color: var(--text-primary, var(--text-primary));
-  display: inline-flex;
+  color: var(--text-primary);
+  display: flex;
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tk-meta {
   font-size: var(--text-meta);
@@ -1891,7 +1897,25 @@
 .tk-row.is-reached .tk-streak-seg.is-filled {
   background: #15803d;
 }
+@media (max-width: 420px) {
+  .tk-row-trigger {
+    gap: 10px;
+    padding: 12px 0 12px 11px;
+  }
+  .tk-row {
+    gap: 8px;
+    padding-right: 10px;
+  }
+  .tk-value {
+    font-size: var(--text-micro);
+  }
+  .tk-value strong {
+    font-size: 13px;
+  }
+}
+
 .tk-btn-log {
+  position: relative;
   width: 40px;
   height: 40px;
   flex: 0 0 40px;
@@ -2825,6 +2849,12 @@
 .ts-close-btn,
 .entry-edit-btn {
   position: relative;
+}
+
+.tk-btn-log::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
 }
 
 .ts-close-btn::after {

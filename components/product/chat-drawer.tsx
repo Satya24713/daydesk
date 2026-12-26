@@ -38,7 +38,7 @@ import {
   estimateComposerContextUsage,
   type AttachedFileItem,
 } from "@/lib/attachments";
-import type { AppData, Message, SkillCatalogItem } from "@/lib/types";
+import type { AppData, AutonomyPolicy, Message, SkillCatalogItem } from "@/lib/types";
 import { SheetSelect } from "@/components/ui/native-pickers";
 import { AssistantMarkdown } from "./assistant-markdown";
 import {
@@ -66,6 +66,22 @@ import { InlineVoiceBar } from "./chat/chat-voice-bar";
 import { AssistantProposalSection, ModelPickerPopover } from "./chat/chat-drawer-parts";
 
 export type { AttachedImage };
+
+function describeAutonomyFooter(policy?: AutonomyPolicy): string {
+  if (!policy) return "Suggested changes wait for your review before applying";
+  const anyCategory =
+    policy.brain ||
+    policy.tasks ||
+    policy.reminders ||
+    policy.trackers ||
+    policy.journal ||
+    policy.profile ||
+    policy.automations;
+  if (!anyCategory) return "Suggested changes wait for your review before applying";
+  return policy.auto_delete
+    ? "Auto-apply is on (all actions)"
+    : "Auto-apply is on (deletes ask first)";
+}
 
 function AssistantMessageItem(props: ChatMessageItemProps & { timeLabel: string }) {
   const {
@@ -287,12 +303,13 @@ export type ChatDrawerProps = {
   promptRef: RefObject<HTMLTextAreaElement | null>;
   bottomRef: RefObject<HTMLDivElement | null>;
   onClose: () => void;
-  onOpenSettings: (tab?: "memories" | "profile" | "model" | "app") => void;
+  onOpenSettings: (tab?: "memories" | "autonomy" | "profile" | "model" | "app") => void;
   onPromptChange: (value: string) => void;
   onSendPrompt: (e?: FormEvent) => void;
   onStopPrompt?: () => void;
   voiceState?: "idle" | "listening" | "permission_needed";
   voiceSurface?: "orb" | "inline" | null;
+  voiceMode?: "idle" | "listening" | "processing";
   voiceTranscript?: string;
   voiceRms?: number;
   onStartVoice?: () => void;
@@ -316,6 +333,7 @@ export type ChatDrawerProps = {
   onRegenerate: (id: string, userText: string, userMessageId?: string | null) => void;
   onEditMessage: (id: string, nextText: string) => void;
   onApplyProposal: (id: string, selectedIndices?: number[]) => void;
+  onUndoProposal?: (id: string) => void;
   onToggleActionIndex: (messageId: string, idx: number) => void;
   onToggleDismissProposal: (id: string) => void;
 };
@@ -406,7 +424,7 @@ const LiveStreamingMessage = memo(function LiveStreamingMessage({
   const hasTools = snap.toolEvents.length > 0;
   const hasRunningTool = snap.toolEvents.some((ev) => ev.status === "running");
   const retryLabel = snap.retrying
-    ? `Retrying (${snap.retrying.attempt}/${snap.retrying.maxAttempts})…`
+    ? `Retrying (${snap.retrying.attempt}/${snap.retrying.maxAttempts})${snap.retrying.reason ? ` · ${snap.retrying.reason}` : ""}…`
     : null;
   // Stay active across multi-round tool calls until final reply tokens begin streaming.
   const isThinkingActive =
@@ -451,7 +469,6 @@ function ChatDrawerHeader({
   modelWrapRef,
   activeModelLabel,
   modelPicker,
-  isAutoModel,
   activeModel,
   selectedModel,
   allModelsSheetOpen,
@@ -466,7 +483,6 @@ function ChatDrawerHeader({
   aiBusy,
   clearingAi,
   onToggleModelPicker,
-  onSelectAutoModel,
   onCloseModelPicker,
   onOpenAllModels,
   onAllModelsSheetChange,
@@ -479,7 +495,6 @@ function ChatDrawerHeader({
   modelWrapRef: { current: HTMLDivElement | null };
   activeModelLabel: string;
   modelPicker: boolean;
-  isAutoModel: boolean;
   activeModel: AiModelOption | undefined;
   selectedModel: string;
   allModelsSheetOpen: boolean;
@@ -494,7 +509,6 @@ function ChatDrawerHeader({
   aiBusy: boolean;
   clearingAi: boolean;
   onToggleModelPicker: () => void;
-  onSelectAutoModel: () => void;
   onCloseModelPicker: () => void;
   onOpenAllModels: () => void;
   onAllModelsSheetChange: (open: boolean) => void;
@@ -526,10 +540,8 @@ function ChatDrawerHeader({
           </button>
           {modelPicker && !aiBusy && (
             <ModelPickerPopover
-              isAutoModel={isAutoModel}
               activeModel={activeModel}
               selectedModel={selectedModel}
-              onSelectAuto={onSelectAutoModel}
               onClose={onCloseModelPicker}
               onOpenAllModels={onOpenAllModels}
             />
@@ -670,6 +682,7 @@ export function ChatDrawer({
   onSendPrompt,
   onStopPrompt,
   voiceSurface = null,
+  voiceMode = "idle",
   voiceTranscript = "",
   voiceRms = 0,
   onStartVoice,
@@ -693,6 +706,7 @@ export function ChatDrawer({
   onRegenerate,
   onEditMessage,
   onApplyProposal,
+  onUndoProposal,
   onToggleActionIndex,
   onToggleDismissProposal,
 }: ChatDrawerProps) {
@@ -709,32 +723,19 @@ export function ChatDrawer({
     () => models.find((m) => m.id === selectedModel),
     [models, selectedModel],
   );
-  const isAutoRouter = useMemo(() => {
-    const lower = (selectedModel || "").trim().toLowerCase();
-    return lower === "auto" || lower.startsWith("auto/") || lower.endsWith("/auto");
-  }, [selectedModel]);
-  const isAutoModel = isAutoRouter || !activeModel;
-  const activeModelLabel = selectedModel === "auto" || !activeModel ? "Auto" : activeModel.name;
+  const activeModelLabel = activeModel ? activeModel.name : selectedModel;
   const supportsImages = useMemo(
     () =>
-      isAutoModel
-        ? models.length === 0 ||
-          Boolean(activeModel?.supportsImages) ||
-          models.some((m) => m.supportsImages)
-        : activeModel.supportsImages,
-    [isAutoModel, models, activeModel],
+      activeModel
+        ? activeModel.supportsImages
+        : models.length === 0 || models.some((m) => m.supportsImages),
+    [models, activeModel],
   );
   const imagesBlocked = attachedImages.length > 0 && !supportsImages;
 
   const allModelsOptions = useMemo(
     () => [
-      {
-        value: "auto",
-        label: "Auto (Recommended)",
-        description: "Best available model + fallback",
-      },
-      ...(selectedModel !== "auto" &&
-      !models.some((m) => m.id === selectedModel)
+      ...(selectedModel && !models.some((m) => m.id === selectedModel)
         ? [{ value: selectedModel, label: selectedModel }]
         : []),
       ...models.map((m) => ({
@@ -776,10 +777,7 @@ export function ChatDrawer({
   }, [aiBusy]);
   const handleCloseModelPicker = useCallback(() => setModelPicker(false), []);
   const handleCloseMemoryPicker = useCallback(() => setMemoryPicker(false), []);
-  const handleSelectAutoModel = useCallback(() => {
-    onSelectModel("auto");
-    setModelPicker(false);
-  }, [onSelectModel]);
+
   const handleOpenAllModels = useCallback(() => {
     setModelPicker(false);
     setAllModelsSheetOpen(true);
@@ -871,6 +869,24 @@ export function ChatDrawer({
   useDismissOnOutsideOrEscape(memoryPicker, shellRef, handleCloseMemoryPicker);
 
   useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        !modelPicker &&
+        !memoryPicker &&
+        !allModelsSheetOpen
+      ) {
+        if (document.querySelectorAll('[role="dialog"]').length > 1) return;
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modelPicker, memoryPicker, allModelsSheetOpen, onClose]);
+
+  useEffect(() => {
     if (!hasNativeBridge()) return;
     let active = true;
     void listSkillsApi()
@@ -948,7 +964,6 @@ export function ChatDrawer({
           modelWrapRef={modelWrapRef}
           activeModelLabel={activeModelLabel}
           modelPicker={modelPicker}
-          isAutoModel={isAutoModel}
           activeModel={activeModel}
           selectedModel={selectedModel}
           allModelsSheetOpen={allModelsSheetOpen}
@@ -963,7 +978,6 @@ export function ChatDrawer({
           aiBusy={aiBusy}
           clearingAi={clearingAi}
           onToggleModelPicker={handleToggleModelPicker}
-          onSelectAutoModel={handleSelectAutoModel}
           onCloseModelPicker={handleCloseModelPicker}
           onOpenAllModels={handleOpenAllModels}
           onAllModelsSheetChange={setAllModelsSheetOpen}
@@ -1003,7 +1017,9 @@ export function ChatDrawer({
                     }
                     toolEvents={
                       m.role === "assistant"
-                        ? toolEventsByMessageId?.[m.id]
+                        ? (toolEventsByMessageId?.[m.id]?.length
+                            ? toolEventsByMessageId[m.id]
+                            : m.tool_trace)
                         : undefined
                     }
                     thinkingDurationSec={
@@ -1034,6 +1050,7 @@ export function ChatDrawer({
                     onRegenerate={onRegenerate}
                     onEditMessage={onEditMessage}
                     onApplyProposal={onApplyProposal}
+                    onUndoProposal={onUndoProposal}
                     onToggleActionIndex={onToggleActionIndex}
                     onToggleDismissProposal={onToggleDismissProposal}
                   />
@@ -1134,6 +1151,7 @@ export function ChatDrawer({
               <InlineVoiceBar
                 transcript={voiceTranscript}
                 rms={voiceRms}
+                mode={voiceMode}
                 onCancel={onStopVoice}
                 onDone={onVoiceDone}
                 onSend={onVoiceSend}
@@ -1166,11 +1184,19 @@ export function ChatDrawer({
               />
             )}
 
-            <p className="composer-hint">
-              {imagesBlocked
-                ? "Remove photos or switch to a Vision model to send"
-                : "Suggested changes wait for your review before applying"}
-            </p>
+            {imagesBlocked ? (
+              <p className="composer-hint">
+                Remove photos or switch to a Vision model to send
+              </p>
+            ) : (
+              <button
+                type="button"
+                className="composer-hint composer-hint-btn"
+                onClick={() => onOpenSettings("autonomy")}
+              >
+                {describeAutonomyFooter(data?.autonomyPolicy)}
+              </button>
+            )}
           </div>
         </form>
       </aside>

@@ -160,7 +160,7 @@ export default function Workspace() {
   const [editing, setEditing] = useState<Task | null | undefined>(undefined);
   const [settings, setSettings] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
-    "memories" | "automations" | "profile" | "model" | "app"
+    "memories" | "automations" | "autonomy" | "profile" | "model" | "app"
   >("memories");
   const [tourOpen, setTourOpen] = useState(false);
   const tourCheckedRef = useRef(false);
@@ -244,6 +244,7 @@ export default function Workspace() {
   const bottom = useRef<HTMLDivElement>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [requestedJournalId, setRequestedJournalId] = useState<string | null>(null);
+  const [requestedMemoryId, setRequestedMemoryId] = useState<string | null>(null);
   const [horizon, setHorizon] = useState<Horizon>("all");
   const [horizonDir, setHorizonDir] = useState<"left" | "right">("right");
   const [catPickerClosing, setCatPickerClosing] = useState(false);
@@ -270,6 +271,17 @@ export default function Workspace() {
   useEffect(() => {
     busyIdsRef.current = busyIds;
   }, [busyIds]);
+
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 820px)");
+    const sync = () => setIsMobileViewport(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
 
   useEffect(() => initGlobalHaptics(), []);
   useEffect(() => {
@@ -458,6 +470,11 @@ export default function Workspace() {
 
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && catPickerOpen) {
+        e.preventDefault();
+        closeCatPicker();
+        return;
+      }
       if (document.querySelector("[role=dialog]")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -477,7 +494,7 @@ export default function Workspace() {
     };
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
-  }, [closeAi]);
+  }, [closeAi, catPickerOpen, closeCatPicker]);
 
   useEffect(() => {
     if (!followChat.current || !chatScroll.current) return;
@@ -1133,6 +1150,8 @@ export default function Workspace() {
       if ((e as Error)?.name !== "AbortError") {
         setAiError((e as Error).message);
         setPrompt((draft) => draft || trimmed);
+        aiBusyRef.current = false;
+        void load();
         if (!options?.memoryIds && prevAttachedMemories.length) {
           setAttachedMemories((prev) => (prev.length ? prev : prevAttachedMemories));
         }
@@ -1225,6 +1244,7 @@ export default function Workspace() {
     handleToggleDismissProposal,
     handleToggleActionIndex,
     applyProposal,
+    undoProposal,
   } = useWorkspaceChatActions({
     data,
     dataRef,
@@ -1263,7 +1283,6 @@ export default function Workspace() {
         openTodayCount={splashOpenTodayCount}
         completedTodayCount={splashDoneTodayCount}
       />
-      <Toaster position="bottom-center" richColors swipeDirections={["left", "right", "bottom"]} />
       <Reminders tasks={tasks} onOpen={setEditing} />
       <a href="#main-content" className="skip-link">
         Skip to tasks
@@ -1318,37 +1337,41 @@ export default function Workspace() {
           </div>
         </main>
       ) : view === "upcoming" ? (
-        <PanelErrorBoundary panelName="Upcoming">
-          <UpcomingView
-            recovery={recovery}
-            tasks={tasks}
-            upcomingVisibleTasks={upcomingVisibleTasks}
-            upcomingGroups={upcomingGroups}
-            horizon={horizon}
-            horizonDir={horizonDir}
-            calendarDate={calendarDate}
-            tag={tag}
-            tags={tags}
-            tagColorMap={tagColorMap}
-            pendingTagCounts={pendingTagCounts}
-            sort={sort}
-            tz={tz}
-            today={today}
-            now={now}
-            busyIds={busyIds}
-            onOpenSearch={openSearch}
-            onOpenSettings={openSettings}
-            onNewTask={openNewTask}
-            onSelectHorizon={handleSelectHorizon}
-            onSetCalendarDate={setCalendarDate}
-            onSetTag={setTag}
-            onCycleSort={cycleSort}
-            onToggleTask={toggle}
-            onSnoozeTask={snoozeToTomorrow}
-            onEditTask={setEditing}
-            onLoadArchive={loadAllArchivedTasks}
-          />
-        </PanelErrorBoundary>
+        <main id="main-content" className="up-main-shell">
+          <PanelErrorBoundary panelName="Upcoming">
+            <UpcomingView
+              recovery={recovery}
+              tasks={tasks}
+              reminders={data?.reminders || []}
+              upcomingVisibleTasks={upcomingVisibleTasks}
+              upcomingGroups={upcomingGroups}
+              horizon={horizon}
+              horizonDir={horizonDir}
+              calendarDate={calendarDate}
+              tag={tag}
+              tags={tags}
+              tagColorMap={tagColorMap}
+              pendingTagCounts={pendingTagCounts}
+              sort={sort}
+              tz={tz}
+              today={today}
+              now={now}
+              busyIds={busyIds}
+              onOpenSearch={openSearch}
+              onOpenSettings={openSettings}
+              onNewTask={openNewTask}
+              onSelectHorizon={handleSelectHorizon}
+              onSetCalendarDate={setCalendarDate}
+              onSetTag={setTag}
+              onCycleSort={cycleSort}
+              onToggleTask={toggle}
+              onSnoozeTask={snoozeToTomorrow}
+              onEditTask={setEditing}
+              onLoadArchive={loadAllArchivedTasks}
+              onRefreshWorkspace={load}
+            />
+          </PanelErrorBoundary>
+        </main>
       ) : (
         <main id="main-content" className={workspaceShellClass(view)}>
           {recovery && (
@@ -1531,6 +1554,7 @@ export default function Workspace() {
             onStopPrompt={stopPrompt}
             voiceState={voice.voiceState}
             voiceSurface={voice.voiceSurface}
+            voiceMode={voice.voiceMode}
             voiceTranscript={voice.voiceTranscript}
             voiceRms={voice.voiceRms}
             onStartVoice={voice.startVoiceInline}
@@ -1581,6 +1605,7 @@ export default function Workspace() {
             onRegenerate={handleRegenerateReply}
             onEditMessage={handleEditUserMessage}
             onApplyProposal={applyProposal}
+            onUndoProposal={undoProposal}
             onToggleActionIndex={handleToggleActionIndex}
             onToggleDismissProposal={handleToggleDismissProposal}
           />
@@ -1690,7 +1715,7 @@ export default function Workspace() {
             >
               <path
                 d="M0 0.5H15A10 10 0 0 1 25 10.62A33 33 0 0 0 91 10.62A10 10 0 0 1 101 0.5H116V48H0V0.5Z"
-                fill="rgba(255, 255, 255, 0.97)"
+                fill="var(--bg-surface)"
               />
               <path
                 d="M0 0.5H15A10 10 0 0 1 25 10.62A33 33 0 0 0 91 10.62A10 10 0 0 1 101 0.5H116"
@@ -1705,6 +1730,7 @@ export default function Workspace() {
         {WORKSPACE_NAV.slice(0, 2).map((n) => (
           <button
             key={n.id}
+            type="button"
             aria-current={view === n.id ? "page" : undefined}
             className={view === n.id ? "active" : ""}
             onClick={() => changeView(n.id)}
@@ -1714,6 +1740,7 @@ export default function Workspace() {
           </button>
         ))}
         <button
+          type="button"
           className={aiOpen ? "mobile-add active" : "mobile-add"}
           data-ai-busy={aiBusy ? "true" : undefined}
           aria-label="Open AI companion (hold to talk)"
@@ -1733,6 +1760,7 @@ export default function Workspace() {
         {WORKSPACE_NAV.slice(2).map((n) => (
           <button
             key={n.id}
+            type="button"
             aria-current={view === n.id ? "page" : undefined}
             className={view === n.id ? "active" : ""}
             onClick={() => changeView(n.id)}
@@ -1766,6 +1794,7 @@ export default function Workspace() {
               initialScope={searchInitialScope}
               tasks={tasks}
               journal={journal}
+              memories={data?.memories || []}
               tags={tags}
               tagItems={searchTagItems}
               timezone={tz}
@@ -1778,6 +1807,11 @@ export default function Workspace() {
               onSelectNote={(note) => {
                 setView("journal");
                 setRequestedJournalId(note.id);
+              }}
+              onSelectMemory={(mem) => {
+                setRequestedMemoryId(mem.id);
+                setSettingsInitialTab("memories");
+                setSettings(true);
               }}
               onSelectTag={(selectedTag) => {
                 setTag(selectedTag);
@@ -1826,9 +1860,12 @@ export default function Workspace() {
               selectedModel={selectedModel}
               onSelectModel={handleSelectModel}
               initialTab={settingsInitialTab}
+              initialMemoryId={requestedMemoryId}
+              onConsumeInitialMemory={() => setRequestedMemoryId(null)}
               onClose={() => {
                 setSettings(false);
                 setSettingsInitialTab("memories");
+                setRequestedMemoryId(null);
               }}
               onOpenTour={() => setTourOpen(true)}
               onBuildProfileWithAI={() => {
@@ -1844,6 +1881,11 @@ export default function Workspace() {
               }}
               onSaved={saved}
               onChange={load}
+              onAutonomyChange={(policy) =>
+                setData((current) =>
+                  current ? { ...current, autonomyPolicy: policy } : current,
+                )
+              }
             />
           </Suspense>
         </PanelErrorBoundary>
@@ -1877,6 +1919,12 @@ export default function Workspace() {
           </Suspense>
         </PanelErrorBoundary>
       )}
+      <Toaster
+        position={isMobileViewport ? "top-center" : "bottom-center"}
+        offset="18px"
+        mobileOffset={{ top: "calc(62px + env(safe-area-inset-top))", left: "14px", right: "14px" }}
+        swipeDirections={["left", "right", "bottom"]}
+      />
     </div>
   );
 }

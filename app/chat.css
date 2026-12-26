@@ -75,9 +75,7 @@
   flex-shrink: 0;
   position: relative;
   z-index: var(--z-header);
-  background: var(--chat-bg-header);
-  backdrop-filter: saturate(180%) blur(14px);
-  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  background: var(--chat-bg-canvas);
   border-bottom: 1px solid var(--chat-border-hairline);
   padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
   display: flex;
@@ -719,10 +717,10 @@
 .ai-drawer .md-inline-code {
   font-family: var(--chat-mono);
   font-size: var(--text-meta);
-  background: rgba(15, 23, 42, 0.06);
-  border: 1px solid rgba(15, 23, 42, 0.065);
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.055);
+  border: 1px solid rgba(15, 23, 42, 0.045);
+  padding: 0.5px 3px;
+  border-radius: 4px;
   color: var(--chat-ink);
   word-break: break-word;
 }
@@ -752,7 +750,7 @@
   font-size: var(--text-micro);
   font-weight: 500;
   letter-spacing: 0.02em;
-  color: var(--text-muted);
+  color: #cbd5e1;
   text-transform: lowercase;
 }
 
@@ -762,7 +760,7 @@
   gap: 5px;
   border: 0;
   background: transparent;
-  color: var(--border-muted);
+  color: #e2e8f0;
   font-size: var(--text-meta);
   font-weight: 500;
   padding: 3px 7px;
@@ -1179,8 +1177,70 @@
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.ai-drawer .receipt-card.is-auto-applied.is-expanded .receipt-group-chevron,
 .ai-drawer .receipt-group.is-expanded .receipt-group-chevron {
   transform: rotate(90deg);
+}
+
+.ai-drawer .receipt-auto-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 10px;
+}
+
+.ai-drawer .receipt-auto-toggle {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 9px 6px 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-size: var(--text-body);
+  line-height: 1.35;
+  color: var(--chat-ink);
+  cursor: pointer;
+}
+
+.ai-drawer .receipt-auto-toggle:hover {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.ai-drawer .receipt-auto-label {
+  font-weight: 560;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-drawer .receipt-undo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--chat-border-card);
+  background: var(--chat-bg-surface);
+  color: var(--chat-ink-secondary);
+  font-size: var(--text-meta);
+  font-weight: 540;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ai-drawer .receipt-undo-btn:hover:not(:disabled) {
+  color: var(--chat-ink);
+  background: rgba(15, 23, 42, 0.045);
+}
+
+.ai-drawer .receipt-undo-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .ai-drawer .receipt-tree {
@@ -1656,8 +1716,8 @@
   margin: 0;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--danger, #dc2626) 10%, transparent);
-  border-left: 2.5px solid var(--danger, #dc2626);
+  background: color-mix(in srgb, var(--chat-danger) 10%, transparent);
+  border-left: 2.5px solid var(--chat-danger);
   color: #991b1b;
   font-family: var(--chat-mono);
   font-size: var(--text-meta);
@@ -1698,9 +1758,9 @@
   border-radius: 999px;
   font-size: var(--text-meta);
   font-weight: 560;
-  color: var(--chat-warn-ink, #92400e);
-  background: var(--chat-warn-soft, rgba(245, 158, 11, 0.14));
-  border: 1px solid var(--chat-warn-line, rgba(245, 158, 11, 0.32));
+  color: var(--chat-warn);
+  background: var(--chat-warn-soft);
+  border: 1px solid rgba(217, 119, 6, 0.32);
 }
 
 .ai-drawer .msg-interrupted-row .stub-restore {
@@ -1721,20 +1781,20 @@
   line-height: 1.3;
   color: var(--chat-ink-muted);
   background: var(--chat-bg-subtle);
-  border: 1px solid var(--chat-line);
+  border: 1px solid var(--chat-border-card);
   margin-left: 2px;
 }
 
 .ai-drawer .ctx-usage-pill.is-warn {
-  color: var(--chat-warn-ink, #92400e);
-  background: var(--chat-warn-soft, rgba(245, 158, 11, 0.14));
-  border-color: var(--chat-warn-line, rgba(245, 158, 11, 0.35));
+  color: var(--chat-warn);
+  background: var(--chat-warn-soft);
+  border-color: rgba(217, 119, 6, 0.35);
 }
 
 .ai-drawer .ctx-usage-pill.is-high {
-  color: var(--danger, #dc2626);
-  background: color-mix(in srgb, var(--danger, #dc2626) 12%, transparent);
-  border-color: color-mix(in srgb, var(--danger, #dc2626) 35%, transparent);
+  color: var(--chat-danger);
+  background: color-mix(in srgb, var(--chat-danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--chat-danger) 35%, transparent);
 }
 
 .ai-drawer .inline-disclosure summary {
@@ -1859,7 +1919,7 @@
 }
 
 .ai-drawer .btn-ink:hover:not(:disabled) {
-  background: var(--text-primary);
+  background: #27272a;
 }
 
 .ai-drawer .btn-ink:disabled {
@@ -2322,7 +2382,7 @@
 }
 
 .ai-drawer .mem-chip-label {
-  font-size: 9.5px;
+  font-size: 10.5px;
   line-height: 1.15;
   font-weight: 600;
   max-width: 100%;
@@ -2453,15 +2513,27 @@
 
 .ai-drawer .composer-hint {
   margin: 0;
-  padding: 0 4px;
+  padding: 2px 4px 0;
   text-align: center;
-  font-size: 10.5px;
-  line-height: 1.3;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
   color: var(--chat-ink-muted);
+}
+
+.ai-drawer .composer-hint-btn {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.ai-drawer .composer-hint-btn:hover {
+  color: var(--chat-ink-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* ---------- Inline ChatGPT-style voice waveform ---------- */
@@ -2823,7 +2895,16 @@
   white-space: nowrap;
   margin-left: auto;
   padding-left: 8px;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.ai-drawer .thinking-tool-dur {
+  color: var(--chat-ink-muted);
+  font-size: 0.85em;
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
+  padding-left: 6px;
 }
 
 .ai-drawer .thinking-body {

@@ -35,33 +35,33 @@ import {
 } from "@/lib/tracker-helpers";
 
 const LINE_CURSOR_STYLE = {
-  stroke: "rgba(31, 30, 28, 0.22)",
+  stroke: "var(--border-strong)",
   strokeWidth: 1,
   strokeDasharray: "3 3",
 };
-const BAR_CURSOR_STYLE = { fill: "rgba(31, 30, 28, 0.05)" };
+const BAR_CURSOR_STYLE = { fill: "var(--accent-soft)" };
 const SCATTER_CURSOR_STYLE = {
-  stroke: "rgba(31, 30, 28, 0.22)",
+  stroke: "var(--border-strong)",
   strokeDasharray: "3 3",
 };
 const AREA_DOT_STYLE = {
   r: 4,
   fill: CHART_ACCENT,
-  stroke: "#FAF8F3",
+  stroke: "var(--bg-surface)",
   strokeWidth: 2,
 };
 const AREA_ACTIVE_DOT_STYLE = {
   r: 6.5,
   fill: CHART_ACCENT,
-  stroke: "#FAF8F3",
+  stroke: "var(--bg-surface)",
   strokeWidth: 2.5,
   style: {
-    filter: "drop-shadow(0 0 6px rgba(37, 99, 235, 0.45))",
+    filter: "drop-shadow(0 0 6px var(--motion-ai-glow))",
   },
 };
 const BAR_RADIUS: [number, number, number, number] = [8, 8, 2, 2];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const GOAL_LINE_STROKE = "rgba(31, 30, 28, 0.34)";
+const GOAL_LINE_STROKE = "var(--text-subtle)";
 
 type TooltipPayloadItem = {
   value?: number | string | null;
@@ -224,22 +224,27 @@ export const TrackerHeatmap = memo(function TrackerHeatmap({
               {Array.from({ length: group.pad }, (_, i) => (
                 <span aria-hidden="true" key={`pad-${i}`} />
               ))}
-              {group.days.map((p) => (
-                <div
-                  key={p.date}
-                  title={`${dateLabel(p.date, showYear)}: ${number(p.value)} ${chartUnit}`}
-                  style={{
-                    background:
-                      p.value === null
-                        ? "#eff1f5"
-                        : p.value < 0
-                          ? `rgba(217, 79, 79, ${0.18 + (Math.abs(p.value) / scaleMax) * 0.82})`
-                          : `rgba(78, 102, 224, ${0.18 + (p.value / scaleMax) * 0.82})`,
-                  }}
-                >
-                  <span>{Number(p.date.slice(-2))}</span>
-                </div>
-              ))}
+              {group.days.map((p) => {
+                const intensity = p.value === null ? 0 : Math.min(1, Math.max(0, 0.18 + (Math.abs(p.value) / scaleMax) * 0.82));
+                const highContrastText = intensity > 0.52 ? "var(--accent-ink)" : "var(--text-primary)";
+                return (
+                  <div
+                    key={p.date}
+                    title={`${dateLabel(p.date, showYear)}: ${number(p.value)} ${chartUnit}`}
+                    style={{
+                      color: p.value === null ? "var(--text-secondary)" : highContrastText,
+                      background:
+                        p.value === null
+                          ? "var(--bg-subtle)"
+                          : p.value < 0
+                            ? `rgba(220, 38, 38, ${intensity})`
+                            : `rgba(var(--accent-rgb), ${intensity})`,
+                    }}
+                  >
+                    <span>{Number(p.date.slice(-2))}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}
@@ -331,11 +336,18 @@ export const TrackerChart = memo(function TrackerChart({
     (v: number) => formatChartYTick(v, isYesNoPercent, isYesNoBinary),
     [isYesNoPercent, isYesNoBinary],
   );
+  const effectiveMargin = useMemo(
+    () => ({ ...CHART_MARGIN, top: Math.max(CHART_MARGIN.top ?? 0, chartGoal !== null ? 22 : 10) }),
+    [chartGoal],
+  );
   const goalLabelConfig = useMemo(
     () => ({
       value: goalLabelText,
-      position: "insideTopRight" as const,
-      fill: "#78736A",
+      position: "right" as const,
+      dy: -12,
+      dx: -4,
+      textAnchor: "end" as const,
+      fill: "var(--text-muted)",
       fontSize: 10.5,
       fontWeight: 600,
     }),
@@ -379,7 +391,7 @@ export const TrackerChart = memo(function TrackerChart({
     <div className="tracker-chart">
       <ResponsiveContainer width="100%" height="100%">
         {chart === "line" ? (
-          <AreaChart data={series} margin={CHART_MARGIN}>
+          <AreaChart data={series} margin={effectiveMargin}>
             <defs>
               <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stopColor={CHART_ACCENT} stopOpacity={0.24} />
@@ -431,7 +443,7 @@ export const TrackerChart = memo(function TrackerChart({
             />
           </AreaChart>
         ) : chart === "bar" ? (
-          <BarChart data={series} margin={CHART_MARGIN}>
+          <BarChart data={series} margin={effectiveMargin}>
             <CartesianGrid
               stroke={CHART_GRID_STROKE}
               strokeDasharray="3 3"

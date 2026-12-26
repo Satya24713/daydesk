@@ -266,4 +266,164 @@ public class ChatPipelineRegressionTest {
         org.junit.Assert.assertNull(AndroidBridge.normalizeBaseUrl(externalHttp, false));
         assertEquals(externalHttps, AndroidBridge.normalizeBaseUrl(externalHttps, false));
     }
+
+    @Test
+    public void assistantTimeMarksPastDueTodayAndDisambiguatesOpenCounts() throws Exception {
+        JSONObject ctx = new JSONObject()
+                .put("now", "2026-12-26T09:25:00.000Z") // 2:55 PM IST
+                .put("timezone", "Asia/Kolkata")
+                .put("open_tasks", new JSONArray()
+                        .put(new JSONObject().put("id", "t1").put("title", "Morning Lab").put("due_at", "2026-12-26T04:30:00.000Z").put("done", false))
+                        .put(new JSONObject().put("id", "t2").put("title", "Evening DSA").put("due_at", "2026-12-26T13:00:00.000Z").put("done", false))
+                        .put(new JSONObject().put("id", "t3").put("title", "Tomorrow Plan").put("due_at", "2026-12-27T13:00:00.000Z").put("done", false))
+                        .put(new JSONObject().put("id", "t4").put("title", "Someday Idea").put("due_at", JSONObject.NULL).put("done", false)));
+        AssistantTime.addContext(ctx);
+        JSONObject counts = ctx.getJSONObject("task_counts");
+        assertEquals(2, counts.getInt("open_today_count"));
+        assertEquals(4, counts.getInt("open_total_count"));
+        assertEquals(1, counts.getInt("past_due_today"));
+        JSONArray todayOpen = ctx.getJSONObject("task_buckets").getJSONArray("today_open");
+        assertTrue(todayOpen.getJSONObject(0).optBoolean("past_due_today", false));
+        assertFalse(todayOpen.getJSONObject(1).optBoolean("past_due_today", false));
+    }
+
+    @Test
+    public void nativePromptEnforcesNoUuidsCapabilitiesAndMissedToday() throws Exception {
+        String p = AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT;
+        assertTrue(p.contains("NO INTERNAL IDS IN REPLIES"));
+        assertTrue(p.contains("EmbeddingGemma 2"));
+        assertTrue(p.contains("past_due_today"));
+        assertTrue(p.contains("open_today_count"));
+        assertTrue(p.contains("open_total_count"));
+        assertTrue(p.contains("REASONING VOICE"));
+        assertTrue(p.contains("PARTIAL BATCHES"));
+        assertTrue(p.contains("LIVE SELF-TESTS"));
+        String tools = AssistantPromptSupport.buildGeminiTools().toString();
+        assertTrue(tools.contains("EmbeddingGemma 2"));
+    }
+
+    @Test
+    public void stubOlderToolResultCompactsBulkyArraysAndPreservesSmallResults() throws Exception {
+        JSONObject small = new JSONObject().put("ok", true).put("count", 1);
+        assertEquals(small.toString(), NativeToolExecutor.stubOlderToolResult("tasks_query", small).toString());
+
+        JSONArray tasks = new JSONArray();
+        for (int i = 0; i < 20; i++) {
+            tasks.put(new JSONObject()
+                    .put("id", "task-" + i)
+                    .put("title", "Detailed task number " + i)
+                    .put("notes", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        }
+        JSONObject bulky = new JSONObject().put("ok", true).put("tasks", tasks);
+        JSONObject stub = NativeToolExecutor.stubOlderToolResult("tasks_query", bulky);
+        assertTrue(stub.optBoolean("stubbed", false));
+        assertEquals(20, stub.getInt("tasks_count"));
+        assertEquals(12, stub.getJSONArray("tasks_index").length());
+        assertTrue(stub.toString().length() < bulky.toString().length());
+
+        // propose_workspace_changes is never stubbed
+        assertFalse(NativeToolExecutor.stubOlderToolResult("propose_workspace_changes", bulky).optBoolean("stubbed", false));
+    }
+
+    @Test
+    public void databaseV17AndToolTraceSanitizationAndRecordingWork() throws Exception {
+        assertEquals(17, DatabaseHelper.DATABASE_VERSION);
+        assertEquals("[]", DatabaseHelper.sanitizeToolTraceJson(""));
+        assertEquals("[]", DatabaseHelper.sanitizeToolTraceJson("{broken"));
+
+        java.util.List<JSONObject> trace = new java.util.ArrayList<>();
+        java.util.Map<String, Long> starts = new java.util.HashMap<>();
+        starts.put("call-1", System.currentTimeMillis() - 50L);
+        AndroidBridge.recordToolTraceEntry(trace, starts, "call-1", "workspace_search", "Searching workspace", "done", "3 hits\nline 2");
+        AndroidBridge.recordToolTraceEntry(trace, starts, "call-1", "workspace_search", "Searching workspace", "error", "Timeout");
+        assertEquals(1, trace.size());
+        String json = AndroidBridge.serializeToolTrace(trace);
+        JSONArray parsed = DatabaseHelper.parseToolTraceArray(json);
+        assertEquals(1, parsed.length());
+        assertEquals("error", parsed.getJSONObject(0).getString("status"));
+        assertEquals("Timeout", parsed.getJSONObject(0).getString("summary"));
+
+        JSONArray huge = new JSONArray();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 260; i++) sb.append('z');
+        for (int i = 0; i < 30; i++) {
+            huge.put(new JSONObject()
+                    .put("id", "id-" + i)
+                    .put("name", "tasks_query")
+                    .put("label", "Query " + i)
+                    .put("status", "weird")
+                    .put("summary", sb.toString())
+                    .put("durationMs", -5));
+        }
+        JSONArray sanitized = DatabaseHelper.parseToolTraceArray(huge.toString());
+        assertEquals(24, sanitized.length());
+        assertEquals("done", sanitized.getJSONObject(0).getString("status"));
+        assertFalse(sanitized.getJSONObject(0).has("durationMs"));
+        assertTrue(sanitized.getJSONObject(0).getString("summary").length() <= 160);
+    }
+
+    @Test
+    public void geminiStreamErrorAndBlockHandlingIgnoresNullsRetriesTransientAndRedactsKeys() throws Exception {
+        // Null/empty error or blockReason must NOT abort a healthy stream.
+        StringBuilder raw = new StringBuilder();
+        java.util.List<AndroidBridge.NativeToolCall> calls = new java.util.ArrayList<>();
+        boolean[] sawThinking = new boolean[] { false };
+        String[] sig = new String[] { null };
+        AndroidBridge.ChunkListener noop = text -> { };
+        String healthy = new JSONObject()
+                .put("error", JSONObject.NULL)
+                .put("promptFeedback", new JSONObject().put("blockReason", JSONObject.NULL))
+                .put("candidates", new JSONArray().put(new JSONObject()
+                        .put("content", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", "Hello"))))
+                        .put("finishReason", "STOP")))
+                .toString();
+        assertEquals("STOP", NativeToolExecutor.consumeGeminiNativeEvent(healthy, raw, calls, sawThinking, sig, noop));
+        assertEquals("Hello", raw.toString());
+
+        String unspecified = new JSONObject()
+                .put("promptFeedback", new JSONObject().put("blockReason", "BLOCK_REASON_UNSPECIFIED"))
+                .toString();
+        assertEquals("", NativeToolExecutor.consumeGeminiNativeEvent(unspecified, raw, calls, sawThinking, sig, noop));
+
+        // Transient 500 INTERNAL error packet throws retryable GeminiStreamTransientException.
+        String internalErr = new JSONObject()
+                .put("error", new JSONObject().put("code", 500).put("status", "INTERNAL").put("message", "Internal error encountered."))
+                .toString();
+        Exception caughtTransient = null;
+        try {
+            NativeToolExecutor.consumeGeminiNativeEvent(internalErr, raw, calls, sawThinking, sig, noop);
+        } catch (Exception ex) {
+            caughtTransient = ex;
+        }
+        assertTrue(caughtTransient instanceof GeminiStreamClient.GeminiStreamTransientException);
+        assertTrue(AndroidBridge.isRetryableSseOrIncompleteError(caughtTransient));
+        assertTrue(caughtTransient.getMessage().contains("INTERNAL"));
+
+        // Non-transient error redacts keys and surfaces real message.
+        String badKey = "AIzaSySecretTestKey12345";
+        String badReq = new JSONObject()
+                .put("error", new JSONObject().put("code", 400).put("status", "INVALID_ARGUMENT").put("message", "Bad key " + badKey))
+                .toString();
+        Exception caughtPerm = null;
+        try {
+            NativeToolExecutor.consumeGeminiNativeEvent(badReq, raw, calls, sawThinking, sig, noop);
+        } catch (Exception ex) {
+            caughtPerm = ex;
+        }
+        assertFalse(caughtPerm instanceof GeminiStreamClient.GeminiStreamTransientException);
+        assertFalse(caughtPerm.getMessage().contains(badKey));
+        assertTrue(caughtPerm.getMessage().contains("[redacted]"));
+
+        // Genuine blockReason names the exact reason.
+        String blocked = new JSONObject()
+                .put("promptFeedback", new JSONObject().put("blockReason", "RECITATION"))
+                .toString();
+        Exception caughtBlocked = null;
+        try {
+            NativeToolExecutor.consumeGeminiNativeEvent(blocked, raw, calls, sawThinking, sig, noop);
+        } catch (Exception ex) {
+            caughtBlocked = ex;
+        }
+        assertTrue(caughtBlocked.getMessage().contains("RECITATION"));
+    }
 }

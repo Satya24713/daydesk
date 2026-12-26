@@ -454,3 +454,72 @@ test("validateEncodedImageAttachment enforces 6,000,000-char base64 cap and MIME
   const empty = validateEncodedImageAttachment("image/png", "   ", "blank.png");
   assert.equal(empty.ok, false);
 });
+
+test("safeMessages, safeAssistantResult, and safeWorkspaceData preserve tool_trace, auto_applied, can_undo, and autonomyPolicy", () => {
+  const oversizedTrace = Array.from({ length: 30 }, (_, i) => ({
+    id: `t-${i}`,
+    name: "tasks_query",
+    label: `Check ${i}`,
+    status: i === 1 ? "error" : "done",
+    durationMs: 145.6,
+    summary: "x".repeat(220),
+  }));
+  const msgs = safeMessages([
+    {
+      id: "a1",
+      role: "assistant",
+      content: "Done",
+      applied: 1,
+      auto_applied: 1,
+      can_undo: true,
+      tool_trace_json: JSON.stringify(oversizedTrace),
+      proposal: [{ type: "task_update", id: "t1", done: true }],
+    },
+    {
+      id: "a2",
+      role: "assistant",
+      content: "Broken trace",
+      applied: false,
+      tool_trace_json: "{not-json",
+    },
+  ]);
+  assert.equal(msgs[0].auto_applied, true);
+  assert.equal(msgs[0].can_undo, true);
+  assert.equal(msgs[0].tool_trace.length, 24);
+  assert.equal(msgs[0].tool_trace[0].durationMs, 146);
+  assert.equal(msgs[0].tool_trace[0].detail.length, 160);
+  assert.equal(msgs[0].tool_trace[1].status, "error");
+  assert.equal(msgs[1].auto_applied, undefined);
+  assert.equal(msgs[1].can_undo, undefined);
+  assert.equal(msgs[1].tool_trace, undefined);
+
+  const live = safeAssistantResult({
+    id: "a3",
+    reply: "Applied",
+    applied: true,
+    autoApplied: true,
+    can_undo: true,
+    tool_trace: [{ id: "c1", name: "workspace_search", label: "Searching workspace", status: "done", summary: "3 hits", durationMs: 82 }],
+    actions: [{ type: "task", title: "Walk" }],
+  });
+  assert.equal(live.applied, true);
+  assert.equal(live.auto_applied, true);
+  assert.equal(live.can_undo, true);
+  assert.equal(live.tool_trace[0].detail, "3 hits");
+  assert.equal(live.tool_trace[0].durationMs, 82);
+
+  const ws = safeWorkspaceData({
+    profile: { name: "Satya", timezone: "Asia/Kolkata" },
+    autonomyPolicy: { tasks: true, brain: 1, auto_delete: false },
+  });
+  assert.deepEqual(ws.autonomyPolicy, {
+    brain: true,
+    tasks: true,
+    reminders: false,
+    trackers: false,
+    journal: false,
+    profile: false,
+    automations: false,
+    auto_delete: false,
+  });
+});

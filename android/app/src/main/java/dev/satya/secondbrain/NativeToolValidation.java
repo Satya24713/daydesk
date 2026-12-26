@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 final class NativeToolValidation {
 
     static final String AVAILABLE_TOOLS =
-            "memory_read, tasks_query, tracker_history, workspace_search, workspace_recap, automations_list, skill_read, propose_workspace_changes";
+            "memory_read, brain_lint, tasks_query, reminders_query, tracker_history, workspace_search, workspace_recap, automations_list, skill_read, propose_workspace_changes";
 
     private static final Pattern ISO_DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
 
@@ -32,11 +32,12 @@ final class NativeToolValidation {
     private static final Set<String> WORKSPACE_SEARCH_KEYS = setOf("query", "scope", "date_from", "date_to", "limit");
     private static final Set<String> WORKSPACE_RECAP_KEYS = setOf("date_from", "date_to");
     private static final Set<String> AUTOMATIONS_LIST_KEYS = Collections.emptySet();
+    private static final Set<String> REMINDERS_QUERY_KEYS = setOf("section", "query");
     private static final Set<String> SKILL_READ_KEYS = setOf("slug");
-    private static final Set<String> PROPOSE_CHANGES_KEYS = setOf("actions");
+    private static final Set<String> PROPOSE_CHANGES_KEYS = setOf("actions", "require_approval");
 
     private static final Set<String> VALID_TASK_STATUSES = setOf("open", "done", "all");
-    private static final Set<String> VALID_SEARCH_SCOPES = setOf("all", "task", "journal", "memory");
+    private static final Set<String> VALID_SEARCH_SCOPES = setOf("all", "task", "journal", "memory", "reminder");
 
     private NativeToolValidation() {}
 
@@ -57,6 +58,8 @@ final class NativeToolValidation {
         final String scope;
         final int limit;
         final String slug;
+        final String section;
+        final boolean requireApproval;
         final JSONArray actions;
 
         private ValidationResult(
@@ -75,6 +78,8 @@ final class NativeToolValidation {
                 String scope,
                 int limit,
                 String slug,
+                String section,
+                boolean requireApproval,
                 JSONArray actions) {
             this.ok = ok;
             this.unknownTool = unknownTool;
@@ -91,44 +96,54 @@ final class NativeToolValidation {
             this.scope = scope;
             this.limit = limit;
             this.slug = slug;
+            this.section = section;
+            this.requireApproval = requireApproval;
             this.actions = actions;
         }
 
         static ValidationResult failure(String toolName, boolean unknownTool, String errorMessage, String uiDetail, String hintOverride) throws Exception {
             JSONObject payload = buildErrorPayload(toolName, errorMessage, hintOverride);
-            return new ValidationResult(false, unknownTool, payload, uiDetail, null, null, null, null, null, null, 0, null, null, 0, null, null);
+            return new ValidationResult(false, unknownTool, payload, uiDetail, null, null, null, null, null, null, 0, null, null, 0, null, null, false, null);
         }
 
         static ValidationResult okMemoryRead(JSONArray ids) {
-            return new ValidationResult(true, false, null, null, ids, null, null, null, null, null, 0, null, null, 0, null, null);
+            return new ValidationResult(true, false, null, null, ids, null, null, null, null, null, 0, null, null, 0, null, null, false, null);
         }
 
         static ValidationResult okTasksQuery(String status, String dateFrom, String dateTo, String tag) {
-            return new ValidationResult(true, false, null, null, null, status, dateFrom, dateTo, tag, null, 0, null, null, 0, null, null);
+            return new ValidationResult(true, false, null, null, null, status, dateFrom, dateTo, tag, null, 0, null, null, 0, null, null, false, null);
+        }
+
+        static ValidationResult okRemindersQuery(String section, String query) {
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, query, null, 0, null, section, false, null);
         }
 
         static ValidationResult okTrackerHistory(String metricId, int days) {
-            return new ValidationResult(true, false, null, null, null, null, null, null, null, metricId, days, null, null, 0, null, null);
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, metricId, days, null, null, 0, null, null, false, null);
         }
 
         static ValidationResult okWorkspaceSearch(String query, String scope, String dateFrom, String dateTo, int limit) {
-            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, query, scope, limit, null, null);
+            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, query, scope, limit, null, null, false, null);
         }
 
         static ValidationResult okWorkspaceRecap(String dateFrom, String dateTo) {
-            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, null, null, 0, null, null);
+            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, null, null, 0, null, null, false, null);
         }
 
         static ValidationResult okAutomationsList() {
-            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, null, null);
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, null, null, false, null);
         }
 
         static ValidationResult okSkillRead(String slug) {
-            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, slug, null);
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, slug, null, false, null);
         }
 
         static ValidationResult okProposeChanges(JSONArray actions) {
-            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, null, actions);
+            return okProposeChanges(actions, false);
+        }
+
+        static ValidationResult okProposeChanges(JSONArray actions, boolean requireApproval) {
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, null, null, requireApproval, actions);
         }
     }
 
@@ -141,12 +156,16 @@ final class NativeToolValidation {
                 return validateMemoryRead(safeArgs);
             case "tasks_query":
                 return validateTasksQuery(safeArgs);
+            case "reminders_query":
+                return validateRemindersQuery(safeArgs);
             case "tracker_history":
                 return validateTrackerHistory(safeArgs);
             case "workspace_search":
                 return validateWorkspaceSearch(safeArgs);
             case "workspace_recap":
                 return validateWorkspaceRecap(safeArgs);
+            case "brain_lint":
+                return validateAutomationsList(safeArgs);
             case "automations_list":
                 return validateAutomationsList(safeArgs);
             case "skill_read":
@@ -472,7 +491,16 @@ final class NativeToolValidation {
         List<String> issues = new ArrayList<>();
         List<String> unexpected = findUnexpectedKeys(args, PROPOSE_CHANGES_KEYS);
         if (!unexpected.isEmpty()) {
-            issues.add("unexpected parameter(s): " + unexpected + " (only 'actions' is allowed at top level)");
+            issues.add("unexpected parameter(s): " + unexpected + " (allowed: actions, require_approval)");
+        }
+        boolean requireApproval = false;
+        if (args.has("require_approval") && !args.isNull("require_approval")) {
+            Object rawReq = args.opt("require_approval");
+            if (rawReq instanceof Boolean) {
+                requireApproval = (Boolean) rawReq;
+            } else {
+                issues.add("'require_approval' must be a boolean");
+            }
         }
 
         JSONArray actions = null;
@@ -507,7 +535,36 @@ final class NativeToolValidation {
                     summarizeIssues(issues),
                     null);
         }
-        return ValidationResult.okProposeChanges(actions);
+        return ValidationResult.okProposeChanges(actions, requireApproval);
+    }
+
+    private static ValidationResult validateRemindersQuery(JSONObject args) throws Exception {
+        List<String> issues = new ArrayList<>();
+        List<String> unexpected = findUnexpectedKeys(args, REMINDERS_QUERY_KEYS);
+        if (!unexpected.isEmpty()) {
+            issues.add("unexpected parameter(s): " + unexpected + " (allowed: section, query)");
+        }
+        String section = "";
+        if (args.has("section") && !args.isNull("section")) {
+            Object rawSec = args.opt("section");
+            if (!(rawSec instanceof String)) issues.add("'section' must be a string");
+            else section = ((String) rawSec).trim();
+        }
+        String query = "";
+        if (args.has("query") && !args.isNull("query")) {
+            Object rawQ = args.opt("query");
+            if (!(rawQ instanceof String)) issues.add("'query' must be a string");
+            else query = ((String) rawQ).trim();
+        }
+        if (!issues.isEmpty()) {
+            return ValidationResult.failure(
+                    "reminders_query",
+                    false,
+                    "Invalid arguments for reminders_query: " + joinIssues(issues) + ".",
+                    summarizeIssues(issues),
+                    null);
+        }
+        return ValidationResult.okRemindersQuery(section, query);
     }
 
     static String expectedFormatFor(String toolName) {
@@ -516,12 +573,16 @@ final class NativeToolValidation {
                 return "memory_read({ \"ids\": [\"<memory_id>\"] }) — required 'ids' array of 1-10 exact memory ID strings from memoryCatalog.";
             case "tasks_query":
                 return "tasks_query({ \"status\": \"open\"|\"done\"|\"all\", \"date_from\": \"YYYY-MM-DD\", \"date_to\": \"YYYY-MM-DD\", \"tag\": \"<tag>\" }) — all parameters optional.";
+            case "reminders_query":
+                return "reminders_query({ \"section\": \"Birthdays\", \"query\": \"<name or keyword>\" }) — both parameters optional.";
             case "tracker_history":
                 return "tracker_history({ \"metric_id\": \"<metric_id>\", \"days\": 14 }) — required 'metric_id' string; optional integer 'days' (1-90, default 14). Returns entries + pre-computed stats.";
             case "workspace_search":
                 return "workspace_search({ \"query\": \"<keyword or empty string>\", \"scope\": \"all\"|\"task\"|\"journal\"|\"memory\", \"date_from\": \"YYYY-MM-DD\", \"date_to\": \"YYYY-MM-DD\", \"limit\": 10 }) — required 'query' string; other parameters optional.";
             case "workspace_recap":
                 return "workspace_recap({ \"date_from\": \"YYYY-MM-DD\", \"date_to\": \"YYYY-MM-DD\" }) — both required local dates (max 31-day span).";
+            case "brain_lint":
+                return "brain_lint({}) — takes no parameters; audits Brain pages for broken [[wikilinks]], duplicates, missing summaries, and orphans.";
             case "automations_list":
                 return "automations_list({}) — takes no parameters; returns all scheduled automations.";
             case "skill_read":
@@ -539,12 +600,15 @@ final class NativeToolValidation {
                 return "{\"ids\":[\"mem_123\"]}";
             case "tasks_query":
                 return "{\"status\":\"open\",\"date_from\":\"2026-12-25\",\"date_to\":\"2026-12-31\"}";
+            case "reminders_query":
+                return "{\"section\":\"Birthdays\",\"query\":\"Rahul\"}";
             case "tracker_history":
                 return "{\"metric_id\":\"metric_123\",\"days\":14}";
             case "workspace_search":
                 return "{\"query\":\"sleep\",\"scope\":\"journal\",\"limit\":10}";
             case "workspace_recap":
                 return "{\"date_from\":\"2026-12-19\",\"date_to\":\"2026-12-25\"}";
+            case "brain_lint":
             case "automations_list":
                 return "{}";
             case "skill_read":

@@ -43,6 +43,7 @@ export function BottomSheet({
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backdropRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const { handleProps } = useSheetDrag({
     onClose,
@@ -57,6 +58,7 @@ export function BottomSheet({
         clearTimeout(exitTimerRef.current);
         exitTimerRef.current = null;
       }
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
       setClosing(false);
       setRendered(true);
     } else if (rendered) {
@@ -66,6 +68,8 @@ export function BottomSheet({
         exitTimerRef.current = null;
         setRendered(false);
         setClosing(false);
+        previousFocusRef.current?.focus?.();
+        previousFocusRef.current = null;
       }, 180);
     }
   }, [open, rendered]);
@@ -78,14 +82,41 @@ export function BottomSheet({
 
   useEffect(() => {
     if (!open) return;
+    const focusTimer = window.setTimeout(() => {
+      const sheet = sheetRef.current;
+      if (!sheet || sheet.contains(document.activeElement)) return;
+      const firstFocusable = sheet.querySelector<HTMLElement>(
+        'input:not([disabled]), button:not([disabled]), [tabindex="0"]',
+      );
+      firstFocusable?.focus?.();
+    }, 30);
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();
+      } else if (e.key === "Tab" && sheetRef.current) {
+        const focusables = Array.from(
+          sheetRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.offsetParent !== null);
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     }
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [open, onClose]);
 
   if (!rendered || typeof document === "undefined") return null;
@@ -93,7 +124,7 @@ export function BottomSheet({
   return createPortal(
     <div
       ref={backdropRef}
-      className={`np-backdrop fixed inset-0 z-[140] flex items-end sm:items-center justify-center bg-[#111827]/35 backdrop-blur-[2px] ${closing ? "is-closing" : ""}`}
+      className={`np-backdrop fixed inset-0 z-[140] flex items-end sm:items-center justify-center bg-[var(--overlay-bg)] backdrop-blur-[2px] ${closing ? "is-closing" : ""}`}
       role="presentation"
       onClick={onClose}
     >
@@ -102,22 +133,22 @@ export function BottomSheet({
         role="dialog"
         aria-modal="true"
         aria-label={title || "Picker"}
-        className={`np-sheet w-full sm:max-w-md bg-white text-[#111827] rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[#e6e8ed] max-h-[85dvh] flex flex-col overflow-hidden ${closing ? "is-closing" : ""}`}
+        className={`np-sheet w-full sm:max-w-md bg-[var(--bg-surface)] text-[var(--text-primary)] rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[var(--border-subtle)] max-h-[85dvh] flex flex-col overflow-hidden ${closing ? "is-closing" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div {...handleProps}>
           <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-            <span className="h-1 w-9 rounded-full bg-[#dce0e7]" aria-hidden="true" />
+            <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" aria-hidden="true" />
           </div>
-          <div className="flex items-center justify-between px-5 py-3 border-b border-[#e6e8ed]">
-            <h3 className="text-[15px] font-semibold text-[#111827] m-0">
+          <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--border-subtle)]">
+            <h3 className="text-[15px] font-semibold text-[var(--text-primary)] m-0">
               {title || "Choose an option"}
             </h3>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close picker"
-              className="h-8 w-8 inline-flex items-center justify-center rounded-full text-[#68717e] hover:bg-[#f4f5f7] hover:text-[#111827] transition-colors"
+              className="h-9 w-9 inline-flex items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors"
             >
               <X size={17} />
             </button>
@@ -220,11 +251,11 @@ export function SheetSelect({
         onClose={() => setOpen(false)}
       >
         {searchable && (
-          <div className="px-4 pt-3 pb-2 border-b border-[#e6e8ed]">
+          <div className="px-4 pt-3 pb-2 border-b border-[var(--border-subtle)]">
             <div className="relative flex items-center">
               <Search
                 size={15}
-                className="absolute left-3 text-[#68717e] pointer-events-none"
+                className="absolute left-3 text-[var(--text-muted)] pointer-events-none"
                 aria-hidden="true"
               />
               <input
@@ -233,14 +264,14 @@ export function SheetSelect({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={searchPlaceholder}
                 aria-label={searchPlaceholder}
-                className="w-full pl-9 pr-8 py-2 text-[14px] rounded-xl bg-[#f5f6f8] border border-[#e6e8ed] text-[#111827] placeholder:text-[#68717e] focus:outline-none focus:border-[#2563eb]"
+                className="w-full pl-9 pr-8 py-2 text-[14px] rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label="Clear search"
-                  className="absolute right-2.5 text-[#68717e] hover:text-[#111827]"
+                  className="absolute right-2.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
                 >
                   <X size={14} />
                 </button>
@@ -255,7 +286,7 @@ export function SheetSelect({
           className="overflow-y-auto p-2 space-y-1 flex-1"
         >
           {filtered.length === 0 ? (
-            <p className="py-8 text-center text-[13px] text-[#68717e]">
+            <p className="py-8 text-center text-[13px] text-[var(--text-muted)]">
               No matching options
             </p>
           ) : (
@@ -274,8 +305,8 @@ export function SheetSelect({
                   }}
                   className={`w-full flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-left transition-colors ${
                     isSelected
-                      ? "bg-[#eff4fe] text-[#2563eb] font-medium"
-                      : "text-[#111827] hover:bg-[#f5f6f8]"
+                      ? "bg-[var(--blue-soft)] text-[var(--accent)] font-medium"
+                      : "text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                   }`}
                 >
                   <div className="min-w-0 flex-1">
@@ -283,13 +314,13 @@ export function SheetSelect({
                       {opt.label}
                     </div>
                     {opt.description && (
-                      <div className="text-[12px] text-[#68717e] truncate mt-0.5">
+                      <div className="text-[12px] text-[var(--text-muted)] truncate mt-0.5">
                         {opt.description}
                       </div>
                     )}
                   </div>
                   {isSelected && (
-                    <Check size={16} className="shrink-0 text-[#2563eb]" aria-hidden="true" />
+                    <Check size={16} className="shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   )}
                 </button>
               );
@@ -460,8 +491,8 @@ export function WheelColumn<T extends string | number>({
               }}
               className={`h-[36px] w-full snap-center flex items-center justify-center text-[17px] tabular-nums transition-all duration-150 ${
                 isSelected
-                  ? "font-semibold text-[#111827] scale-100"
-                  : "font-medium text-[#68717e]/75 scale-90"
+                  ? "font-semibold text-[var(--text-primary)] scale-100"
+                  : "font-medium text-[var(--text-muted)]/75 scale-90"
               }`}
             >
               {formatItem(item)}
@@ -471,11 +502,11 @@ export function WheelColumn<T extends string | number>({
       </div>
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-[#f7f7f5] to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-[var(--bg-canvas)] to-transparent"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[#f7f7f5] to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-[var(--bg-canvas)] to-transparent"
       />
     </div>
   );
@@ -623,14 +654,14 @@ export function DateTimeSheetPicker({
         {showIcon && (
           <CalendarDays size={14} className="shrink-0 opacity-75" aria-hidden="true" />
         )}
-        <span className={`truncate ${!value ? "text-[#68717e]" : ""}`}>
+        <span className={`truncate ${!value ? "text-[var(--text-muted)]" : ""}`}>
           {triggerText}
         </span>
       </button>
 
       <BottomSheet open={open} title={title} onClose={() => setOpen(false)}>
         <div className="overflow-y-auto px-4 py-3 space-y-3.5">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {[
               { label: "Today", offset: 0 },
               { label: "Tomorrow", offset: 1 },
@@ -646,12 +677,12 @@ export function DateTimeSheetPicker({
                   type="button"
                   disabled={isBeforeMin}
                   onClick={() => applyQuickDay(chip.offset)}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-medium transition-colors ${
+                  className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full text-[12px] font-medium transition-colors ${
                     isBeforeMin
-                      ? "bg-[#f4f5f7] text-[#9aa1ad] opacity-50 cursor-not-allowed"
+                      ? "bg-[var(--bg-subtle)] text-[var(--text-muted)] opacity-50 cursor-not-allowed"
                       : active
-                        ? "bg-[#2563eb] text-white"
-                        : "bg-[#f4f5f7] text-[#3c4351] hover:bg-[#e6e8ed]"
+                        ? "bg-[var(--accent)] text-white"
+                        : "bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:bg-[var(--border-subtle)]"
                   }`}
                 >
                   {chip.label}
@@ -666,7 +697,7 @@ export function DateTimeSheetPicker({
                   onChange("");
                   setOpen(false);
                 }}
-                className="px-3 py-1.5 rounded-full text-[12px] font-medium bg-[#f4f5f7] text-[#b23b42] hover:bg-[#fee2e2] transition-colors ml-auto"
+                className="shrink-0 whitespace-nowrap px-2.5 py-1.5 rounded-full text-[12px] font-medium bg-[var(--high-soft)] text-[var(--high)] hover:bg-[#fee2e2] transition-colors ml-auto"
               >
                 Clear
               </button>
@@ -674,7 +705,7 @@ export function DateTimeSheetPicker({
           </div>
 
           <div
-            className="rounded-2xl border border-[#e6e8ed] bg-[#f7f7f5]/60 p-3"
+            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3"
             onTouchStart={(e) => {
               const t = e.touches[0];
               if (!t) return;
@@ -697,18 +728,18 @@ export function DateTimeSheetPicker({
                 type="button"
                 onClick={() => stepMonth(-1)}
                 aria-label="Previous month"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-full text-[#3c4351] hover:bg-[#e6e8ed]/70"
+                className="h-9 w-9 inline-flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--border-subtle)]/70"
               >
                 <ChevronLeft size={16} />
               </button>
-              <span className="text-[13px] font-semibold text-[#111827]">
+              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                 {monthLabel}
               </span>
               <button
                 type="button"
                 onClick={() => stepMonth(1)}
                 aria-label="Next month"
-                className="h-8 w-8 inline-flex items-center justify-center rounded-full text-[#3c4351] hover:bg-[#e6e8ed]/70"
+                className="h-9 w-9 inline-flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--border-subtle)]/70"
               >
                 <ChevronRight size={16} />
               </button>
@@ -718,7 +749,7 @@ export function DateTimeSheetPicker({
               {WEEKDAYS.map((wd, idx) => (
                 <span
                   key={idx}
-                  className="text-[11px] font-medium text-[#68717e] py-1"
+                  className="text-[11px] font-medium text-[var(--text-muted)] py-1"
                 >
                   {wd}
                 </span>
@@ -745,12 +776,12 @@ export function DateTimeSheetPicker({
                         day: cell.day,
                       }));
                     }}
-                    className={`h-8 w-8 mx-auto rounded-full text-[13px] tabular-nums inline-flex items-center justify-center transition-colors ${
+                    className={`h-9 w-9 mx-auto rounded-full text-[13px] tabular-nums inline-flex items-center justify-center transition-colors ${
                       isSelected
-                        ? "bg-[#2563eb] text-white font-semibold shadow-xs"
+                        ? "bg-[var(--accent)] text-white font-semibold shadow-xs"
                         : isToday
-                          ? "ring-1 ring-[#2563eb]/50 text-[#2563eb] font-semibold hover:bg-[#eff4fe]"
-                          : "text-[#111827] hover:bg-[#e6e8ed]/70"
+                          ? "ring-1 ring-[var(--accent)]/50 text-[var(--accent)] font-semibold hover:bg-[var(--blue-soft)]"
+                          : "text-[var(--text-primary)] hover:bg-[var(--border-subtle)]/70"
                     } disabled:opacity-35 disabled:cursor-not-allowed`}
                   >
                     {cell.day}
@@ -760,10 +791,10 @@ export function DateTimeSheetPicker({
             </div>
           </div>
 
-          <div className="relative flex items-center justify-center rounded-2xl border border-[#e6e8ed] bg-[#f7f7f5] px-4 py-1.5">
+          <div className="relative flex items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 py-1.5">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-3 right-3 top-1/2 -translate-y-1/2 h-[36px] rounded-xl bg-white/90 border border-[#e6e8ed] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+              className="pointer-events-none absolute left-3 right-3 top-1/2 -translate-y-1/2 h-[36px] rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
             />
 
             <div className="relative z-10 flex items-center justify-center gap-1">
@@ -773,7 +804,7 @@ export function DateTimeSheetPicker({
                 ariaLabel="Hour"
                 onSelect={selectHour12}
               />
-              <span className="text-[17px] font-semibold text-[#68717e] px-0.5 select-none">
+              <span className="text-[17px] font-semibold text-[var(--text-muted)] px-0.5 select-none">
                 :
               </span>
               <WheelColumn
@@ -792,11 +823,11 @@ export function DateTimeSheetPicker({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[#e6e8ed] bg-white">
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           <button
             type="button"
             onClick={() => setOpen(false)}
-            className="px-4 py-2 rounded-xl text-[13px] font-medium text-[#3c4351] bg-[#f4f5f7] hover:bg-[#e6e8ed] transition-colors"
+            className="px-4 py-2 rounded-xl text-[13px] font-medium text-[var(--text-secondary)] bg-[var(--bg-subtle)] hover:bg-[var(--border-subtle)] transition-colors"
           >
             Cancel
           </button>
@@ -807,7 +838,7 @@ export function DateTimeSheetPicker({
               onChange(formatYmdHm(draft));
               setOpen(false);
             }}
-            className="px-5 py-2 rounded-xl text-[13px] font-semibold text-white bg-[#2563eb] hover:bg-[#1d4ed8] transition-colors"
+            className="px-5 py-2 rounded-xl text-[13px] font-semibold text-[var(--accent-ink)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] transition-colors"
           >
             Done
           </button>

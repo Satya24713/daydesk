@@ -8,6 +8,7 @@ export type ToolActivityEvent = {
   label: string;
   status: "running" | "done" | "error";
   detail?: string;
+  durationMs?: number;
 };
 
 export type RetryStatus = {
@@ -156,7 +157,7 @@ export class StreamChannel {
       ...this.snapshot,
       reply: "",
       thinking: "",
-      thinkingStartedAt: null,
+      // Preserve turn thinking start timestamp so mid-turn retries never reset the elapsed timer to 1s.
       thinkingEndedAt: null,
       phase: null,
     };

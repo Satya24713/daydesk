@@ -1,13 +1,39 @@
 import type { Metric, MetricEntry } from "./tracking";
+import type { ToolActivityEvent } from "./stream-channel";
+export type MemoryArea = "note" | "solution";
 export type Memory = {
   id: string;
   filename: string;
   title: string;
+  area?: MemoryArea;
   summary: string;
   content?: string;
   pinned?: boolean;
   created_at: string;
   updated_at: string;
+};
+export type ReminderRepeat = "once" | "daily" | "weekly" | "monthly" | "yearly";
+export type Reminder = {
+  id: string;
+  section: string;
+  title: string;
+  notes: string;
+  next_trigger_at: string;
+  repeat_rule: ReminderRepeat;
+  lead_time_mins: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+export type AutonomyPolicy = {
+  brain: boolean;
+  tasks: boolean;
+  reminders: boolean;
+  trackers: boolean;
+  journal: boolean;
+  profile: boolean;
+  automations: boolean;
+  auto_delete: boolean;
 };
 export type Task = {
   id: string;
@@ -55,6 +81,9 @@ export type Action = {
     | "memory"
     | "memory_update"
     | "memory_delete"
+    | "reminder"
+    | "reminder_update"
+    | "reminder_delete"
     | "automation"
     | "automation_update"
     | "automation_delete";
@@ -75,7 +104,11 @@ export type Action = {
   recorded_at?: string;
   end_at?: string | null;
   filename?: string;
+  area?: MemoryArea;
   content?: string;
+  next_trigger_at?: string;
+  repeat_rule?: ReminderRepeat;
+  lead_time_mins?: number;
   mode?: "replace" | "append" | "patch" | "append_section";
   old_string?: string;
   new_string?: string;
@@ -126,6 +159,9 @@ export type Message = {
   proposal: Action[] | null;
   proposal_error?: string;
   applied: number;
+  auto_applied?: boolean;
+  can_undo?: boolean;
+  tool_trace?: ToolActivityEvent[];
   created_at: string;
 };
 export type AppData = {
@@ -136,11 +172,13 @@ export type AppData = {
   metrics: Metric[];
   metricEntries: MetricEntry[];
   memories: Memory[];
+  reminders: Reminder[];
   taskTrackerLinks?: Record<string, string>;
   aiConfigured: boolean;
   geminiConfigured?: boolean;
   openAiConfigured?: boolean;
   aiBaseUrl?: string;
+  autonomyPolicy?: AutonomyPolicy;
   customInstructions?: string;
   keyStorageReady: boolean;
   windowMeta?: {

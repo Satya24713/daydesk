@@ -201,6 +201,13 @@ export const ThinkingBlock = memo(function ThinkingBlock({
                     {ev.detail ? (
                       <span className="thinking-tool-detail">{ev.detail}</span>
                     ) : null}
+                    {ev.durationMs && ev.durationMs > 0 ? (
+                      <span className="thinking-tool-dur tabular">
+                        {ev.durationMs >= 1000
+                          ? `${(ev.durationMs / 1000).toFixed(1)}s`
+                          : `${ev.durationMs}ms`}
+                      </span>
+                    ) : null}
                   </div>
                 ))}
               </div>

@@ -75,13 +75,13 @@ test("safeWorkspaceData preserves customInstructions and SettingsModelTab keeps 
   assert.ok(onSavedIdx > 0 && clearDraftIdx > onSavedIdx, "draftInstructions must only clear after onSaved resolves");
 });
 
-test("ChatDrawer locks model switcher while streaming, supports Auto/auto/* vision, and preserves completed tool pills", () => {
+test("ChatDrawer locks model switcher while streaming, uses manual model selection, and preserves completed tool pills", () => {
   const cdSrc = fs.readFileSync(
     path.resolve("components/product/chat-drawer.tsx"),
     "utf8",
   );
   assert.match(cdSrc, /className="model-trigger"[\s\S]{0,160}disabled=\{aiBusy\}/);
-  assert.match(cdSrc, /lower\.startsWith\("auto\/"\) \|\| lower\.endsWith\("\/auto"\)/);
+  assert.doesNotMatch(cdSrc, /Auto \(Recommended\)/);
   assert.match(cdSrc, /toolEventsByMessageId\?\.\[m\.id\]/);
   assert.match(cdSrc, /<ThinkingBlock[\s\S]{0,120}text=\{thinkingText\}[\s\S]{0,80}toolEvents=\{toolEvents\}/);
 

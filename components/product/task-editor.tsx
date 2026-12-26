@@ -110,7 +110,9 @@ function TaskTagField({
           setTagTyping(true);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
+          if (e.key === "Escape" && tagMenuOpen) {
+            e.preventDefault();
+            e.stopPropagation();
             setTagMenuOpen(false);
             setTagTyping(false);
           }
@@ -239,6 +241,23 @@ export function TaskEditor({
     };
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy && !closing) {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        setClosing(true);
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          onClose();
+        }, MOTION_DURATION.exit);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [busy, closing, onClose]);
+
   function requestClose() {
     if (closing || busy) return;
     setClosing(true);
@@ -317,7 +336,7 @@ export function TaskEditor({
           className="mx-auto mt-2.5 flex justify-center sm:hidden"
           aria-hidden="true"
         >
-          <span className="h-1 w-9 rounded-full bg-[#dce0e7]" />
+          <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" />
         </div>
         <h2 id="captureModalTitle" className="sr-only">
           {task ? "Task details" : "New task"}
@@ -439,7 +458,7 @@ export function TaskEditor({
                   title="Link tracker"
                   aria-label="Link tracker"
                   placeholder="None"
-                  className="rounded-lg border border-[#e5e7eb] bg-[#f8fafc] px-2.5 py-1.5 text-[12.5px] font-medium text-[#111827] min-w-[132px] max-w-[200px]"
+                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--text-primary)] min-w-[132px] max-w-[200px]"
                   options={[
                     { value: "", label: "None" },
                     ...metrics.map((m) => ({

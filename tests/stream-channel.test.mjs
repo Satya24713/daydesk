@@ -76,12 +76,16 @@ test("StreamChannel handles retrying status and resetStream cleanly", () => {
   const channel = new StreamChannel();
   channel.start();
   channel.appendThinking("Partial thought");
+  const initialStartedAt = channel.getSnapshot().thinkingStartedAt;
+  assert.equal(typeof initialStartedAt, "number");
   channel.setReply("Partial answer");
 
   channel.resetStream();
   assert.equal(channel.getSnapshot().active, true);
   assert.equal(channel.getSnapshot().reply, "");
   assert.equal(channel.getSnapshot().thinking, "");
+  assert.equal(channel.getSnapshot().thinkingStartedAt, initialStartedAt);
+  assert.equal(channel.getSnapshot().thinkingEndedAt, null);
   assert.equal(channel.getSnapshot().phase, null);
 
   channel.setRetrying({ attempt: 2, maxAttempts: 3, reason: "HTTP 503" });

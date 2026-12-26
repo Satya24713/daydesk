@@ -1,8 +1,8 @@
 import { priorityRank } from "./task-display.ts";
 import { relativeTaskDate, safeTimeZone } from "./dates.ts";
-import type { Journal, Task } from "./types";
+import type { Journal, Memory, Task } from "./types";
 
-export type SearchScope = "all" | "task" | "note" | "tag";
+export type SearchScope = "all" | "task" | "note" | "brain" | "tag";
 
 export type SearchTagItem = {
   id: string;
@@ -23,6 +23,12 @@ type SearchResultNote = {
   score: number;
 };
 
+type SearchResultMemory = {
+  memory: Memory;
+  snippet: string;
+  score: number;
+};
+
 type SearchResultTag = {
   tag: SearchTagItem;
   score: number;
@@ -31,13 +37,14 @@ type SearchResultTag = {
 export type SearchResults = {
   tasks: SearchResultTask[];
   notes: SearchResultNote[];
+  memories: SearchResultMemory[];
   tags: SearchResultTag[];
   total: number;
 };
 
 type IndexedDoc = {
   id: number;
-  kind: "task" | "note" | "tag";
+  kind: "task" | "note" | "brain" | "tag";
   primary: string;
   primaryLower: string;
   secondary: string;
@@ -46,7 +53,7 @@ type IndexedDoc = {
   tertiaryLower: string;
   tokens: string[];
   boost: number;
-  payload: Task | Journal | SearchTagItem;
+  payload: Task | Journal | Memory | SearchTagItem;
   extra: string;
 };
 
@@ -175,6 +182,7 @@ export function buildSearchIndex(
   tags: SearchTagItem[],
   timezone: string,
   now: Date,
+  memories: Memory[] = [],
 ): SearchIndex {
   const docs: IndexedDoc[] = [];
   const trie: TrieNode = { children: new Map(), docs: new Set() };
@@ -260,6 +268,35 @@ export function buildSearchIndex(
     for (const tok of tokens) insertTrie(trie, tok, id);
   }
 
+  for (const memory of memories) {
+    const primary = memory.title || memory.filename || "Brain page";
+    const secondary = memory.area === "solution" ? "solution" : "note";
+    const snippet = (memory.summary || memory.content || memory.filename || "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const tertiary = `${memory.summary || ""} ${memory.filename || ""} ${memory.content || ""}`;
+    const tokens = tokenize(`${primary} ${secondary} ${tertiary}`);
+    const id = docs.length;
+    docs.push({
+      id,
+      kind: "brain",
+      primary,
+      primaryLower: primary.toLowerCase(),
+      secondary,
+      secondaryLower: secondary.toLowerCase(),
+      tertiary,
+      tertiaryLower: tertiary.toLowerCase(),
+      tokens,
+      boost: (memory.pinned ? 5 : 2) + (memory.area === "solution" ? 1 : 0),
+      payload: memory,
+      extra: snippet || memory.filename || "Brain page",
+    });
+    const seen = new Set<string>();
+    for (const tok of tokens) {
+      if (seen.has(tok)) continue;
+      seen.add(tok);
+      insertTrie(trie, tok, id);
+    }
+  }
+
   return { docs, trie, taskScheduleById, noteSnippetById };
 }
 
@@ -288,6 +325,7 @@ function pushDocResult(
   score: number,
   tasks: SearchResultTask[],
   notes: SearchResultNote[],
+  memories: SearchResultMemory[],
   tags: SearchResultTag[],
 ) {
   if (doc.kind === "task") {
@@ -295,6 +333,8 @@ function pushDocResult(
   } else if (doc.kind === "note") {
     const meta = index.noteSnippetById.get((doc.payload as Journal).id)!;
     notes.push({ note: doc.payload as Journal, snippet: meta.snippet, meta: meta.meta, score });
+  } else if (doc.kind === "brain") {
+    memories.push({ memory: doc.payload as Memory, snippet: doc.extra, score });
   } else {
     tags.push({ tag: doc.payload as SearchTagItem, score });
   }
@@ -316,7 +356,6 @@ function collectCandidateDocIds(
   }
   if (candidateIds.size >= 12) return candidateIds;
 
-  const maxDist = queryLower.length >= 6 ? 2 : 1;
   const fuzzyTokens = queryLower.length >= 3 ? queryTokens.filter((t) => t.length >= 3) : [];
   for (const doc of index.docs) {
     if (!allowKind(doc.kind) || candidateIds.has(doc.id)) continue;
@@ -328,7 +367,12 @@ function collectCandidateDocIds(
       candidateIds.add(doc.id);
       continue;
     }
-    if (fuzzyTokens.some((qTok) => doc.tokens.some((t) => isWithinEditDistance(qTok, t, maxDist)))) {
+    if (
+      fuzzyTokens.some((qTok) => {
+        const maxDist = qTok.length >= 6 ? 2 : 1;
+        return doc.tokens.some((t) => isWithinEditDistance(qTok, t, maxDist));
+      })
+    ) {
       candidateIds.add(doc.id);
     }
   }
@@ -346,15 +390,17 @@ export function querySearchIndex(
 
   const tasks: SearchResultTask[] = [];
   const notes: SearchResultNote[] = [];
+  const memories: SearchResultMemory[] = [];
   const tags: SearchResultTag[] = [];
 
   if (!query) {
     for (const doc of index.docs) {
-      if (allowKind(doc.kind)) pushDocResult(index, doc, doc.boost, tasks, notes, tags);
+      if (allowKind(doc.kind)) pushDocResult(index, doc, doc.boost, tasks, notes, memories, tags);
     }
     tasks.sort((a, b) => b.score - a.score);
+    memories.sort((a, b) => b.score - a.score);
     tags.sort((a, b) => b.tag.count - a.tag.count);
-    return { tasks, notes, tags, total: tasks.length + notes.length + tags.length };
+    return { tasks, notes, memories, tags, total: tasks.length + notes.length + memories.length + tags.length };
   }
 
   const queryTokens = tokenize(queryLower);
@@ -380,7 +426,7 @@ export function querySearchIndex(
     ) {
       score += 12;
     }
-    pushDocResult(index, doc, score, tasks, notes, tags);
+    pushDocResult(index, doc, score, tasks, notes, memories, tags);
   }
 
   tasks.sort(
@@ -389,13 +435,15 @@ export function querySearchIndex(
       priorityRank(a.task.priority) - priorityRank(b.task.priority),
   );
   notes.sort((a, b) => b.score - a.score);
+  memories.sort((a, b) => b.score - a.score);
   tags.sort((a, b) => b.score - a.score || b.tag.count - a.tag.count);
 
   return {
     tasks: tasks.slice(0, 40),
     notes: notes.slice(0, 20),
+    memories: memories.slice(0, 20),
     tags: tags.slice(0, 20),
-    total: tasks.length + notes.length + tags.length,
+    total: tasks.length + notes.length + memories.length + tags.length,
   };
 }
 
@@ -454,6 +502,7 @@ export function sanitizeFtsQuery(rawQuery: string): string {
 export type RemoteFtsPayload = {
   tasks?: unknown[];
   notes?: unknown[];
+  memories?: unknown[];
 };
 
 /**
@@ -502,6 +551,33 @@ function parseRemoteNote(raw: unknown): Journal | null {
   };
 }
 
+function parseRemoteMemory(raw: unknown): { memory: Memory; snippet: string } | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  if (typeof m.id !== "string" || typeof m.title !== "string") return null;
+  const area = m.area === "solution" ? "solution" : "note";
+  const summary = typeof m.summary === "string" ? m.summary : "";
+  const content = typeof m.content === "string" ? m.content : undefined;
+  const filename = typeof m.filename === "string" ? m.filename : "";
+  const memory: Memory = {
+    id: m.id,
+    title: m.title,
+    filename,
+    summary,
+    area,
+    pinned: Boolean(m.pinned),
+    content,
+    created_at: typeof m.created_at === "string" ? m.created_at : "",
+    updated_at: typeof m.updated_at === "string" ? m.updated_at : "",
+  };
+  const matched = typeof m.matched_snippet === "string" ? m.matched_snippet : "";
+  const snippet = (matched || summary || content || filename || "Brain page")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  return { memory, snippet };
+}
+
 export function mergeSearchResults(
   local: SearchResults,
   remote: RemoteFtsPayload | null | undefined,
@@ -513,6 +589,7 @@ export function mergeSearchResults(
 
   const allowTasks = scope === "all" || scope === "task";
   const allowNotes = scope === "all" || scope === "note";
+  const allowMemories = scope === "all" || scope === "brain";
 
   const seenTaskIds = new Set(local.tasks.map((r) => r.task.id));
   const extraTasks: SearchResultTask[] = [];
@@ -538,14 +615,27 @@ export function mergeSearchResults(
     }
   }
 
-  if (!extraTasks.length && !extraNotes.length) return local;
+  const seenMemoryIds = new Set(local.memories.map((r) => r.memory.id));
+  const extraMemories: SearchResultMemory[] = [];
+  if (allowMemories && Array.isArray(remote.memories)) {
+    for (const raw of remote.memories) {
+      const parsed = parseRemoteMemory(raw);
+      if (!parsed || seenMemoryIds.has(parsed.memory.id)) continue;
+      seenMemoryIds.add(parsed.memory.id);
+      extraMemories.push({ memory: parsed.memory, snippet: parsed.snippet, score: 1 });
+    }
+  }
+
+  if (!extraTasks.length && !extraNotes.length && !extraMemories.length) return local;
 
   const tasks = [...local.tasks, ...extraTasks];
   const notes = [...local.notes, ...extraNotes];
+  const memories = [...local.memories, ...extraMemories];
   return {
     tasks,
     notes,
+    memories,
     tags: local.tags,
-    total: tasks.length + notes.length + local.tags.length,
+    total: tasks.length + notes.length + memories.length + local.tags.length,
   };
 }

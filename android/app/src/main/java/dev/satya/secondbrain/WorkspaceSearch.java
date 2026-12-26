@@ -38,29 +38,34 @@ final class WorkspaceSearch {
         boolean wantTasks = "all".equals(normalizedScope) || "task".equals(normalizedScope);
         boolean wantNotes = "all".equals(normalizedScope) || "note".equals(normalizedScope);
         boolean wantMemories = "all".equals(normalizedScope) || "memory".equals(normalizedScope);
+        boolean wantReminders = "all".equals(normalizedScope) || "reminder".equals(normalizedScope);
 
         JSONArray tasks = new JSONArray();
         JSONArray notes = new JSONArray();
         JSONArray memories = new JSONArray();
+        JSONArray reminders = new JSONArray();
         JSONObject out = new JSONObject();
         out.put("tasks", tasks);
         out.put("notes", notes);
         out.put("memories", memories);
+        out.put("reminders", reminders);
 
         String trimmed = rawQuery == null ? "" : rawQuery.trim();
         if (trimmed.isEmpty()) return out;
 
-                List<String> taskIds = new ArrayList<>();
+        List<String> taskIds = new ArrayList<>();
         List<String> noteIds = new ArrayList<>();
         List<String> memoryIds = new ArrayList<>();
-        boolean usedFts = tryQueryFtsIds(helper.ftsReady, db, trimmed, safeLimit, wantTasks, wantNotes, wantMemories, taskIds, noteIds, memoryIds);
+        List<String> reminderIds = new ArrayList<>();
+        boolean usedFts = tryQueryFtsIds(helper.ftsReady, db, trimmed, safeLimit, wantTasks, wantNotes, wantMemories, wantReminders, taskIds, noteIds, memoryIds, reminderIds);
 
         if (usedFts) {
             fetchTasksByIds(helper, db, taskIds, tasks);
             fetchNotesByIds(helper, db, noteIds, notes);
             fetchMemoriesByIds(helper, db, memoryIds, memories);
+            fetchRemindersByIds(helper, db, reminderIds, reminders);
         } else {
-            searchWorkspaceLike(helper, db, trimmed, safeLimit, wantTasks, wantNotes, wantMemories, tasks, notes, memories);
+            searchWorkspaceLike(helper, db, trimmed, safeLimit, wantTasks, wantNotes, wantMemories, wantReminders, tasks, notes, memories, reminders);
         }
 
         return out;
@@ -73,21 +78,24 @@ final class WorkspaceSearch {
             boolean wantTasks,
             boolean wantNotes,
             boolean wantMemories,
+            boolean wantReminders,
             List<String> taskIds,
             List<String> noteIds,
-            List<String> memoryIds) {
+            List<String> memoryIds,
+            List<String> reminderIds) {
         if (!ftsReady) return false;
         String ftsQuery = sanitizeFtsQuery(trimmed);
         if (ftsQuery.isEmpty()) return false;
         String rankedSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? ORDER BY bm25(search_fts) LIMIT ?";
         String fallbackSql = "SELECT entity_id FROM search_fts WHERE search_fts MATCH ? AND entity_type = ? LIMIT ?";
         try {
-            queryFtsIds(db, new FtsQuerySpec(rankedSql, fallbackSql, ftsQuery, String.valueOf(safeLimit)), new FtsBuckets(wantTasks ? taskIds : null, wantNotes ? noteIds : null, wantMemories ? memoryIds : null));
+            queryFtsIds(db, new FtsQuerySpec(rankedSql, fallbackSql, ftsQuery, String.valueOf(safeLimit)), new FtsBuckets(wantTasks ? taskIds : null, wantNotes ? noteIds : null, wantMemories ? memoryIds : null, wantReminders ? reminderIds : null));
             return true;
         } catch (SQLiteException err) {
             taskIds.clear();
             noteIds.clear();
             memoryIds.clear();
+            reminderIds.clear();
             return false;
         }
     }
@@ -137,7 +145,7 @@ final class WorkspaceSearch {
     private static void fetchMemoriesByIds(DatabaseHelper helper, SQLiteDatabase db, List<String> memoryIds, JSONArray memories) throws Exception {
         if (memoryIds.isEmpty()) return;
         JSONArray memRows = helper.queryObjects(db,
-                "SELECT id,filename,title,summary,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + DatabaseHelper.makePlaceholders(memoryIds.size()) + ")",
+                "SELECT id,filename,title,summary,area,pinned,created_at,updated_at FROM memories WHERE user_id = ? AND id IN (" + DatabaseHelper.makePlaceholders(memoryIds.size()) + ")",
                 buildUserIdArgs(memoryIds));
         Map<String, JSONObject> byId = new HashMap<>();
         for (int i = 0; i < memRows.length(); i++) {
@@ -147,6 +155,19 @@ final class WorkspaceSearch {
         appendOrderedRows(memoryIds, byId, memories);
     }
 
+    private static void fetchRemindersByIds(DatabaseHelper helper, SQLiteDatabase db, List<String> reminderIds, JSONArray reminders) throws Exception {
+        if (reminderIds.isEmpty()) return;
+        JSONArray rows = helper.queryObjects(db,
+                "SELECT id,section,title,notes,next_trigger_at,repeat_rule,lead_time_mins,enabled,created_at,updated_at FROM reminders WHERE user_id = ? AND id IN (" + DatabaseHelper.makePlaceholders(reminderIds.size()) + ")",
+                buildUserIdArgs(reminderIds));
+        Map<String, JSONObject> byId = new HashMap<>();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            byId.put(row.optString("id"), row);
+        }
+        appendOrderedRows(reminderIds, byId, reminders);
+    }
+
     private static void searchWorkspaceLike(DatabaseHelper helper, 
             SQLiteDatabase db,
             String trimmed,
@@ -154,9 +175,11 @@ final class WorkspaceSearch {
             boolean wantTasks,
             boolean wantNotes,
             boolean wantMemories,
+            boolean wantReminders,
             JSONArray tasks,
             JSONArray notes,
-            JSONArray memories) throws Exception {
+            JSONArray memories,
+            JSONArray reminders) throws Exception {
         // Safe LIKE fallback when FTS is unavailable or query has only symbols.
         String escaped = trimmed.toLowerCase(Locale.US)
                 .replace("\\", "\\\\")
@@ -184,11 +207,19 @@ final class WorkspaceSearch {
         }
         if (wantMemories) {
             JSONArray memRows = helper.queryObjects(db,
-                    "SELECT id,filename,title,summary,created_at,updated_at FROM memories " +
+                    "SELECT id,filename,title,summary,area,pinned,created_at,updated_at FROM memories " +
                             "WHERE user_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(summary) LIKE ? ESCAPE '\\' OR LOWER(content) LIKE ? ESCAPE '\\' OR LOWER(filename) LIKE ? ESCAPE '\\') " +
                             "ORDER BY updated_at DESC LIMIT ?",
                     new String[]{DatabaseHelper.DEFAULT_USER_ID, pattern, pattern, pattern, pattern, limitStr});
             for (int i = 0; i < memRows.length(); i++) memories.put(memRows.getJSONObject(i));
+        }
+        if (wantReminders) {
+            JSONArray remRows = helper.queryObjects(db,
+                    "SELECT id,section,title,notes,next_trigger_at,repeat_rule,lead_time_mins,enabled,created_at,updated_at FROM reminders " +
+                            "WHERE user_id = ? AND (LOWER(title) LIKE ? ESCAPE '\\' OR LOWER(notes) LIKE ? ESCAPE '\\' OR LOWER(section) LIKE ? ESCAPE '\\') " +
+                            "ORDER BY next_trigger_at ASC LIMIT ?",
+                    new String[]{DatabaseHelper.DEFAULT_USER_ID, pattern, pattern, pattern, limitStr});
+            for (int i = 0; i < remRows.length(); i++) reminders.put(remRows.getJSONObject(i));
         }
     }
 
@@ -210,17 +241,20 @@ final class WorkspaceSearch {
         final List<String> taskIds;
         final List<String> noteIds;
         final List<String> memoryIds;
+        final List<String> reminderIds;
 
-        FtsBuckets(List<String> taskIds, List<String> noteIds, List<String> memoryIds) {
+        FtsBuckets(List<String> taskIds, List<String> noteIds, List<String> memoryIds, List<String> reminderIds) {
             this.taskIds = taskIds;
             this.noteIds = noteIds;
             this.memoryIds = memoryIds;
+            this.reminderIds = reminderIds;
         }
 
         void clear() {
             if (taskIds != null) taskIds.clear();
             if (noteIds != null) noteIds.clear();
             if (memoryIds != null) memoryIds.clear();
+            if (reminderIds != null) reminderIds.clear();
         }
     }
 
@@ -235,6 +269,7 @@ final class WorkspaceSearch {
         collectFtsTypeIds(db, sql, spec.ftsQuery, "task", spec.limit, buckets.taskIds);
         collectFtsTypeIds(db, sql, spec.ftsQuery, "note", spec.limit, buckets.noteIds);
         collectFtsTypeIds(db, sql, spec.ftsQuery, "memory", spec.limit, buckets.memoryIds);
+        collectFtsTypeIds(db, sql, spec.ftsQuery, "reminder", spec.limit, buckets.reminderIds);
     }
 
     private static void queryFtsIds(SQLiteDatabase db, FtsQuerySpec spec, FtsBuckets buckets) {

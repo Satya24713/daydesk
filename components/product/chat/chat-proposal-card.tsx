@@ -12,6 +12,7 @@ import {
   DefaultProposalRow,
   JournalProposalRow,
   MemoryProposalRow,
+  ReminderProposalRow,
   MetricEntryProposalRow,
   MetricProposalRow,
   ProfileProposalRow,
@@ -124,6 +125,9 @@ function PendingProposalRow({
   }
   if (a.type === "memory" || a.type === "memory_update") {
     return <MemoryProposalRow {...baseProps} />;
+  }
+  if (a.type === "reminder" || a.type === "reminder_update") {
+    return <ReminderProposalRow {...baseProps} />;
   }
   if (a.type === "profile") {
     return <ProfileProposalRow {...baseProps} />;

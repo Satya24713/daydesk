@@ -528,13 +528,9 @@ export function SettingsModelTab({
       ? connectedOverride.value
       : dataOpenAiConnected;
 
+  const activeModelObj = models.find((m) => m.id === selectedModel);
   const modelOptions = [
-    {
-      value: "auto",
-      label: "Auto (Recommended)",
-      description: "Best available model + fallback",
-    },
-    ...(selectedModel !== "auto" && !models.some((m) => m.id === selectedModel)
+    ...(selectedModel && !models.some((m) => m.id === selectedModel)
       ? [{ value: selectedModel, label: selectedModel }]
       : []),
     ...models.map((m) => ({
@@ -588,14 +584,12 @@ export function SettingsModelTab({
             </span>
             <div>
               <h3 className="st-gemini-title">Default Model</h3>
-              <p className="st-gemini-sub">Auto (Recommended) or pick a model</p>
+              <p className="st-gemini-sub">Manually select the model for chat &amp; tools</p>
             </div>
           </div>
           <div className="st-accordion-right">
-            <span
-              className={`st-status-pill ${selectedModel !== "auto" ? "connected" : "disconnected"}`}
-            >
-              {selectedModel !== "auto" ? "Custom" : "Auto"}
+            <span className="st-status-pill connected">
+              {activeModelObj ? activeModelObj.name : selectedModel}
             </span>
             <ChevronDown
               size={16}
@@ -657,7 +651,7 @@ export function SettingsModelTab({
         </button>
         {expandedModelCard.instructions && (
           <div className="st-field">
-            <label className="st-label" htmlFor="stCustomInstructions">
+            <label className="st-label tabular" htmlFor="stCustomInstructions">
               Instructions ({currentInstructions.length.toLocaleString()} / {MAX_CUSTOM_INSTRUCTIONS_LEN.toLocaleString()})
             </label>
             <textarea
@@ -670,7 +664,7 @@ export function SettingsModelTab({
               onChange={(e) => setDraftInstructions(e.target.value)}
             />
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 8 }}>
-              <span className="st-card-desc" style={{ margin: 0 }}>
+              <span className="st-cat-sub" style={{ margin: 0 }}>
                 Applies to new replies
               </span>
               <button

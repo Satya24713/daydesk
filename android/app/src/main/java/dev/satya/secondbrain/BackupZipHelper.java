@@ -78,7 +78,9 @@ final class BackupZipHelper {
                     throw new IOException("Backup integrity check failed");
                 }
             }
-            String[] requiredTables = backupVersion >= 9
+            String[] requiredTables = backupVersion >= 15
+                    ? new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations", "task_tracker_links", "reminders"}
+                    : backupVersion >= 9
                     ? new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations", "task_tracker_links"}
                     : backupVersion >= 7
                         ? new String[]{"users", "tasks", "metrics", "metric_entries", "journal", "messages", "memories", "automations"}
@@ -154,7 +156,10 @@ final class BackupZipHelper {
             File backupOld = new File(baseDir, dbName + ".pre-restore");
             copyFile(tempDb, stagedDb);
 
-            AndroidBridge.ThrowingRunnable swapTask = () -> swapDatabaseFiles(dbHelper, dbFile, stagedDb, backupOld);
+            AndroidBridge.ThrowingRunnable swapTask = () -> {
+                swapDatabaseFiles(dbHelper, dbFile, stagedDb, backupOld);
+                dbHelper.clearAllVectorChunks();
+            };
             if (bridge != null) bridge.runSerializedDbTask(swapTask);
             else swapTask.run();
         } finally {

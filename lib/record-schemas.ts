@@ -124,11 +124,24 @@ export const memorySchema = z
       .max(120)
       .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/, "Use a simple .md filename."),
     title: z.string().trim().min(1).max(240),
+    area: z.enum(["note", "solution"]).optional(),
     summary: z.string().trim().max(500).default(""),
     content: z
       .string()
       .max(20000)
       .refine((v) => v.trim().length > 0, "Add some memory content."),
     pinned: z.boolean().optional(),
+  })
+  .strict();
+
+export const reminderSchema = z
+  .object({
+    section: z.string().trim().min(1).max(80).default("General"),
+    title: z.string().trim().min(1).max(240),
+    notes: z.string().trim().max(2000).default(""),
+    next_trigger_at: z.string().trim().min(1).max(80),
+    repeat_rule: z.enum(["once", "daily", "weekly", "monthly", "yearly"]).default("once"),
+    lead_time_mins: z.number().int().min(0).max(10080).default(0),
+    enabled: z.boolean().optional(),
   })
   .strict();

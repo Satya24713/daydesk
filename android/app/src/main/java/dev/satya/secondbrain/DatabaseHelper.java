@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 
 public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "second_brain.db";
-    static final int DATABASE_VERSION = 14;
+    static final int DATABASE_VERSION = 17;
     static final int PROFILE_MD_MAX_CHARS = 2000;
     static final int PROFILE_MINIMAL_THRESHOLD = 120;
     static final String PROFILE_MD_TEMPLATE =
@@ -147,6 +147,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "thinking TEXT, " +
                 "status TEXT NOT NULL DEFAULT 'complete', " +
                 "attachments_json TEXT, " +
+                "tool_trace_json TEXT NOT NULL DEFAULT '[]', " +
+                "auto_applied INTEGER NOT NULL DEFAULT 0, " +
+                "undo_json TEXT, " +
                 "created_at TEXT NOT NULL)");
 
         createMetricsAndMemoriesTables(db);
@@ -169,6 +172,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         upgradeToV10(db);
         upgradeToV11(db);
         upgradeToV12(db);
+        upgradeToV15(db);
+        upgradeToV16(db);
+        upgradeToV17(db);
 
         ContentValues userValues = new ContentValues();
         userValues.put("id", DEFAULT_USER_ID);
@@ -232,6 +238,15 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 14) {
             upgradeToV14(db);
+        }
+        if (oldVersion < 15) {
+            upgradeToV15(db);
+        }
+        if (oldVersion < 16) {
+            upgradeToV16(db);
+        }
+        if (oldVersion < 17) {
+            upgradeToV17(db);
         }
     }
 
@@ -415,6 +430,308 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Exception ignored) {
             // Column already exists on fresh tables created with v14 schema.
         }
+    }
+
+    private void upgradeToV15(SQLiteDatabase db) {
+        try {
+            db.execSQL("ALTER TABLE memories ADD COLUMN area TEXT NOT NULL DEFAULT 'note'");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v15 schema.
+        }
+        db.execSQL("CREATE TABLE IF NOT EXISTS reminders (" +
+                "id TEXT PRIMARY KEY, " +
+                "user_id TEXT NOT NULL, " +
+                "section TEXT NOT NULL DEFAULT 'Birthdays', " +
+                "title TEXT NOT NULL, " +
+                "notes TEXT NOT NULL DEFAULT '', " +
+                "next_trigger_at TEXT NOT NULL, " +
+                "repeat_rule TEXT NOT NULL DEFAULT 'once', " +
+                "lead_time_mins INTEGER NOT NULL DEFAULT 0, " +
+                "enabled INTEGER NOT NULL DEFAULT 1, " +
+                "created_at TEXT NOT NULL, " +
+                "updated_at TEXT NOT NULL)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_reminders_user_trigger ON reminders(user_id, enabled, next_trigger_at)");
+        try {
+            boolean hasFts = false;
+            try (Cursor c = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'search_fts' LIMIT 1", null)) {
+                hasFts = c.moveToFirst();
+            }
+            if (hasFts) {
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_reminders_fts_ai AFTER INSERT ON reminders BEGIN " +
+                        "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                        "VALUES ('reminder', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.notes, ''), COALESCE(NEW.section, '')); " +
+                        "END");
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_reminders_fts_au AFTER UPDATE ON reminders BEGIN " +
+                        "DELETE FROM search_fts WHERE entity_type = 'reminder' AND entity_id = OLD.id; " +
+                        "INSERT INTO search_fts(entity_type, entity_id, title, body, tags) " +
+                        "VALUES ('reminder', NEW.id, COALESCE(NEW.title, ''), COALESCE(NEW.notes, ''), COALESCE(NEW.section, '')); " +
+                        "END");
+                db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_reminders_fts_ad AFTER DELETE ON reminders BEGIN " +
+                        "DELETE FROM search_fts WHERE entity_type = 'reminder' AND entity_id = OLD.id; " +
+                        "END");
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void upgradeToV16(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS vector_chunks (" +
+                "chunk_id TEXT PRIMARY KEY, " +
+                "user_id TEXT NOT NULL, " +
+                "source_type TEXT NOT NULL, " +
+                "source_id TEXT NOT NULL, " +
+                "chunk_index INTEGER NOT NULL, " +
+                "title TEXT NOT NULL DEFAULT '', " +
+                "heading TEXT NOT NULL DEFAULT '', " +
+                "snippet TEXT NOT NULL DEFAULT '', " +
+                "content_hash TEXT NOT NULL, " +
+                "updated_at TEXT NOT NULL, " +
+                "embedding BLOB NOT NULL, " +
+                "dim INTEGER NOT NULL DEFAULT 256, " +
+                "model_version TEXT NOT NULL DEFAULT 'embeddinggemma-2-270m-i8')");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_vector_chunks_source ON vector_chunks(user_id, source_type, source_id)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_vector_chunks_type ON vector_chunks(user_id, source_type)");
+        try {
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_memories_vec_ad AFTER DELETE ON memories BEGIN " +
+                    "DELETE FROM vector_chunks WHERE source_type = 'memory' AND source_id = OLD.id; " +
+                    "END");
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS trg_journal_vec_ad AFTER DELETE ON journal BEGIN " +
+                    "DELETE FROM vector_chunks WHERE source_type = 'journal' AND source_id = OLD.id; " +
+                    "END");
+        } catch (Exception ignored) { }
+    }
+
+    private void upgradeToV17(SQLiteDatabase db) {
+        try {
+            db.execSQL("ALTER TABLE messages ADD COLUMN tool_trace_json TEXT NOT NULL DEFAULT '[]'");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v17 schema.
+        }
+        try {
+            db.execSQL("ALTER TABLE messages ADD COLUMN auto_applied INTEGER NOT NULL DEFAULT 0");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v17 schema.
+        }
+        try {
+            db.execSQL("ALTER TABLE messages ADD COLUMN undo_json TEXT");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v17 schema.
+        }
+    }
+
+    static String sanitizeToolTraceJson(String raw) {
+        return parseToolTraceArray(raw).toString();
+    }
+
+    static JSONArray parseToolTraceArray(String raw) {
+        JSONArray out = new JSONArray();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        try {
+            JSONArray parsed = new JSONArray(raw);
+            int limit = Math.min(parsed.length(), 24);
+            for (int i = 0; i < limit; i++) {
+                JSONObject item = parsed.optJSONObject(i);
+                if (item == null) continue;
+                String name = truncateTraceText(item.optString("name", ""), 64);
+                String label = truncateTraceText(item.optString("label", name), 120);
+                if (name.isEmpty() && label.isEmpty()) continue;
+                String id = truncateTraceText(item.optString("id", "t" + i), 64);
+                if (id.isEmpty()) id = "t" + i;
+                String status = "error".equals(item.optString("status", "")) ? "error" : "done";
+                String summary = truncateTraceText(
+                        item.has("summary") ? item.optString("summary", "") : item.optString("detail", ""),
+                        160);
+                long durationMs = Math.max(0L, item.optLong("durationMs", 0L));
+                JSONObject clean = new JSONObject();
+                clean.put("id", id);
+                clean.put("name", name.isEmpty() ? label : name);
+                clean.put("label", label.isEmpty() ? name : label);
+                clean.put("status", status);
+                if (durationMs > 0L) clean.put("durationMs", durationMs);
+                if (!summary.isEmpty()) clean.put("summary", summary);
+                out.put(clean);
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private static String truncateTraceText(String value, int maxLen) {
+        if (value == null) return "";
+        String clean = value.replace('\r', ' ').replace('\n', ' ').trim();
+        if (clean.length() <= maxLen) return clean;
+        return clean.substring(0, Math.max(0, maxLen - 1)).trim() + "…";
+    }
+
+    static final class VectorChunkRow {
+        final String chunkId;
+        final String sourceType;
+        final String sourceId;
+        final int chunkIndex;
+        final String title;
+        final String heading;
+        final String snippet;
+        final String contentHash;
+        final String updatedAt;
+        final byte[] embedding;
+        final int dim;
+
+        VectorChunkRow(
+                String chunkId,
+                String sourceType,
+                String sourceId,
+                int chunkIndex,
+                String title,
+                String heading,
+                String snippet,
+                String contentHash,
+                String updatedAt,
+                byte[] embedding,
+                int dim) {
+            this.chunkId = chunkId;
+            this.sourceType = sourceType;
+            this.sourceId = sourceId;
+            this.chunkIndex = chunkIndex;
+            this.title = title;
+            this.heading = heading;
+            this.snippet = snippet;
+            this.contentHash = contentHash;
+            this.updatedAt = updatedAt;
+            this.embedding = embedding;
+            this.dim = dim;
+        }
+    }
+
+    public Map<String, String> getVectorChunkHashesForSource(String sourceType, String sourceId) {
+        Map<String, String> hashes = new HashMap<>();
+        if (sourceType == null || sourceId == null) return hashes;
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            try (Cursor c = db.rawQuery(
+                    "SELECT chunk_id, content_hash FROM vector_chunks WHERE user_id = ? AND source_type = ? AND source_id = ?",
+                    new String[]{DEFAULT_USER_ID, sourceType, sourceId})) {
+                while (c.moveToNext()) {
+                    hashes.put(c.getString(0), c.getString(1));
+                }
+            }
+        } catch (Exception ignored) { }
+        return hashes;
+    }
+
+    public synchronized void replaceVectorChunksForSource(
+            String sourceType,
+            String sourceId,
+            List<VectorChunkRow> chunks,
+            String modelVersion) {
+        if (sourceType == null || sourceId == null) return;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete(
+                    "vector_chunks",
+                    "user_id = ? AND source_type = ? AND source_id = ?",
+                    new String[]{DEFAULT_USER_ID, sourceType, sourceId});
+            if (chunks != null) {
+                for (VectorChunkRow row : chunks) {
+                    if (row == null || row.embedding == null || row.embedding.length == 0) continue;
+                    ContentValues cv = new ContentValues();
+                    cv.put("chunk_id", row.chunkId);
+                    cv.put("user_id", DEFAULT_USER_ID);
+                    cv.put("source_type", sourceType);
+                    cv.put("source_id", sourceId);
+                    cv.put("chunk_index", row.chunkIndex);
+                    cv.put("title", row.title == null ? "" : row.title);
+                    cv.put("heading", row.heading == null ? "" : row.heading);
+                    cv.put("snippet", row.snippet == null ? "" : row.snippet);
+                    cv.put("content_hash", row.contentHash == null ? "" : row.contentHash);
+                    cv.put("updated_at", row.updatedAt == null ? nowIso() : row.updatedAt);
+                    cv.put("embedding", row.embedding);
+                    cv.put("dim", row.dim > 0 ? row.dim : Int8VectorCodec.TARGET_DIM);
+                    cv.put("model_version", modelVersion == null ? "embeddinggemma-2-270m-i8" : modelVersion);
+                    db.insertWithOnConflict("vector_chunks", null, cv, SQLiteDatabase.CONFLICT_REPLACE);
+                }
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized void deleteVectorChunksForSource(String sourceType, String sourceId) {
+        if (sourceType == null || sourceId == null) return;
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            db.delete(
+                    "vector_chunks",
+                    "user_id = ? AND source_type = ? AND source_id = ?",
+                    new String[]{DEFAULT_USER_ID, sourceType, sourceId});
+        } catch (Exception ignored) { }
+    }
+
+    public synchronized void clearAllVectorChunks() {
+        try {
+            SQLiteDatabase db = getWritableDatabase();
+            db.delete("vector_chunks", "user_id = ?", new String[]{DEFAULT_USER_ID});
+        } catch (Exception ignored) { }
+    }
+
+    public List<VectorChunkRow> listVectorChunks(String sourceTypeOrNull) {
+        List<VectorChunkRow> out = new ArrayList<>();
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            String sql;
+            String[] args;
+            if (sourceTypeOrNull != null && !sourceTypeOrNull.trim().isEmpty()) {
+                sql = "SELECT chunk_id, source_type, source_id, chunk_index, title, heading, snippet, content_hash, updated_at, embedding, dim " +
+                        "FROM vector_chunks WHERE user_id = ? AND source_type = ?";
+                args = new String[]{DEFAULT_USER_ID, sourceTypeOrNull.trim()};
+            } else {
+                sql = "SELECT chunk_id, source_type, source_id, chunk_index, title, heading, snippet, content_hash, updated_at, embedding, dim " +
+                        "FROM vector_chunks WHERE user_id = ?";
+                args = new String[]{DEFAULT_USER_ID};
+            }
+            try (Cursor c = db.rawQuery(sql, args)) {
+                while (c.moveToNext()) {
+                    byte[] blob = c.getBlob(9);
+                    if (blob == null || blob.length == 0) continue;
+                    out.add(new VectorChunkRow(
+                            c.getString(0),
+                            c.getString(1),
+                            c.getString(2),
+                            c.getInt(3),
+                            c.isNull(4) ? "" : c.getString(4),
+                            c.isNull(5) ? "" : c.getString(5),
+                            c.isNull(6) ? "" : c.getString(6),
+                            c.isNull(7) ? "" : c.getString(7),
+                            c.isNull(8) ? "" : c.getString(8),
+                            blob,
+                            c.getInt(10)));
+                }
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    public JSONObject getVectorIndexStats() {
+        JSONObject stats = new JSONObject();
+        try {
+            SQLiteDatabase db = getReadableDatabase();
+            int totalChunks = queryIntCount(db, "SELECT COUNT(*) FROM vector_chunks WHERE user_id = ?", new String[]{DEFAULT_USER_ID});
+            int memorySources = queryIntCount(db, "SELECT COUNT(DISTINCT source_id) FROM vector_chunks WHERE user_id = ? AND source_type = 'memory'", new String[]{DEFAULT_USER_ID});
+            int journalSources = queryIntCount(db, "SELECT COUNT(DISTINCT source_id) FROM vector_chunks WHERE user_id = ? AND source_type = 'journal'", new String[]{DEFAULT_USER_ID});
+            int totalMemories = queryIntCount(db, "SELECT COUNT(*) FROM memories WHERE user_id = ?", new String[]{DEFAULT_USER_ID});
+            int totalJournal = queryIntCount(db, "SELECT COUNT(*) FROM journal WHERE user_id = ?", new String[]{DEFAULT_USER_ID});
+            long approxBytes = (long) totalChunks * 260L;
+            stats.put("chunkCount", totalChunks);
+            stats.put("indexedMemories", memorySources);
+            stats.put("totalMemories", totalMemories);
+            stats.put("indexedJournal", journalSources);
+            stats.put("totalJournal", totalJournal);
+            stats.put("approxVectorBytes", approxBytes);
+        } catch (Exception ignored) { }
+        return stats;
+    }
+
+    public JSONArray listAllJournalEntriesForIndexing() throws Exception {
+        return readWorkspaceJournal(getReadableDatabase(), false);
     }
 
     static String migrateLegacyProfileToMarkdown(String role, String context, String goals) { return ProfileMarkdown.migrateLegacyProfileToMarkdown(role, context, goals); }
@@ -626,6 +943,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "title TEXT NOT NULL, " +
                 "summary TEXT NOT NULL DEFAULT '', " +
                 "content TEXT NOT NULL DEFAULT '', " +
+                "area TEXT NOT NULL DEFAULT 'note', " +
                 "pinned INTEGER NOT NULL DEFAULT 0, " +
                 "created_at TEXT NOT NULL, " +
                 "updated_at TEXT NOT NULL)");
@@ -808,7 +1126,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
 
     JSONArray listMemories(SQLiteDatabase db, boolean includeContent) throws Exception {
         return queryObjects(db,
-                "SELECT id,filename,title,summary," + (includeContent ? "content," : "") + "pinned,created_at,updated_at FROM memories WHERE user_id = ? ORDER BY pinned DESC, updated_at DESC",
+                "SELECT id,filename,title,summary," + (includeContent ? "content," : "") + "area,pinned,created_at,updated_at FROM memories WHERE user_id = ? ORDER BY pinned DESC, updated_at DESC",
                 new String[]{DEFAULT_USER_ID});
     }
 
@@ -876,6 +1194,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                                 new String[]{DEFAULT_USER_ID, metricCutoff})
                         : listMetricEntries(db));
                 result.put("memories", listMemories(db, false));
+                result.put("reminders", listReminders(db));
                 result.put("taskTrackerLinks", getTaskTrackerLinks(db));
 
                 if (windowed) {
@@ -961,8 +1280,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         ArrayList<JSONObject> list = new ArrayList<>();
         String streamingFilter = excludeStreaming ? " AND COALESCE(status, 'complete') != 'streaming'" : "";
         String messageSql = windowed
-                ? "SELECT id, role, content, proposal, applied, created_at, thinking, COALESCE(status, 'complete') FROM messages WHERE user_id = ?" + streamingFilter + " ORDER BY created_at DESC LIMIT 40"
-                : "SELECT id, role, content, proposal, applied, created_at, thinking, COALESCE(status, 'complete') FROM messages WHERE user_id = ?" + streamingFilter + " ORDER BY created_at DESC";
+                ? "SELECT id, role, content, proposal, applied, created_at, thinking, COALESCE(status, 'complete'), COALESCE(tool_trace_json, '[]'), COALESCE(auto_applied, 0), CASE WHEN undo_json IS NOT NULL AND LENGTH(undo_json) > 2 THEN 1 ELSE 0 END FROM messages WHERE user_id = ?" + streamingFilter + " ORDER BY created_at DESC LIMIT 40"
+                : "SELECT id, role, content, proposal, applied, created_at, thinking, COALESCE(status, 'complete'), COALESCE(tool_trace_json, '[]'), COALESCE(auto_applied, 0), CASE WHEN undo_json IS NOT NULL AND LENGTH(undo_json) > 2 THEN 1 ELSE 0 END FROM messages WHERE user_id = ?" + streamingFilter + " ORDER BY created_at DESC";
         try (Cursor mCursor = db.rawQuery(messageSql, new String[]{DEFAULT_USER_ID})) {
             while (mCursor.moveToNext()) {
                 list.add(readMessageRow(mCursor));
@@ -1000,6 +1319,18 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         String status = mCursor.getColumnCount() > 7 && !mCursor.isNull(7) ? mCursor.getString(7) : "complete";
         if (status == null || status.trim().isEmpty()) status = "complete";
         m.put("status", status);
+        if (mCursor.getColumnCount() > 8 && !mCursor.isNull(8)) {
+            JSONArray trace = parseToolTraceArray(mCursor.getString(8));
+            if (trace.length() > 0) {
+                m.put("tool_trace", trace);
+            }
+        }
+        if (mCursor.getColumnCount() > 9) {
+            m.put("auto_applied", mCursor.getInt(9) == 1);
+        }
+        if (mCursor.getColumnCount() > 10) {
+            m.put("can_undo", mCursor.getInt(10) == 1);
+        }
         return m;
     }
 
@@ -1480,6 +1811,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         if (create || json.has("filename")) cv.put("filename", validateMemoryFilename(json));
         if (create || json.has("summary")) cv.put("summary", limitedText(json, "summary", 500));
         if (create || json.has("content")) cv.put("content", validateMemoryContent(json));
+        if (json.has("area") && !json.isNull("area")) {
+            String area = json.optString("area", "note").trim().toLowerCase(Locale.US);
+            cv.put("area", "solution".equals(area) ? "solution" : "note");
+        } else if (create) {
+            cv.put("area", "note");
+        }
         if (json.has("pinned") && !json.isNull("pinned")) {
             cv.put("pinned", json.optBoolean("pinned", json.optInt("pinned", 0) != 0) ? 1 : 0);
         } else if (create) {
@@ -1536,7 +1873,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     }
 
     public JSONObject getMemory(String id) throws Exception {
-        JSONArray rows = queryObjects("SELECT id,filename,title,summary,content,pinned,created_at,updated_at FROM memories WHERE id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
+        JSONArray rows = queryObjects("SELECT id,filename,title,summary,content,area,pinned,created_at,updated_at FROM memories WHERE id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
         if (rows.length() == 0) throw new Exception("This memory file could not be found.");
         return rows.getJSONObject(0);
     }
@@ -1602,6 +1939,110 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         try {
             requireExists(db, "memories", id);
             db.delete("memories", "id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
+            db.setTransactionSuccessful();
+            return new JSONObject().put("ok", true);
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    private static String normalizeReminderRepeat(String raw) {
+        if (raw == null) return "once";
+        String r = raw.trim().toLowerCase(Locale.US);
+        if ("daily".equals(r) || "weekly".equals(r) || "monthly".equals(r) || "yearly".equals(r)) {
+            return r;
+        }
+        return "once";
+    }
+
+    private ContentValues reminderValues(JSONObject json, boolean create) throws Exception {
+        ContentValues cv = new ContentValues();
+        if (create || json.has("title")) cv.put("title", requiredText(json, "title", 240));
+        if (create || json.has("section")) {
+            String sec = limitedText(json, "section", 80).trim();
+            cv.put("section", sec.isEmpty() ? "Birthdays" : sec);
+        }
+        if (create || json.has("notes")) cv.put("notes", limitedText(json, "notes", 2000));
+        if (create || json.has("next_trigger_at")) {
+            String trig = json.optString("next_trigger_at", "").trim();
+            if (trig.isEmpty()) throw new Exception("next_trigger_at is required.");
+            cv.put("next_trigger_at", validTimestamp(trig));
+        }
+        if (create || json.has("repeat_rule")) {
+            cv.put("repeat_rule", normalizeReminderRepeat(json.optString("repeat_rule", "once")));
+        }
+        if (json.has("lead_time_mins") && !json.isNull("lead_time_mins")) {
+            int mins = Math.max(0, Math.min(43200, json.optInt("lead_time_mins", 0)));
+            cv.put("lead_time_mins", mins);
+        } else if (create) {
+            cv.put("lead_time_mins", 0);
+        }
+        if (json.has("enabled") && !json.isNull("enabled")) {
+            cv.put("enabled", json.optBoolean("enabled", json.optInt("enabled", 1) != 0) ? 1 : 0);
+        } else if (create) {
+            cv.put("enabled", 1);
+        }
+        cv.put("updated_at", nowIso());
+        return cv;
+    }
+
+    public JSONArray listReminders() throws Exception {
+        return listReminders(getReadableDatabase());
+    }
+
+    JSONArray listReminders(SQLiteDatabase db) throws Exception {
+        return queryObjects(db,
+                "SELECT id,section,title,notes,next_trigger_at,repeat_rule,lead_time_mins,enabled,created_at,updated_at " +
+                        "FROM reminders WHERE user_id = ? ORDER BY enabled DESC, next_trigger_at ASC",
+                new String[]{DEFAULT_USER_ID});
+    }
+
+    public JSONObject getReminder(String id) throws Exception {
+        JSONArray rows = queryObjects(
+                "SELECT id,section,title,notes,next_trigger_at,repeat_rule,lead_time_mins,enabled,created_at,updated_at " +
+                        "FROM reminders WHERE id = ? AND user_id = ?",
+                new String[]{id, DEFAULT_USER_ID});
+        if (rows.length() == 0) throw new Exception("This reminder could not be found.");
+        return rows.getJSONObject(0);
+    }
+
+    public synchronized JSONObject createReminder(JSONObject json) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            ContentValues cv = reminderValues(json, true);
+            String id = UUID.randomUUID().toString();
+            cv.put("id", id);
+            cv.put("user_id", DEFAULT_USER_ID);
+            cv.put("created_at", nowIso());
+            db.insertOrThrow("reminders", null, cv);
+            db.setTransactionSuccessful();
+            return getReminder(id);
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized JSONObject updateReminder(String id, JSONObject json) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            requireExists(db, "reminders", id);
+            ContentValues cv = reminderValues(json, false);
+            db.update("reminders", cv, "id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
+            db.setTransactionSuccessful();
+            return getReminder(id);
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    public synchronized JSONObject deleteReminder(String id) throws Exception {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            requireExists(db, "reminders", id);
+            db.delete("reminders", "id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
             db.setTransactionSuccessful();
             return new JSONObject().put("ok", true);
         } finally {
@@ -1948,6 +2389,16 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             String reply,
             JSONArray actions,
             String thinking) throws Exception {
+        return finalizeStreamingMessage(assistantId, status, reply, actions, thinking, "[]");
+    }
+
+    public synchronized JSONObject finalizeStreamingMessage(
+            String assistantId,
+            String status,
+            String reply,
+            JSONArray actions,
+            String thinking,
+            String toolTraceJson) throws Exception {
         SQLiteDatabase db = getWritableDatabase();
         String normalizedStatus = normalizeMessageStatus(status);
         String safeReply = reply == null ? "" : reply;
@@ -1960,10 +2411,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             ).getJSONArray("actions");
         }
         String cleanThinking = (thinking != null && !thinking.trim().isEmpty()) ? thinking : null;
+        JSONArray safeTrace = parseToolTraceArray(toolTraceJson);
         ContentValues cv = new ContentValues();
         cv.put("content", safeReply);
         cv.put("proposal", safeActions.length() > 0 ? safeActions.toString() : "[]");
         cv.put("status", normalizedStatus);
+        cv.put("tool_trace_json", safeTrace.toString());
         if (cleanThinking != null) {
             cv.put("thinking", cleanThinking);
         }
@@ -1979,6 +2432,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             .put("actions", safeActions)
             .put("status", normalizedStatus);
         if (cleanThinking != null) result.put("thinking", cleanThinking);
+        if (safeTrace.length() > 0) result.put("tool_trace", safeTrace);
         return result;
     }
 
@@ -2085,16 +2539,20 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
-    public synchronized JSONObject applyProposal(String messageId) throws Exception { return ProposalApplier.applyProposal(this, messageId, null); }
-    public synchronized JSONObject applyProposal(String messageId, JSONArray selectedIndices) throws Exception { return ProposalApplier.applyProposal(this, messageId, selectedIndices); }
+    public synchronized JSONObject applyProposal(String messageId) throws Exception { return ProposalApplier.applyProposal(this, messageId, null, false); }
+    public synchronized JSONObject applyProposal(String messageId, JSONArray selectedIndices) throws Exception { return ProposalApplier.applyProposal(this, messageId, selectedIndices, false); }
+    public synchronized JSONObject applyProposal(String messageId, JSONArray selectedIndices, boolean autoApplied) throws Exception { return ProposalApplier.applyProposal(this, messageId, selectedIndices, autoApplied); }
+    public synchronized JSONObject undoProposal(String messageId) throws Exception { return ProposalApplier.undoProposal(this, messageId); }
     static String summarizeProposal(String proposalJson) { return ProposalApplier.summarizeProposal(proposalJson); }
 
     public JSONObject getAiContext() throws Exception { return AiContextQueries.getAiContext(this); }
     public JSONObject queryTasksForAi(String status, String dateFrom, String dateTo, String tag, String timezone) throws Exception { return AiContextQueries.queryTasksForAi(this, status, dateFrom, dateTo, tag, timezone); }
+    public JSONObject queryRemindersForAi(String section, String query, String timezone) throws Exception { return AiContextQueries.queryRemindersForAi(this, section, query, timezone); }
     public JSONObject queryTrackerHistoryForAi(String metricId, int days, String timezone) throws Exception { return AiContextQueries.queryTrackerHistoryForAi(this, metricId, days, timezone); }
     public JSONObject searchJournalForAi(String query, int limit, String timezone) throws Exception { return AiContextQueries.searchJournalForAi(this, query, limit, timezone); }
     public JSONObject readMemoriesForAi(JSONArray ids) throws Exception { return AiContextQueries.readMemoriesForAi(this, ids); }
     public JSONObject searchWorkspaceForAi(String query, String scope, String dateFrom, String dateTo, int limit, String timezone) throws Exception { return AiContextQueries.searchWorkspaceForAi(this, query, scope, dateFrom, dateTo, limit, timezone); }
+    public JSONObject searchWorkspaceForAi(String query, String scope, String dateFrom, String dateTo, int limit, String timezone, LocalEmbedder embedder) throws Exception { return AiContextQueries.searchWorkspaceForAi(this, query, scope, dateFrom, dateTo, limit, timezone, embedder); }
     public JSONObject queryWorkspaceRecapForAi(String dateFrom, String dateTo, String timezone) throws Exception { return AiContextQueries.queryWorkspaceRecapForAi(this, dateFrom, dateTo, timezone); }
 
     public JSONObject getTaskById(String taskId) {

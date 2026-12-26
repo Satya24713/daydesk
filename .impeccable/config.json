@@ -1,0 +1,24 @@
+{
+  "hook": {
+    "enabled": true,
+    "limits": {
+      "maxFindings": 5,
+      "maxChars": 8000
+    }
+  },
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "spa/index.html"
+        ],
+        "createdAt": "2026-12-26T13:36:52.670Z",
+        "reason": "User explicitly selected Espresso & Linen warm cream palette"
+      }
+    ]
+  }
+}

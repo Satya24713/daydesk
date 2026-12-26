@@ -190,7 +190,7 @@ export function SwipeableTaskRow({
           touchAction: "pan-y",
           willChange: dragging ? "transform" : undefined,
         }}
-        className="relative bg-white"
+        className="relative bg-[var(--bg-surface)]"
       >
         {children}
       </div>

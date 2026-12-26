@@ -47,7 +47,7 @@ function actionVerb(action: Action): string {
   if (action.type === "task") return "Added";
   if (action.type === "task_update" && action.done) return "Completed";
   if (action.type === "journal") return "Saved";
-  if (action.type === "metric" || action.type === "memory") return "Created";
+  if (action.type === "metric" || action.type === "memory" || action.type === "reminder") return "Created";
   if (action.type === "metric_entry") return "Logged";
   return "Updated";
 }
@@ -301,6 +301,22 @@ function buildActionSnapshot(
     case "memory_update":
     case "memory_delete":
       return snapshotMemoryAction(action, data, verb, isDelete);
+    case "reminder":
+    case "reminder_update":
+    case "reminder_delete": {
+      const rem = data?.reminders?.find((r) => r.id === action.id);
+      const title = action.title || rem?.title || "Reminder";
+      const section = action.section || rem?.section;
+      const repeat = action.repeat_rule || rem?.repeat_rule;
+      const detailParts = [section, repeat && repeat !== "once" ? repeat : undefined].filter(Boolean);
+      return {
+        actionType: action.type,
+        title,
+        detailText: detailParts.length ? detailParts.join(" · ") : undefined,
+        isDelete,
+        verb,
+      };
+    }
     case "automation":
     case "automation_update":
     case "automation_delete":
@@ -392,6 +408,12 @@ function groupTitleForType(
       return `Created ${n} memories`;
     case "memory_update":
       return `Updated ${n} memories`;
+    case "reminder_delete":
+      return `Deleted ${n} reminders`;
+    case "reminder":
+      return `Created ${n} reminders`;
+    case "reminder_update":
+      return `Updated ${n} reminders`;
     case "automation_delete":
       return `Deleted ${n} automations`;
     case "automation":

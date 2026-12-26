@@ -29,8 +29,8 @@
 
 @keyframes aiDrawerInMobile {
   from {
-    opacity: 0.72;
-    transform: translate3d(0, 22px, 0);
+    opacity: 1;
+    transform: translate3d(0, 26px, 0);
   }
   to {
     opacity: 1;
@@ -1015,8 +1015,8 @@
 
 @keyframes sheetRiseDesktop {
   from {
-    opacity: 0;
-    transform: translate3d(0, 36px, 0) scale(0.975);
+    opacity: 0.94;
+    transform: translate3d(0, 28px, 0) scale(0.98);
   }
   to {
     opacity: 1;
@@ -1465,7 +1465,8 @@
   transform: scale(0.96);
 }
 
-#upcomingView .up-seg-btn[aria-pressed="true"] {
+#upcomingView .up-seg-btn[aria-pressed="true"],
+#upcomingView .up-seg-btn[aria-selected="true"] {
   background: transparent;
   box-shadow: none;
 }
@@ -1715,6 +1716,10 @@
 
 /* ---------- Tracker, Detail & Entry sheets (enter + slide-back exit) ---------- */
 
+
+[data-sonner-toaster] {
+  z-index: calc(var(--z-voice) + 40) !important;
+}
 
 [data-sonner-toast][data-swiping="false"][data-mounted="true"][data-swipe-out="false"] {
   transition:

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { metricSchema, entrySchema, memorySchema, isValidTimeIntervalUnit } from "./record-schemas.ts";
+import { metricSchema, entrySchema, memorySchema, reminderSchema, isValidTimeIntervalUnit } from "./record-schemas.ts";
 const text = (max: number) => z.string().trim().max(max);
 const dueSchema = z
   .string()
@@ -100,6 +100,12 @@ const baseActionSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("memory_delete"), id: text(100).min(1) }).strict(),
+  reminderSchema.extend({ type: z.literal("reminder") }),
+  reminderSchema
+    .partial()
+    .extend({ type: z.literal("reminder_update"), id: text(100).min(1) })
+    .strict(),
+  z.object({ type: z.literal("reminder_delete"), id: text(100).min(1) }).strict(),
   z
     .object({
       type: z.literal("automation"),

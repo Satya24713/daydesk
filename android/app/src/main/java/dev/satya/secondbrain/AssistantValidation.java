@@ -215,6 +215,18 @@ final class AssistantValidation {
             case "remove_memory":
                 type = "memory_delete";
                 break;
+            case "create_reminder":
+            case "add_reminder":
+                type = "reminder";
+                break;
+            case "update_reminder":
+            case "edit_reminder":
+                type = "reminder_update";
+                break;
+            case "delete_reminder":
+            case "remove_reminder":
+                type = "reminder_delete";
+                break;
             case "create_automation":
             case "add_automation":
                 type = "automation";
@@ -287,7 +299,10 @@ final class AssistantValidation {
                     case "automation": case "automation_update":
                         validateAutomationAction(action, update, i);
                         break;
-                    case "task_delete": case "journal_delete": case "metric_delete": case "metric_entry_delete": case "memory_delete": case "automation_delete":
+                    case "reminder": case "reminder_update":
+                        validateReminderAction(action, update, timezone);
+                        break;
+                    case "task_delete": case "journal_delete": case "metric_delete": case "metric_entry_delete": case "memory_delete": case "automation_delete": case "reminder_delete":
                         keys(action, "type", "id");
                         break;
                     default:
@@ -500,7 +515,7 @@ final class AssistantValidation {
 
     private static void validateMemoryAction(JSONObject action, boolean update) throws Exception {
         if (!update) {
-            keys(action, "type", "title", "filename", "content", "summary", "pinned");
+            keys(action, "type", "title", "filename", "content", "summary", "area", "pinned");
             action.remove("id");
             string(action, "title", 240, true, true);
             string(action, "filename", 120, true, true);
@@ -509,12 +524,22 @@ final class AssistantValidation {
             }
             string(action, "content", 20000, true, true);
             optionalText(action, "summary", 500);
+            if (action.has("area") && !action.isNull("area")) {
+                choice(action, "area", "note|solution", null);
+            } else {
+                action.remove("area");
+            }
             coerceBoolean(action, "pinned");
             if (action.has("pinned") && action.isNull("pinned")) action.remove("pinned");
             if (action.has("pinned") && !(action.opt("pinned") instanceof Boolean)) throw new Exception("pinned must be boolean");
             return;
         }
-        keys(action, "type", "id", "title", "filename", "content", "summary", "pinned", "mode", "old_string", "new_string");
+        keys(action, "type", "id", "title", "filename", "content", "summary", "area", "pinned", "mode", "old_string", "new_string");
+        if (action.has("area") && !action.isNull("area")) {
+            choice(action, "area", "note|solution", null);
+        } else {
+            action.remove("area");
+        }
         string(action, "title", 240, false, true);
         string(action, "filename", 120, false, true);
         if (action.has("filename") && !action.getString("filename").matches("^[a-zA-Z0-9][a-zA-Z0-9._-]*\\.md$")) {
@@ -546,6 +571,52 @@ final class AssistantValidation {
             action.remove("old_string");
             action.remove("new_string");
         }
+    }
+
+    private static void validateReminderAction(JSONObject action, boolean update, String planningTimezone) throws Exception {
+        if (!update) {
+            keys(action, "type", "section", "title", "notes", "next_trigger_at", "repeat_rule", "lead_time_mins", "enabled");
+            action.remove("id");
+            string(action, "title", 240, true, true);
+            optionalText(action, "section", 80);
+            if (!action.has("section") || action.optString("section", "").trim().isEmpty()) {
+                action.put("section", "Birthdays");
+            }
+            optionalText(action, "notes", 2000);
+            date(action, "next_trigger_at", true, false, planningTimezone);
+            if (action.has("repeat_rule") && !action.isNull("repeat_rule")) {
+                choice(action, "repeat_rule", "once|daily|weekly|monthly|yearly", null);
+            } else {
+                action.put("repeat_rule", "once");
+            }
+            if (action.has("lead_time_mins") && !action.isNull("lead_time_mins")) {
+                int mins = action.optInt("lead_time_mins", 0);
+                if (mins < 0 || mins > 43200) throw new Exception("lead_time_mins must be between 0 and 43200");
+                action.put("lead_time_mins", mins);
+            }
+            coerceBoolean(action, "enabled");
+            if (action.has("enabled") && action.isNull("enabled")) action.remove("enabled");
+            return;
+        }
+        keys(action, "type", "id", "section", "title", "notes", "next_trigger_at", "repeat_rule", "lead_time_mins", "enabled");
+        string(action, "title", 240, false, true);
+        optionalText(action, "section", 80);
+        optionalText(action, "notes", 2000);
+        if (action.has("next_trigger_at") && !action.isNull("next_trigger_at")) {
+            date(action, "next_trigger_at", false, false, planningTimezone);
+        }
+        if (action.has("repeat_rule") && !action.isNull("repeat_rule")) {
+            choice(action, "repeat_rule", "once|daily|weekly|monthly|yearly", null);
+        } else {
+            action.remove("repeat_rule");
+        }
+        if (action.has("lead_time_mins") && !action.isNull("lead_time_mins")) {
+            int mins = action.optInt("lead_time_mins", 0);
+            if (mins < 0 || mins > 43200) throw new Exception("lead_time_mins must be between 0 and 43200");
+            action.put("lead_time_mins", mins);
+        }
+        coerceBoolean(action, "enabled");
+        if (action.has("enabled") && action.isNull("enabled")) action.remove("enabled");
     }
 
 

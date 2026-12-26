@@ -176,6 +176,59 @@ public final class AlarmScheduler {
         } catch (Exception ignored) { }
     }
 
+    static int reminderRequestCode(String reminderId) {
+        String key = "reminder:" + (reminderId == null ? "" : reminderId);
+        return 30_000 + Math.abs(key.hashCode() % 10_000);
+    }
+
+    private static PendingIntent buildReminderPendingIntent(Context ctx, String reminderId, String title, String section) {
+        Intent intent = new Intent(ctx, TaskReminderReceiver.class);
+        intent.setAction(TaskReminderReceiver.ACTION_REMINDER_DUE);
+        intent.putExtra(TaskReminderReceiver.EXTRA_REMINDER_ID, reminderId);
+        intent.putExtra(TaskReminderReceiver.EXTRA_REMINDER_TITLE, title == null ? "" : title);
+        intent.putExtra(TaskReminderReceiver.EXTRA_REMINDER_SECTION, section == null ? "" : section);
+        return PendingIntent.getBroadcast(ctx, reminderRequestCode(reminderId), intent, immutableFlags());
+    }
+
+    public static void scheduleReminder(Context ctx, JSONObject reminder) {
+        if (ctx == null || reminder == null) return;
+        String id = reminder.optString("id", "").trim();
+        if (id.isEmpty()) return;
+        boolean enabled = reminder.optBoolean("enabled", reminder.optInt("enabled", 1) != 0);
+        String nextAt = reminder.optString("next_trigger_at", "").trim();
+        if (!NotificationHelper.isTaskRemindersEnabled(ctx) || !enabled || nextAt.isEmpty()) {
+            cancelReminder(ctx, id);
+            return;
+        }
+        long triggerMillis = WidgetUpdater.parseUtcMillis(nextAt);
+        long leadMillis = Math.max(0L, reminder.optInt("lead_time_mins", 0)) * 60_000L;
+        long alarmMillis = triggerMillis - leadMillis;
+        if (alarmMillis <= System.currentTimeMillis()) {
+            if (triggerMillis > System.currentTimeMillis()) {
+                alarmMillis = triggerMillis;
+            } else {
+                cancelReminder(ctx, id);
+                return;
+            }
+        }
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = buildReminderPendingIntent(
+                ctx,
+                id,
+                reminder.optString("title", ""),
+                reminder.optString("section", "Reminders")
+        );
+        setAlarmSafe(am, alarmMillis, pi);
+    }
+
+    public static void cancelReminder(Context ctx, String reminderId) {
+        if (ctx == null || reminderId == null || reminderId.trim().isEmpty()) return;
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        am.cancel(buildReminderPendingIntent(ctx, reminderId, "", ""));
+    }
+
     public static void scheduleAutomation(Context ctx, AutomationRecord auto) {
         if (ctx == null || auto == null || auto.id == null || auto.id.trim().isEmpty()) return;
         if (!auto.enabled) {
@@ -345,5 +398,14 @@ public final class AlarmScheduler {
                 cancelAutomation(appContext, rec.id);
             }
         }
+
+        try {
+            JSONArray rems = dbHelper.listReminders();
+            for (int i = 0; i < rems.length(); i++) {
+                JSONObject rem = rems.optJSONObject(i);
+                if (rem == null) continue;
+                scheduleReminder(appContext, rem);
+            }
+        } catch (Exception ignored) { }
     }
 }

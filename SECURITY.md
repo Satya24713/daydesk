@@ -6,8 +6,8 @@ Security fixes are applied to the latest release of Daydesk on the `main` branch
 
 | Version | Supported |
 | ------- | --------- |
-| `2.10.x` | Yes       |
-| `< 2.10` | No        |
+| `3.0.x` | Yes       |
+| `< 3.0` | No        |
 
 ## Reporting a Vulnerability
 
@@ -26,7 +26,8 @@ You can expect an acknowledgment within 72 hours and updates as the issue is inv
 
 ## Scope & Local-First Privacy Notes
 
-- Daydesk stores user data locally in SQLite v13 on the device (`android:allowBackup="false"`); ZIP backups are user-initiated.
-- AI provider API keys are user-supplied, encrypted locally with Android Keystore AES-256-GCM, and never committed to source control.
+- Daydesk stores user data locally in SQLite v17 on the device (`android:allowBackup="false"`); ZIP backups are user-initiated.
+- AI provider API keys (Gemini, OpenAI-compatible, and Groq voice) are user-supplied, encrypted locally with Android Keystore AES-256-GCM, and never committed to source control.
+- Optional on-device models (EmbeddingGemma 2 and `sherpa-onnx` speech models) download only on explicit user action and execute locally.
 - Cleartext HTTP traffic is disabled in release builds (`android:usesCleartextTraffic="false"`); localhost HTTP is permitted only in debug builds (`BuildConfig.DEBUG`).
 - Release signing credentials (`.android-signing/`, `signing.properties`, `*.jks`) are strictly local and gitignored.

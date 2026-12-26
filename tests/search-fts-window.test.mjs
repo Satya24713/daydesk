@@ -103,6 +103,68 @@ test("mergeSearchResults deduplicates local matches and appends archived remote 
   );
   assert.equal(taskOnly.tasks.length, 2);
   assert.equal(taskOnly.notes.length, 0);
+  assert.equal(taskOnly.memories.length, 0);
+});
+
+test("mergeSearchResults merges remote Brain memories, deduplicates, and honors brain scope", () => {
+  const now = new Date("2026-12-26T10:00:00.000Z");
+  const tz = "Asia/Kolkata";
+  const localMemories = [
+    {
+      id: "m-local",
+      title: "Morning Cardio",
+      filename: "morning-cardio.md",
+      summary: "Park sprints and incline walks",
+      area: "note",
+      pinned: false,
+      updated_at: "2026-12-26T09:00:00.000Z",
+    },
+  ];
+  const index = buildSearchIndex([], [], [], tz, now, localMemories);
+  const localAll = querySearchIndex(index, "cardio", "all");
+  const merged = mergeSearchResults(
+    localAll,
+    {
+      memories: [
+        { ...localMemories[0], title: "Duplicate should be skipped" },
+        {
+          id: "m-remote",
+          title: "Running Recovery Plan",
+          filename: "running-recovery.md",
+          summary: "Mobility and stretching",
+          area: "solution",
+          pinned: true,
+          matched_snippet: "Stretch calves after aerobic pacing",
+          updated_at: "2026-12-25T09:00:00.000Z",
+        },
+      ],
+    },
+    "all",
+    tz,
+    now,
+  );
+  assert.deepEqual(
+    merged.memories.map((r) => r.memory.id),
+    ["m-local", "m-remote"],
+  );
+  assert.equal(merged.memories[1].memory.area, "solution");
+  assert.equal(merged.memories[1].snippet, "Stretch calves after aerobic pacing");
+  assert.equal(merged.total, 2);
+
+  const brainOnly = mergeSearchResults(
+    querySearchIndex(index, "cardio", "brain"),
+    {
+      tasks: [{ id: "t-1", title: "Cardio task", done: false }],
+      notes: [{ id: "j-1", body: "Cardio note" }],
+      memories: [{ id: "m-remote", title: "Cardio fix", area: "solution" }],
+    },
+    "brain",
+    tz,
+    now,
+  );
+  assert.equal(brainOnly.tasks.length, 0);
+  assert.equal(brainOnly.notes.length, 0);
+  assert.equal(brainOnly.memories.length, 2);
 });
 
 test("safeWorkspaceData preserves valid windowMeta and ignores malformed windowMeta", () => {

@@ -75,7 +75,7 @@ function renderInline(text: string): ReactNode[] {
   return tokens.map((token, idx) => {
     if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
       return (
-        <strong key={idx} className="font-semibold text-[#111827]">
+        <strong key={idx} className="font-semibold text-[var(--text-primary)]">
           {token.slice(2, -2)}
         </strong>
       );
@@ -84,7 +84,7 @@ function renderInline(text: string): ReactNode[] {
       return (
         <code
           key={idx}
-          className="rounded bg-[#f1f5f9] px-1 py-0.5 text-[12.5px] font-mono text-[#334155]"
+          className="rounded bg-[var(--bg-subtle)] px-1 py-0.5 text-[12.5px] font-mono text-[var(--text-secondary)]"
         >
           {token.slice(1, -1)}
         </code>
@@ -155,13 +155,13 @@ export function JournalMarkdown({ text }: { text: string }) {
   }, [text]);
 
   return (
-    <div className="space-y-2 text-[14px] leading-[1.6] text-[#1f2937]">
+    <div className="space-y-2 text-[14px] leading-[1.6] text-[var(--text-primary)]">
       {blocks.map((block, idx) => {
         if (block.type === "heading") {
           const cls =
             block.level === 1
-              ? "text-[16px] font-semibold tracking-tight text-[#111827] pt-0.5"
-              : "text-[14.5px] font-semibold text-[#111827] pt-0.5";
+              ? "text-[16px] font-semibold tracking-tight text-[var(--text-primary)] pt-0.5"
+              : "text-[14.5px] font-semibold text-[var(--text-primary)] pt-0.5";
           return (
             <h4 key={idx} className={cls}>
               {renderInline(block.text)}

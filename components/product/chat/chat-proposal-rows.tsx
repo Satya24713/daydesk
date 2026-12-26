@@ -147,6 +147,7 @@ export function TaskProposalRow({
   const tagStyle =
     !isDel && colors
       ? ({
+          ...(colors["--tag-hue"] ? { "--tag-hue": colors["--tag-hue"] } : null),
           "--tag-color": colors["--tag-color"],
           "--tag-bg": colors["--tag-bg"],
         } as CSSProperties)
@@ -582,6 +583,9 @@ export function MemoryProposalRow({
           <span className="row-title">{title}</span>
         </div>
         <div className="plain-row-tags">
+          {a.area && (
+            <span className="mini-tag">{a.area === "solution" ? "Solution" : "Note"}</span>
+          )}
           {modeBadge && <span className="mini-tag">{modeBadge}</span>}
           {a.pinned && <span className="mini-tag">Pinned</span>}
           {a.filename && <span className="mini-tag is-mono">{a.filename}</span>}
@@ -625,6 +629,37 @@ export function MemoryProposalRow({
   );
 }
 
+
+export function ReminderProposalRow({
+  action: a,
+  title,
+  checked,
+  showCheck,
+  isApplying,
+  onToggle,
+}: ProposalRowBaseProps) {
+  return (
+    <div className={`plain-row ${!checked ? "is-skipped" : ""}`}>
+      <div className="plain-row-head">
+        <div className="plain-row-title-wrap">
+          {showCheck &&
+            renderCheckBtn(checked, `Include ${title}`, onToggle, isApplying)}
+          <span className="row-title">{title}</span>
+        </div>
+        <div className="plain-row-tags">
+          {a.section && <span className="mini-tag">{a.section}</span>}
+          {a.repeat_rule && a.repeat_rule !== "once" && (
+            <span className="mini-tag">{a.repeat_rule}</span>
+          )}
+        </div>
+      </div>
+      {a.next_trigger_at && (
+        <p className="mem-added-preview">{a.next_trigger_at}</p>
+      )}
+      {a.notes && <p className="mem-added-preview">{a.notes}</p>}
+    </div>
+  );
+}
 
 export function ProfileProposalRow({
   action: a,

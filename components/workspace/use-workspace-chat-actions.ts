@@ -262,6 +262,31 @@ export function useWorkspaceChatActions({
     [busyIdsRef, dataRef, profileInterviewModeRef, saved, setAppliedSnapshots, setDeselectedActions, startBusy, stopBusy, today, tz],
   );
 
+  const undoProposal = useCallback(
+    async (id: string) => {
+      if (busyIdsRef.current.has(id) || !startBusy(id)) return;
+      try {
+        await api<{ ok?: boolean; count?: number }>("assistant/undo", "POST", {
+          messageId: id,
+        });
+        setAppliedSnapshots((prev) => {
+          if (!(id in prev)) return prev;
+          const next = { ...prev };
+          delete next[id];
+          saveSnapshotStore(next);
+          return next;
+        });
+        await saved("Changes undone");
+        haptic("light");
+      } catch (e) {
+        toast.error((e as Error).message || "Could not undo changes.");
+      } finally {
+        stopBusy(id);
+      }
+    },
+    [busyIdsRef, saved, setAppliedSnapshots, startBusy, stopBusy],
+  );
+
   return {
     handleCopyReply,
     handleRegenerateReply,
@@ -269,5 +294,6 @@ export function useWorkspaceChatActions({
     handleToggleDismissProposal,
     handleToggleActionIndex,
     applyProposal,
+    undoProposal,
   };
 }

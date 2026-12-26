@@ -36,7 +36,7 @@
             android:paddingEnd="8dp"
             android:paddingBottom="2dp"
             android:text="1/3 done"
-            android:textColor="#6B675E"
+            android:textColor="#57534E"
             android:textSize="11sp" />
 
         <TextView
@@ -88,7 +88,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="18:30"
-            android:textColor="#75716A"
+            android:textColor="#5F5A53"
             android:textSize="11sp" />
     </LinearLayout>
 
@@ -125,7 +125,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="20:00"
-            android:textColor="#75716A"
+            android:textColor="#5F5A53"
             android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

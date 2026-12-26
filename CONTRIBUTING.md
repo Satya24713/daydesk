@@ -15,7 +15,7 @@ Please note that this project follows a [Code of Conduct](CODE_OF_CONDUCT.md). B
 ### Prerequisites
 
 - **Node.js** `>= 22.13.0` (required for native TypeScript type-stripping in `node --test`)
-- **Android SDK** (`compileSdk 36`, `minSdk 24`) and **JDK** (only required when building or testing the Android shell)
+- **Android SDK** (`compileSdk 36`, `minSdk 28`, `arm64-v8a`) and **JDK** (only required when building or testing the Android shell)
 
 ### Install & Run
 
@@ -54,7 +54,7 @@ spa/          # Vite SPA entrypoint (index.html, main.tsx)
 app/          # Stylesheets and design tokens (*.css)
 components/   # React views (views/), workspace hooks (workspace/), product modules (product/), and UI primitives (ui/)
 lib/          # Domain logic, validation, and transport helpers
-android/      # Pure Java Android shell, SQLite v13, AI bridge, widgets, and services
+android/      # Pure Java Android shell, SQLite v17, AI bridge, Semantic Brain, Voice, widgets, and services
 tests/        # Node unit tests (*.test.mjs) and UI preview harness
 scripts/      # Mock AI server and performance audit helpers
 docs/         # Architecture and reference documentation

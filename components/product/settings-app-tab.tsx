@@ -1,8 +1,13 @@
 "use client";
-import { useRef, useState } from "react";
-import { Compass, Download, HardDriveDownload, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Compass, Download, HardDriveDownload, Monitor, Moon, Sun, Upload } from "lucide-react";
 import { api } from "@/lib/client";
 import { exportWorkspaceBackup, importWorkspaceBackup } from "@/lib/backup";
+import {
+  readThemePreference,
+  saveThemePreference,
+  type ThemePreference,
+} from "@/lib/theme";
 import type { AppData, Memory } from "@/lib/types";
 
 export function SettingsAppTab({
@@ -25,7 +30,22 @@ export function SettingsAppTab({
   onOpenTour?: () => void;
 }) {
   const [confirmImport, setConfirmImport] = useState<File | "native" | null>(null);
+  const [themePref, setThemePref] = useState<ThemePreference>(() => readThemePreference());
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const sync = (event: Event) => {
+      const next = (event as CustomEvent<{ pref?: ThemePreference }>).detail?.pref;
+      if (next) setThemePref(next);
+    };
+    window.addEventListener("daydesk:themechange", sync);
+    return () => window.removeEventListener("daydesk:themechange", sync);
+  }, []);
+
+  function selectTheme(next: ThemePreference) {
+    setThemePref(next);
+    saveThemePreference(next);
+  }
 
   const totalTasks = data.tasks.length + (data.windowMeta?.archivedTaskCount ?? 0);
   const totalEntries = data.windowMeta?.totalMetricEntryCount ?? data.metricEntries.length;
@@ -79,6 +99,41 @@ export function SettingsAppTab({
 
   return (
     <div role="tabpanel" key="app" className="st-pref-stack st-tabpanel-enter">
+      <div className="st-pref-card">
+        <div className="st-pref-head">
+          <span className="st-pref-icon" aria-hidden="true">
+            {themePref === "dark" ? <Moon size={17} /> : themePref === "system" ? <Monitor size={17} /> : <Sun size={17} />}
+          </span>
+          <div>
+            <h3 className="st-pref-title">Appearance</h3>
+            <p className="st-pref-sub">
+              Espresso &amp; Linen in daylight, warm walnut dark mode at night.
+            </p>
+          </div>
+        </div>
+        <div className="st-theme-grid" role="radiogroup" aria-label="Appearance theme">
+          {(
+            [
+              ["light", "Light", Sun],
+              ["dark", "Dark", Moon],
+              ["system", "System", Monitor],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              aria-checked={themePref === id}
+              className={`st-theme-option ${themePref === id ? "is-active" : ""}`}
+              onClick={() => selectTheme(id)}
+            >
+              <Icon size={16} aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="st-pref-card">
         <div className="st-pref-head">
           <span className="st-pref-icon" aria-hidden="true">

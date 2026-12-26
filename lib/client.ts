@@ -120,6 +120,7 @@ declare global {
       startVoiceInput?: () => void;
       stopVoiceInput?: () => void;
       requestNotificationPermission?: () => void;
+      setSystemTheme?: (resolved: "light" | "dark") => void;
       handleApiAsync?: (
         id: string,
         path: string,
@@ -284,7 +285,7 @@ export type AssistantUiContext = {
   active_view: "today" | "upcoming" | "tracker" | "journal";
   active_tag?: string;
   calendar_date?: string;
-  horizon?: "all" | "7days" | "unscheduled";
+  horizon?: "all" | "7days" | "unscheduled" | "reminders";
   tracker_period?: "day" | "week" | "month" | "year" | "custom";
   visible_task_ids?: string[];
   is_first_message?: boolean;
@@ -478,7 +479,14 @@ async function invokeAndroidApi<T>(
       bridge.handleApi(path, normalizedMethod, body !== undefined ? JSON.stringify(body) : ""),
     );
     const result = JSON.parse(responseStr);
-    if (result && typeof result === "object" && "error" in result && result.error != null) {
+    if (
+      result &&
+      typeof result === "object" &&
+      "error" in result &&
+      result.error != null &&
+      (Object.keys(result).length === 1 ||
+        (!("supported" in result) && !("offlineModels" in result) && String(result.error).trim() !== ""))
+    ) {
       throw new Error(String(result.error) || "Could not save. Please try again.");
     }
     return (isWorkspaceGet ? safeWorkspaceData(result) : result) as T;
@@ -584,4 +592,110 @@ export function mergeTaskTrackerLinksApi(
   links: Record<string, string>,
 ): Promise<Record<string, string>> {
   return api<Record<string, string>>("task-tracker-links/merge", "POST", { links });
+}
+
+export interface BrainEmbeddingStatus {
+  supported: boolean;
+  enabled: boolean;
+  downloaded: boolean;
+  downloading: boolean;
+  downloadedBytes: number;
+  totalBytes: number;
+  downloadPercent: number;
+  modelSizeMb: number;
+  error: string;
+  indexedChunks: number;
+  indexedMemories: number;
+  indexedJournal: number;
+  indexing: boolean;
+}
+
+export interface VoiceOfflineModel {
+  id: string;
+  name: string;
+  family: string;
+  badge: string;
+  sizeLabel: string;
+  languages: string;
+  exampleUse: string;
+  recommended: boolean;
+  downloaded: boolean;
+  selected: boolean;
+}
+
+export interface VoiceSettingsStatus {
+  groqConfigured: boolean;
+  mode: "auto" | "online" | "offline";
+  aiCleanup: boolean;
+  vadEnabled: boolean;
+  vadDownloaded: boolean;
+  vadSupported?: boolean;
+  selectedOfflineModel: string;
+  downloadingModelId: string;
+  downloadPhase: string;
+  downloadPercent: number;
+  error: string;
+  offlineModels: VoiceOfflineModel[];
+}
+
+export function getBrainEmbeddingsStatusApi(): Promise<BrainEmbeddingStatus> {
+  return api<BrainEmbeddingStatus>("brain/embeddings/status", "GET");
+}
+
+export function toggleBrainEmbeddingsApi(enabled: boolean): Promise<BrainEmbeddingStatus> {
+  return api<BrainEmbeddingStatus>("brain/embeddings/toggle", "POST", { enabled });
+}
+
+export function downloadBrainEmbeddingsApi(): Promise<BrainEmbeddingStatus> {
+  return api<BrainEmbeddingStatus>("brain/embeddings/download", "POST", {});
+}
+
+export function cancelBrainEmbeddingsDownloadApi(): Promise<BrainEmbeddingStatus> {
+  return api<BrainEmbeddingStatus>("brain/embeddings/cancel", "POST", {});
+}
+
+export function reindexBrainEmbeddingsApi(): Promise<BrainEmbeddingStatus> {
+  return api<BrainEmbeddingStatus>("brain/embeddings/reindex", "POST", {});
+}
+
+export function deleteBrainEmbeddingsApi(): Promise<BrainEmbeddingStatus> {
+  return api<BrainEmbeddingStatus>("brain/embeddings/delete", "POST", {});
+}
+
+export function finishVoiceInputApi(): Promise<{ ok?: boolean }> {
+  return api<{ ok?: boolean }>("voice/finish", "POST", {});
+}
+
+export function getVoiceSettingsApi(): Promise<VoiceSettingsStatus> {
+  return api<VoiceSettingsStatus>("settings/voice", "GET");
+}
+
+export function saveVoiceSettingsApi(patch: {
+  groqApiKey?: string;
+  mode?: "auto" | "online" | "offline";
+  aiCleanup?: boolean;
+  vadEnabled?: boolean;
+  selectedOfflineModel?: string;
+}): Promise<VoiceSettingsStatus> {
+  return api<VoiceSettingsStatus>("settings/voice", "PUT", patch);
+}
+
+export function disconnectGroqVoiceApi(): Promise<VoiceSettingsStatus> {
+  return api<VoiceSettingsStatus>("settings/voice", "DELETE");
+}
+
+export function downloadVoiceModelApi(modelId: string): Promise<VoiceSettingsStatus> {
+  return api<VoiceSettingsStatus>("voice/models/download", "POST", { modelId });
+}
+
+export function cancelVoiceModelDownloadApi(): Promise<VoiceSettingsStatus> {
+  return api<VoiceSettingsStatus>("voice/models/cancel", "POST", {});
+}
+
+export function deleteVoiceModelApi(modelId: string): Promise<VoiceSettingsStatus> {
+  return api<VoiceSettingsStatus>("voice/models/delete", "POST", { modelId });
+}
+
+export function selectVoiceModelApi(modelId: string): Promise<VoiceSettingsStatus> {
+  return api<VoiceSettingsStatus>("voice/models/select", "POST", { modelId });
 }

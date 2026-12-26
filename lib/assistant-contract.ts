@@ -9,12 +9,15 @@ import {
 import type {
   Action,
   AppData,
+  AutonomyPolicy,
   Journal,
   Memory,
+  Reminder,
   Message,
   Profile,
   Task,
 } from "./types";
+import type { ToolActivityEvent } from "./stream-channel";
 
 export const invalidProposalMessage =
   "This saved plan contains invalid details and cannot be applied. Ask the assistant to prepare it again. Your other data is unchanged.";
@@ -66,10 +69,79 @@ export function readProposal(value: unknown): {
   return { actions: parsed.data as Action[] };
 }
 
+function safeToolTrace(raw: unknown): ToolActivityEvent[] | undefined {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    try {
+      list = JSON.parse(trimmed);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!Array.isArray(list) || list.length === 0) return undefined;
+  const out: ToolActivityEvent[] = [];
+  for (let i = 0; i < Math.min(list.length, 24); i++) {
+    const item = list[i];
+    if (!object(item)) continue;
+    const name = typeof item.name === "string" ? item.name.trim().slice(0, 64) : "";
+    const label =
+      typeof item.label === "string" && item.label.trim()
+        ? item.label.trim().slice(0, 120)
+        : name;
+    if (!name && !label) continue;
+    const id =
+      typeof item.id === "string" && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `t${i}`;
+    const status: ToolActivityEvent["status"] =
+      item.status === "error" ? "error" : "done";
+    const rawDetail =
+      typeof item.summary === "string"
+        ? item.summary
+        : typeof item.detail === "string"
+          ? item.detail
+          : "";
+    const detail = rawDetail.trim().slice(0, 160);
+    const durationMs =
+      typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && item.durationMs > 0
+        ? Math.round(item.durationMs)
+        : undefined;
+    out.push({
+      id,
+      name: name || label,
+      label: label || name,
+      status,
+      ...(detail ? { detail } : {}),
+      ...(durationMs !== undefined ? { durationMs } : {}),
+    });
+  }
+  return out.length ? out : undefined;
+}
+
+function parseSafeAutonomyPolicy(raw: unknown): AutonomyPolicy | undefined {
+  if (!object(raw)) return undefined;
+  const bool = (v: unknown) => v === true || v === 1;
+  return {
+    brain: bool(raw.brain),
+    tasks: bool(raw.tasks),
+    reminders: bool(raw.reminders),
+    trackers: bool(raw.trackers),
+    journal: bool(raw.journal),
+    profile: bool(raw.profile),
+    automations: bool(raw.automations),
+    auto_delete: bool(raw.auto_delete),
+  };
+}
+
 export function safeMessages(value: unknown): Message[] {
   if (!Array.isArray(value)) return [];
   return value.filter(object).map((message, index) => {
     const proposal = readProposal(message.proposal);
+    const toolTrace = safeToolTrace(message.tool_trace ?? message.tool_trace_json);
+    const autoApplied = message.auto_applied === true || message.auto_applied === 1;
+    const canUndo = message.can_undo === true || message.can_undo === 1;
     return {
       id:
         typeof message.id === "string"
@@ -86,6 +158,9 @@ export function safeMessages(value: unknown): Message[] {
       created_at:
         typeof message.created_at === "string" ? message.created_at : "",
       applied: message.applied === true || message.applied === 1 ? 1 : 0,
+      ...(autoApplied ? { auto_applied: true } : {}),
+      ...(canUndo ? { can_undo: true } : {}),
+      ...(toolTrace ? { tool_trace: toolTrace } : {}),
       proposal: proposal.actions,
       proposal_error:
         typeof message.proposal_error === "string"
@@ -106,6 +181,13 @@ export function safeAssistantResult(value: unknown) {
     );
   }
   const proposal = readProposal(value.actions ?? value.proposal);
+  const toolTrace = safeToolTrace(value.tool_trace ?? value.tool_trace_json);
+  const applied = value.applied === true || value.applied === 1;
+  const autoApplied =
+    value.auto_applied === true ||
+    value.auto_applied === 1 ||
+    value.autoApplied === true;
+  const canUndo = value.can_undo === true || value.can_undo === 1;
   return {
     id: value.id,
     userId: typeof value.userId === "string" ? value.userId : undefined,
@@ -113,6 +195,10 @@ export function safeAssistantResult(value: unknown) {
     ...(typeof value.thinking === "string" && value.thinking.trim()
       ? { thinking: value.thinking }
       : {}),
+    ...(applied ? { applied: true } : {}),
+    ...(autoApplied ? { auto_applied: true } : {}),
+    ...(canUndo ? { can_undo: true } : {}),
+    ...(toolTrace ? { tool_trace: toolTrace } : {}),
     actions: proposal.actions,
     proposal_error:
       typeof value.proposal_error === "string"
@@ -221,11 +307,42 @@ function parseSafeMemories(raw: unknown): Memory[] {
       id: m.id as string,
       filename: m.filename as string,
       title: m.title as string,
+      area: m.area === "solution" ? ("solution" as const) : ("note" as const),
       summary: str(m.summary),
       ...(typeof m.content === "string" ? { content: m.content } : {}),
       ...(m.pinned !== undefined ? { pinned: Boolean(m.pinned) } : {}),
       created_at: str(m.created_at),
       updated_at: str(m.updated_at),
+    }));
+}
+
+function parseSafeReminders(raw: unknown): Reminder[] {
+  if (!Array.isArray(raw)) return [];
+  const validRepeats = new Set(["once", "daily", "weekly", "monthly", "yearly"]);
+  return raw
+    .filter(
+      (r): r is Record<string, unknown> =>
+        object(r) &&
+        typeof r.id === "string" &&
+        typeof r.title === "string" &&
+        typeof r.next_trigger_at === "string",
+    )
+    .map((r) => ({
+      id: r.id as string,
+      section: typeof r.section === "string" && r.section.trim() ? r.section.trim() : "General",
+      title: r.title as string,
+      notes: str(r.notes),
+      next_trigger_at: r.next_trigger_at as string,
+      repeat_rule: (typeof r.repeat_rule === "string" && validRepeats.has(r.repeat_rule)
+        ? r.repeat_rule
+        : "once") as Reminder["repeat_rule"],
+      lead_time_mins:
+        typeof r.lead_time_mins === "number" && Number.isFinite(r.lead_time_mins)
+          ? Math.max(0, Math.floor(r.lead_time_mins))
+          : 0,
+      enabled: r.enabled === undefined ? true : Boolean(r.enabled),
+      created_at: str(r.created_at),
+      updated_at: str(r.updated_at),
     }));
 }
 
@@ -293,6 +410,7 @@ export function safeWorkspaceData(value: unknown): AppData {
       }, Object.create(null))
     : undefined;
   const windowMeta = parseSafeWindowMeta(value.windowMeta);
+  const autonomyPolicy = parseSafeAutonomyPolicy(value.autonomyPolicy);
   return {
     profile,
     tasks: parseSafeTasks(value.tasks),
@@ -301,6 +419,7 @@ export function safeWorkspaceData(value: unknown): AppData {
     metrics: parseSafeMetrics(value.metrics),
     metricEntries: parseSafeMetricEntries(value.metricEntries),
     memories: parseSafeMemories(value.memories),
+    reminders: parseSafeReminders(value.reminders),
     ...(taskTrackerLinks ? { taskTrackerLinks } : {}),
     aiConfigured: Boolean(value.aiConfigured),
     geminiConfigured:
@@ -311,6 +430,7 @@ export function safeWorkspaceData(value: unknown): AppData {
     customInstructions:
       typeof value.customInstructions === "string" ? value.customInstructions : "",
     keyStorageReady: Boolean(value.keyStorageReady),
+    ...(autonomyPolicy ? { autonomyPolicy } : {}),
     ...(windowMeta ? { windowMeta } : {}),
   };
 }

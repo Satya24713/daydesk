@@ -4,10 +4,13 @@ import {
   ArrowLeft,
   BellRing,
   BookMarked,
+  Brain,
   Check,
   ChevronRight,
   Cpu,
   HardDriveDownload,
+  Mic,
+  ShieldCheck,
   Sparkles,
   UserRound,
 } from "lucide-react";
@@ -30,10 +33,13 @@ import {
 } from "@/lib/automations-cache";
 import { AutomationsSettings } from "./automations-settings";
 import { SettingsModelTab } from "./settings-model-tab";
+import { SettingsAutonomyTab } from "./settings-autonomy-tab";
+import { SettingsVoiceTab } from "./settings-voice-tab";
+import { SettingsSemanticBrainTab } from "./settings-semantic-brain-tab";
 import { SettingsAppTab } from "./settings-app-tab";
 import { SheetSelect } from "@/components/ui/native-pickers";
 
-type SettingsTab = "memories" | "automations" | "profile" | "model" | "app";
+type SettingsTab = "memories" | "semantic" | "automations" | "autonomy" | "voice" | "profile" | "model" | "app";
 
 type TimezoneOption = {
   value: string;
@@ -110,6 +116,18 @@ const SETTINGS_SECTIONS: Array<{
         icon: Cpu,
       },
       {
+        id: "voice",
+        title: "Voice Input",
+        subtitle: "Groq Whisper dictation & offline speech models",
+        icon: Mic,
+      },
+      {
+        id: "autonomy",
+        title: "AI Autonomy",
+        subtitle: "Choose what the assistant can auto-apply",
+        icon: ShieldCheck,
+      },
+      {
         id: "automations",
         title: "Automations & Alerts",
         subtitle: "Scheduled briefings and task reminders",
@@ -118,13 +136,19 @@ const SETTINGS_SECTIONS: Array<{
     ],
   },
   {
-    group: "Memory & Context",
+    group: "Brain & Context",
     items: [
       {
         id: "memories",
-        title: "Memories",
-        subtitle: "Markdown notes the assistant can recall",
+        title: "Brain",
+        subtitle: "Markdown Notes & Solutions the assistant recalls",
         icon: BookMarked,
+      },
+      {
+        id: "semantic",
+        title: "Semantic Brain",
+        subtitle: "On-device EmbeddingGemma 2 hybrid vector search",
+        icon: Brain,
       },
       {
         id: "profile",
@@ -139,8 +163,8 @@ const SETTINGS_SECTIONS: Array<{
     items: [
       {
         id: "app",
-        title: "Backup & App Tour",
-        subtitle: "Export or import your local .zip data",
+        title: "Appearance & App",
+        subtitle: "Theme (light/dark), backup & app tour",
         icon: HardDriveDownload,
       },
     ],
@@ -149,10 +173,13 @@ const SETTINGS_SECTIONS: Array<{
 
 const SECTION_TITLE: Record<SettingsTab, string> = {
   model: "Providers & Model",
+  voice: "Voice Input",
+  autonomy: "AI Autonomy",
   automations: "Automations & Alerts",
-  memories: "Memories",
+  memories: "Brain",
+  semantic: "Semantic Brain",
   profile: "Profile",
-  app: "Backup & App Tour",
+  app: "Appearance & App",
 };
 
 function SettingsProfileTab({
@@ -279,9 +306,12 @@ export function SettingsSheet({
   selectedModel = "auto",
   onSelectModel,
   initialTab = "memories",
+  initialMemoryId = null,
+  onConsumeInitialMemory,
   onClose,
   onSaved,
   onChange,
+  onAutonomyChange,
   onOpenTour,
   onBuildProfileWithAI,
 }: {
@@ -290,9 +320,12 @@ export function SettingsSheet({
   selectedModel?: string;
   onSelectModel?: (modelId: string) => void;
   initialTab?: SettingsTab;
+  initialMemoryId?: string | null;
+  onConsumeInitialMemory?: () => void;
   onClose: () => void;
   onSaved: (m: string) => Promise<void>;
   onChange: () => Promise<void>;
+  onAutonomyChange?: (policy: import("@/lib/types").AutonomyPolicy) => void;
   onOpenTour?: () => void;
   onBuildProfileWithAI?: () => void;
 }) {
@@ -301,7 +334,7 @@ export function SettingsSheet({
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [section, setSection] = useState<SettingsTab | null>(
-    initialTab && initialTab !== "memories" ? initialTab : null,
+    initialMemoryId ? "memories" : initialTab && initialTab !== "memories" ? initialTab : null,
   );
   const memoriesCount = data.memories?.length ?? 0;
   const [cachedAutomations, setCachedAutomations] = useState<AutomationItem[] | null>(() =>
@@ -339,10 +372,26 @@ export function SettingsSheet({
       }
       return false;
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || busy) return;
+      if (document.querySelectorAll('[role="dialog"]').length > 1) return;
+      e.preventDefault();
+      if (window.__daydeskCloseSettingsStep?.()) return;
+      if (!closing) {
+        setClosing(true);
+        if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = setTimeout(() => {
+          closeTimerRef.current = null;
+          onClose();
+        }, MOTION_DURATION.exit);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       delete window.__daydeskCloseSettingsStep;
     };
-  }, [busy, section]);
+  }, [busy, closing, onClose, section]);
 
   function requestClose() {
     if (closing || busy) return;
@@ -440,9 +489,9 @@ export function SettingsSheet({
             </button>
             <h2 id="stTitle" className="st-page-title">
               {section === "memories" && memoryEditorMode === "new"
-                ? "New memory"
+                ? "New Brain page"
                 : section === "memories" && memoryEditorMode === "edit"
-                  ? "Edit memory"
+                  ? "Brain page"
                   : section
                     ? SECTION_TITLE[section]
                     : "Settings"}
@@ -497,8 +546,16 @@ export function SettingsSheet({
                     onChange={onChange}
                     closeEditorRef={closeMemoryEditorRef}
                     onEditingChange={setMemoryEditorMode}
+                    initialMemoryId={initialMemoryId}
+                    onConsumeInitialMemory={onConsumeInitialMemory}
                   />
                 )}
+
+                {section === "voice" && <SettingsVoiceTab />}
+
+                {section === "semantic" && <SettingsSemanticBrainTab />}
+
+                {section === "autonomy" && <SettingsAutonomyTab onPolicyChange={onAutonomyChange} />}
 
                 {section === "automations" && (
                   <AutomationsSettings

@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { haptic } from "@/lib/haptics";
 import { TopHeaderActions } from "./top-header-actions";
-import type { Task } from "@/lib/types";
+import type { Reminder, Task } from "@/lib/types";
 import {
   HORIZONS,
   type Horizon,
@@ -26,6 +26,7 @@ import { Empty } from "../product/primitives";
 import type { TagColorStyle } from "./view-types";
 
 import { UpcomingCalendar } from "../product/upcoming-calendar";
+import { RemindersPanel } from "../product/reminders-panel";
 
 function UpcomingTagFilter({
   tag,
@@ -179,11 +180,13 @@ const HORIZON_TABS = [
   ["all", "All upcoming"],
   ["7days", "Next 7 days"],
   ["unscheduled", "Unscheduled"],
+  ["reminders", "Reminders"],
 ] as const;
 
 export const UpcomingView = memo(function UpcomingView({
   recovery,
   tasks,
+  reminders = [],
   upcomingVisibleTasks,
   upcomingGroups,
   horizon,
@@ -209,9 +212,11 @@ export const UpcomingView = memo(function UpcomingView({
   onSnoozeTask,
   onEditTask,
   onLoadArchive,
+  onRefreshWorkspace,
 }: {
   recovery: boolean;
   tasks: Task[];
+  reminders?: Reminder[];
   upcomingVisibleTasks: Task[];
   upcomingGroups: UpcomingGroup[];
   horizon: Horizon;
@@ -237,10 +242,31 @@ export const UpcomingView = memo(function UpcomingView({
   onSnoozeTask: (task: Task) => void;
   onEditTask: (task: Task) => void;
   onLoadArchive?: () => Promise<void>;
+  onRefreshWorkspace?: () => Promise<void>;
 }) {
   const [upCalOpen, setUpCalOpen] = useState(false);
   const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
   const scrollListRef = useRef<HTMLDivElement | null>(null);
+  const segListRef = useRef<HTMLDivElement | null>(null);
+  const segBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [thumbBox, setThumbBox] = useState<{ left: number; width: number } | null>(null);
+
+  useEffect(() => {
+    const syncThumb = () => {
+      const btn = segBtnRefs.current[horizon];
+      const container = segListRef.current;
+      if (!btn || !container) return;
+      setThumbBox({ left: btn.offsetLeft, width: btn.offsetWidth });
+    };
+    syncThumb();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncThumb) : null;
+    if (segListRef.current && ro) ro.observe(segListRef.current);
+    window.addEventListener("resize", syncThumb);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncThumb);
+    };
+  }, [horizon]);
 
   const calendarTasks = useMemo(
     () => (tag ? tasks.filter((task) => task.tag === tag) : tasks),
@@ -275,7 +301,7 @@ export const UpcomingView = memo(function UpcomingView({
               <div className="up-title-group">
                 <h1 className="up-page-title">Upcoming horizon</h1>
                 <span className="up-count-badge" aria-label="Remaining upcoming items">
-                  {upcomingVisibleTasks.length}
+                  {horizon === "reminders" ? reminders.length : upcomingVisibleTasks.length}
                 </span>
               </div>
               <TopHeaderActions
@@ -285,25 +311,36 @@ export const UpcomingView = memo(function UpcomingView({
               />
             </header>
 
-            <div className="up-segmented" role="tablist" aria-label="Time horizon">
+            <div ref={segListRef} className="up-segmented" role="tablist" aria-label="Time horizon">
               <span
                 className="up-seg-thumb"
                 aria-hidden="true"
-                style={{
-                  width: `calc((100% - 6px) / ${HORIZONS.length})`,
-                  transform: `translate3d(${HORIZONS.indexOf(horizon) * 100}%, 0, 0)`,
-                }}
+                style={
+                  thumbBox
+                    ? {
+                        left: 0,
+                        width: `${thumbBox.width}px`,
+                        transform: `translate3d(${thumbBox.left}px, 0, 0)`,
+                      }
+                    : {
+                        width: `calc((100% - 6px) / ${HORIZONS.length})`,
+                        transform: `translate3d(${HORIZONS.indexOf(horizon) * 100}%, 0, 0)`,
+                      }
+                }
               />
               {HORIZON_TABS.map(([id, label]) => (
                 <button
                   key={id}
+                  ref={(el) => {
+                    segBtnRefs.current[id] = el;
+                  }}
                   role="tab"
                   type="button"
                   className="up-seg-btn"
                   aria-selected={horizon === id}
                   onClick={() => {
                     onSelectHorizon(id);
-                    if (id === "unscheduled") {
+                    if (id === "unscheduled" || id === "reminders") {
                       setUpCalOpen(false);
                       onSetCalendarDate("");
                     }
@@ -314,6 +351,7 @@ export const UpcomingView = memo(function UpcomingView({
               ))}
             </div>
 
+            {horizon !== "reminders" && (
             <div className="up-utility-row">
               <div className="up-utility-left">
                 {horizon !== "unscheduled" && (
@@ -377,9 +415,24 @@ export const UpcomingView = memo(function UpcomingView({
                 <strong>{sortLabel}</strong>
               </button>
             </div>
+            )}
           </div>
 
           <div className="up-scroll-content">
+            {horizon === "reminders" ? (
+              <div
+                key="reminders"
+                className={`up-agenda-stream up-stream-enter-${horizonDir}`}
+                aria-live="polite"
+              >
+                <RemindersPanel
+                  reminders={reminders}
+                  tz={tz}
+                  onChange={onRefreshWorkspace || (async () => {})}
+                />
+              </div>
+            ) : (
+            <>
             {upCalOpen && horizon !== "unscheduled" && (
               <div className="up-calendar-card" style={{ marginBottom: "14px" }}>
                 <UpcomingCalendar
@@ -408,7 +461,7 @@ export const UpcomingView = memo(function UpcomingView({
                       <div style={{ display: "flex", alignItems: "baseline", gap: "8px" }}>
                         <h2 className="up-day-heading">{group.label}</h2>
                         {group.relative && (
-                          <span style={{ fontSize: "12px", fontWeight: 500, color: "#94948e" }}>
+                          <span style={{ fontSize: "12px", fontWeight: 500, color: "var(--text-muted)" }}>
                             · {group.relative}
                           </span>
                         )}
@@ -473,6 +526,8 @@ export const UpcomingView = memo(function UpcomingView({
                 </Empty>
               )}
             </div>
+            </>
+            )}
           </div>
         </div>
       </div>

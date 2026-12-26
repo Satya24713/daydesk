@@ -8,12 +8,14 @@ const INLINE_WAVE_BARS = 48;
 export function InlineVoiceBar({
   transcript,
   rms,
+  mode = "listening",
   onCancel,
   onDone,
   onSend,
 }: {
   transcript: string;
   rms: number;
+  mode?: "idle" | "listening" | "processing";
   onCancel?: () => void;
   onDone?: () => void;
   onSend?: () => void;
@@ -34,12 +36,13 @@ export function InlineVoiceBar({
   }, []);
 
   const hasTranscript = transcript.trim().length > 0;
+  const isProcessing = mode === "processing";
 
   return (
     <div className="voice-inline-wrap" role="group" aria-label="Inline voice dictation">
-      {hasTranscript && (
+      {(hasTranscript || isProcessing) && (
         <p className="voice-inline-preview" role="status" aria-live="polite">
-          {transcript}
+          {isProcessing ? "Transcribing..." : transcript}
         </p>
       )}
       <div className="voice-inline-bar">
@@ -67,6 +70,7 @@ export function InlineVoiceBar({
             type="button"
             className="voice-inline-btn is-done"
             aria-label="Done and edit in chat"
+            disabled={isProcessing}
             onClick={onDone}
           >
             <Check size={15} strokeWidth={2.4} aria-hidden="true" />
@@ -75,7 +79,7 @@ export function InlineVoiceBar({
             type="button"
             className="voice-inline-btn is-send"
             aria-label="Send voice message"
-            disabled={!hasTranscript}
+            disabled={isProcessing}
             onClick={onSend}
           >
             <ArrowUp size={15} strokeWidth={2.3} aria-hidden="true" />
