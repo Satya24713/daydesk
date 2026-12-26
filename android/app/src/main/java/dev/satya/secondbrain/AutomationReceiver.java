@@ -86,13 +86,25 @@ public class AutomationReceiver extends BroadcastReceiver {
             String prompt = auto.optString("prompt", "").trim();
             if (prompt.isEmpty()) return false;
 
+            boolean allowProposals = auto.optInt("allow_proposals", 0) != 0;
+            String skillSlug = auto.optString("skill_slug", "").trim();
+
             JSONObject contextObj = dbHelper.getAutomationContext(auto);
             String nowIso = contextObj.getString("now");
+            if (!skillSlug.isEmpty()) {
+                SkillRegistry.ParsedSkill skill = SkillRegistry.findSkill(appContext, dbHelper, skillSlug);
+                if (skill != null) {
+                    contextObj.put("active_skill", skill.toFullPayload());
+                }
+            }
 
-            JSONObject result = AndroidBridge.runBackgroundAssistant(appContext, prompt, contextObj);
+            JSONObject result = AndroidBridge.runBackgroundAssistant(appContext, prompt, contextObj, allowProposals);
             String reply = result.optString("reply", "").trim();
             JSONArray actions = result.optJSONArray("actions");
             if (actions == null) actions = new JSONArray();
+            if (!allowProposals && actions.length() > 0) {
+                actions = new JSONArray();
+            }
             if (reply.isEmpty()) {
                 android.util.Log.w("DaydeskAuto", "Automation '" + name + "' returned empty reply (recall=" + result.optJSONArray("recall") + "); skipping notification.");
                 return false;
@@ -103,7 +115,7 @@ public class AutomationReceiver extends BroadcastReceiver {
             dbHelper.updateAutomationLastRun(autoId, nowIso);
             WidgetUpdater.markMutated(appContext);
             WidgetUpdater.refreshAll(appContext);
-            NotificationHelper.showAiNotification(appContext, name, reply);
+            NotificationHelper.showAiNotification(appContext, name, reply, actions.length());
             return false;
         } catch (Exception e) {
             android.util.Log.w("DaydeskAuto", "Automation failed: " + e.getMessage());

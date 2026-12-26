@@ -5,6 +5,25 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.0] - 2026-12-26
+
+﻿**AI workflow skills, offline `/context` budget command, interactive automation proposals, and tighter tool-loop reliability (SQLite v14).**
+
+### Added
+- **Lazy-loaded AI workflow skills**: New `SkillRegistry` with bundled Markdown workflows (`weekly-review`, `habit-audit`, `overdue-triage` under `assets/skills/`), user-defined override memories prefixed with `skill_*.md`, a `GET skills` bridge route, and the `skill_read` native tool.
+- **Slash-command autocomplete in chat**: Typing `/` opens a `SlashSkillPopover` listing available workflows plus built-in `/t` and `/context` shortcuts.
+- **Offline `/context` budget command**: Inspects estimated token usage across the system prompt, custom instructions, tool schemas, `Profile.md`, active/pinned memories, workspace snapshot, skills, and retained conversation history without calling an AI provider.
+- **Automation proposals & workflow binding (SQLite v14)**: Adds `allow_proposals` and `skill_slug` columns to `automations` with editor UI toggles/picker, Zod schema & cache parity, a headless native tool loop (`runHeadlessAutomationLoop`, up to 3 rounds), and a **Review change(s)** notification action button (staged plans always wait in chat and never auto-apply).
+- **AI evaluation harness**: Adds `scripts/eval_ai.py` to score tool selection, retrieval completeness, unnecessary calls, argument accuracy, answer grounding, and mutation accuracy.
+
+### Changed
+- **Tool orchestration & prompt discipline**: Refined `NATIVE_TOOLS_SYSTEM_PROMPT` with an evidence hierarchy, silent tool-call rule, read-before-write barrier, parallel batching guidance, and a leaner `<user_profile_context>` wrapper.
+- **License**: Replaced the MIT license with All Rights Reserved copyright (`THIRD_PARTY_NOTICES.md` retains third-party attributions).
+- **Docs**: Updated `README.md` for SQLite v14, workflow skills, `/context`, `skill_read`, automation proposals, and `scripts/eval_ai.py`.
+
+### Fixed
+- **Duplicate failing tool calls & truncation visibility**: `NativeToolExecutor` now suppresses repeated identical failing calls with self-correcting guidance, and `AiContextQueries` reports `truncated`, `total_matched`, and `entries_truncated` flags so the model knows when results hit caps.
+
 ## [2.10.1] - 2026-12-26
 
 **Decomposes Android and SPA monoliths into cohesive single-responsibility modules, removes legacy dead code, consolidates shared helpers, and updates documentation to reflect the complete SQLite v13 app architecture.**

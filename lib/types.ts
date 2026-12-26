@@ -104,6 +104,15 @@ export type Action = {
   include_trackers?: boolean;
   include_journal?: boolean;
   memory_ids?: string[];
+  allow_proposals?: boolean;
+  skill_slug?: string;
+};
+
+export type SkillCatalogItem = {
+  slug: string;
+  title: string;
+  description: string;
+  source?: "builtin" | "user";
 };
 export type Message = {
   id: string;

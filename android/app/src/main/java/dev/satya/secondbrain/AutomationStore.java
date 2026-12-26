@@ -22,7 +22,7 @@ final class AutomationStore {
     static JSONArray listAutomations(DatabaseHelper helper) {
         try {
             return helper.queryObjects(
-                    "SELECT id, name, enabled, time_hhmm, days_json, prompt, include_tasks, include_trackers, include_journal, memory_ids_json, last_run_at, created_at, updated_at FROM automations ORDER BY time_hhmm ASC, created_at ASC",
+                    "SELECT id, name, enabled, time_hhmm, days_json, prompt, include_tasks, include_trackers, include_journal, memory_ids_json, allow_proposals, skill_slug, last_run_at, created_at, updated_at FROM automations ORDER BY time_hhmm ASC, created_at ASC",
                     null);
         } catch (Exception ignored) {
             return new JSONArray();
@@ -33,7 +33,7 @@ final class AutomationStore {
         if (id == null || id.trim().isEmpty()) return null;
         try {
             JSONArray rows = helper.queryObjects(
-                    "SELECT id, name, enabled, time_hhmm, days_json, prompt, include_tasks, include_trackers, include_journal, memory_ids_json, last_run_at, created_at, updated_at FROM automations WHERE id = ?",
+                    "SELECT id, name, enabled, time_hhmm, days_json, prompt, include_tasks, include_trackers, include_journal, memory_ids_json, allow_proposals, skill_slug, last_run_at, created_at, updated_at FROM automations WHERE id = ?",
                     new String[]{id});
             return rows.length() > 0 ? rows.getJSONObject(0) : null;
         } catch (Exception ignored) {
@@ -94,6 +94,10 @@ final class AutomationStore {
         cv.put("include_trackers", parseBoolInt(json, "include_trackers", 1));
         cv.put("include_journal", parseBoolInt(json, "include_journal", 0));
         cv.put("memory_ids_json", memoryIdsJson);
+        cv.put("allow_proposals", parseBoolInt(json, "allow_proposals", 0));
+        String rawSkillSlug = json.isNull("skill_slug") ? "" : json.optString("skill_slug", "").trim();
+        String normSkillSlug = rawSkillSlug.isEmpty() ? "" : SkillRegistry.normalizeSlug(rawSkillSlug);
+        cv.put("skill_slug", SkillRegistry.isValidSlug(normSkillSlug) ? normSkillSlug : "");
         cv.put("updated_at", now);
         return cv;
     }

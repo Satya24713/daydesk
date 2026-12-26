@@ -530,6 +530,10 @@ export function requestNotificationPermission(): void {
   }
 }
 
+export function listSkillsApi(): Promise<Array<{ slug: string; title: string; description: string; source?: string }>> {
+  return api<Array<{ slug: string; title: string; description: string; source?: string }>>("skills", "GET");
+}
+
 export function listAutomationsApi(): Promise<Record<string, unknown>[]> {
   return api<Record<string, unknown>[]>("automations", "GET");
 }

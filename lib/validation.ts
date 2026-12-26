@@ -112,6 +112,8 @@ const baseActionSchema = z.discriminatedUnion("type", [
       include_trackers: z.boolean().optional(),
       include_journal: z.boolean().optional(),
       memory_ids: z.array(text(100).min(1)).optional(),
+      allow_proposals: z.boolean().optional(),
+      skill_slug: text(64).optional(),
     })
     .strict(),
   z
@@ -127,6 +129,8 @@ const baseActionSchema = z.discriminatedUnion("type", [
       include_trackers: z.boolean().optional(),
       include_journal: z.boolean().optional(),
       memory_ids: z.array(text(100).min(1)).optional(),
+      allow_proposals: z.boolean().optional(),
+      skill_slug: text(64).optional(),
     })
     .strict(),
   z.object({ type: z.literal("automation_delete"), id: text(100).min(1) }).strict(),

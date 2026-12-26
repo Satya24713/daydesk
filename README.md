@@ -3,7 +3,7 @@
 [![CI](https://github.com/Satya24713/daydesk/actions/workflows/ci.yml/badge.svg)](https://github.com/Satya24713/daydesk/actions/workflows/ci.yml)
 [![Copyright](https://img.shields.io/badge/Copyright-All%20Rights%20Reserved-red.svg)](LICENSE)
 
-Local-first Android productivity workspace and AI companion. Tasks, journal entries, habit & metric trackers, personal Markdown context, scheduled briefings, and an on-device SQLite v13 database — all running without a hosted backend, accounts, or cloud sync.
+Local-first Android productivity workspace and AI companion. Tasks, journal entries, habit & metric trackers, personal Markdown context, scheduled briefings, and an on-device SQLite v14 database — all running without a hosted backend, accounts, or cloud sync.
 
 ## Feature Overview
 
@@ -32,19 +32,21 @@ Local-first Android productivity workspace and AI companion. Tasks, journal entr
   - `workspace_search` (`all` / `task` / `journal` / `memory`)
   - `workspace_recap`
   - `automations_list`
+  - `skill_read` (lazy-loads bundled or user-defined workflow instructions)
   - `propose_workspace_changes` (validates args & IDs with self-correcting error hints)
+- **Workflow skills & slash commands**: Bundled Markdown workflows (`weekly-review`, `habit-audit`, `overdue-triage` in `assets/skills/`) plus user-defined overrides (`skill_*.md` memories), selectable via the chat `/` autocomplete popover or loaded on demand with `skill_read`.
 - **Reviewed proposals only**: The assistant can propose changes across tasks, journal entries, `Profile.md`, trackers/metrics, metric entries, memories (including `append`/`patch` unique-match diffs), and automations (`automation`, `automation_update`, `automation_delete`). Nothing mutates your data until you review and click **Apply changes**, which runs atomically in a single SQLite transaction with applied receipts.
 - **Attachments & Custom Instructions**: Attach up to 4 text/code files (200 KB max each) or PDFs (15 MB max, up to 6 rendered pages), plus compressed images and a 2,000-character Custom Instructions accordion in Settings → Model.
 - **Streaming durability & foreground service**: `AiForegroundService` (`dataSync`) holds an ongoing notification with a **Stop** action during generation. Message status (`complete`, `streaming`, `stopped`, `error`) and periodic checkpoints (1.5s) are persisted in SQLite for crash recovery, interrupted badges, and Retry/Regenerate controls.
 - **Voice & Share Sheet**: Continuous native Android speech recognition (3D Cream Voice Orb + inline waveform), live thinking timer and streaming Markdown inside `ThinkingBlock`, and Android Share Sheet (`ACTION_SEND` `text/plain`) intake.
-- **Local shortcuts**: Instant `/t` and natural-language task-time lookup handled offline without calling an AI provider.
+- **Local shortcuts**: Instant `/t`, `/context` (live prompt & token budget breakdown), and natural-language task-time lookup handled offline without calling an AI provider.
 
 ### Profile.md & Memories
 - **Structured `Profile.md`**: 2,000-character user profile stored in `users.profile_md` (separate from Memories) with a 4-section template (`About Me`, `Daily Rhythm`, `Current Focus & Goals`, `Preferences & Setup`), `Empty`/`Minimal`/`Ready` state detection, legacy field migration, and an AI-guided `profile_interview` setup flow.
 - **Markdown Memories**: Pinned-first Markdown notes catalog (`memories.pinned`) with lazy content loading, derived filenames, `.md` import/export, and incremental AI edits (`append` / `patch` / `replace`).
 
 ### Automations & Settings
-- **Scheduled AI Automations**: Background recurring briefings/prompts scheduled via `AlarmManager` + `AutomationJobService` (persistent across reboots and timezone changes) with retry backoff, stacked notification preference cards, and paused states.
+- **Scheduled AI Automations**: Background recurring briefings/prompts scheduled via `AlarmManager` + `AutomationJobService` (persistent across reboots and timezone changes) with retry backoff, stacked notification preference cards, and paused states. Automations can run a headless native tool loop (up to 3 rounds), attach an optional workflow skill (`skill_slug`), and opt into `allow_proposals` to stage reviewable plans in chat with a **Review change(s)** notification action (never auto-applied).
 - **Grouped Settings**: Organized into `Providers & Model`, `Automations & Alerts`, `Memories`, `Profile` (with `SheetSelect` timezone picker), and `Backup & App Tour` subpages with Android predictive back support.
 - **Mobile Polish**: Concentric notched bottom navigation bar, physics-driven bottom sheets (`useSheetDrag`), swipe-to-dismiss toasts, native O-Haptics (`VIBRATE`), bundled `Instrument Serif` & `Inter` fonts (`public/fonts/`), and launch splash.
 
@@ -56,7 +58,7 @@ Local-first Android productivity workspace and AI companion. Tasks, journal entr
 
 ## Local-First Storage, Privacy & Security
 
-- **On-device SQLite v13** (`second_brain.db`): Stores `users` (including `profile_md`), `tasks`, `journal`, `messages` (with `status` and `attachments_json`), `metrics`, `metric_entries`, `memories` (with `pinned`), `automations`, `task_tracker_links`, and `search_fts` (FTS5 with FTS4 fallback).
+- **On-device SQLite v14** (`second_brain.db`): Stores `users` (including `profile_md`), `tasks`, `journal`, `messages` (with `status` and `attachments_json`), `metrics`, `metric_entries`, `memories` (with `pinned`), `automations` (including `allow_proposals` and `skill_slug`), `task_tracker_links`, and `search_fts` (FTS5 with FTS4 fallback).
 - **No cloud backend or auto-backup**: `android:allowBackup="false"` and no external server or login. User-initiated `.zip` backup and restore export/import the full workspace including `Profile.md`, memories, and `task_tracker_links`.
 - **Keystore-encrypted API keys**: User-supplied API keys are encrypted on-device with **Android Keystore AES-256-GCM** (`KeystoreHelper.java`). Keys are never written to WebView `localStorage`, returned to JS, or committed to git.
 - **Network & URL safety**: `android:usesCleartextTraffic="false"` in release builds, SSRF loopback/IPv6 host checks (`AndroidBridge.normalizeBaseUrl`), and `BuildConfig.DEBUG`-gated localhost allowances for local development (`scripts/mock_ai_server.py`).
@@ -64,7 +66,7 @@ Local-first Android productivity workspace and AI companion. Tasks, journal entr
 ## Tech Stack
 
 - **Web SPA**: React 19, TypeScript 5.9, Vite 8, Tailwind CSS 4, Radix UI, Recharts 3, React Markdown + remark-gfm, Zod 4, Sonner, Lucide React, `node --test`
-- **Android Shell**: Pure Java WebView (`minSdk 24`, `targetSdk 36`, `compileSdk 36`), SQLite v13, AndroidX AppCompat/Activity/Core/WebKit, JUnit 4 + `org.json` unit tests & Android instrumentation tests
+- **Android Shell**: Pure Java WebView (`minSdk 24`, `targetSdk 36`, `compileSdk 36`), SQLite v14, AndroidX AppCompat/Activity/Core/WebKit, JUnit 4 + `org.json` unit tests & Android instrumentation tests
 
 ## Architecture & Project Layout
 
@@ -82,10 +84,12 @@ components/
 lib/                    # Domain logic, Zod schemas, storage, dates, tracking, backup ZIP, streaming, search, haptics
 public/                 # Bundled local fonts (Instrument Serif, Inter) and static icons
 android/app/src/
+  main/assets/skills/   # Bundled AI workflow Markdown skills (weekly-review, habit-audit, overdue-triage)
   main/java/dev/satya/secondbrain/
     AndroidBridge.java          # WebView JS bridge facade & core orchestration
     BridgeRouteDispatcher.java  # API route dispatching
-    DatabaseHelper.java         # SQLite v13 schema, migrations & CRUD
+    DatabaseHelper.java         # SQLite v14 schema, migrations & CRUD
+    SkillRegistry.java          # Lazy-loaded AI workflow skills & slash-command parsing
     AiContextQueries.java       # AI workspace context loaders
     WorkspaceSearch.java        # FTS5/FTS4 & LIKE workspace search
     AutomationStore.java        # Automation persistence & scheduling helpers
@@ -121,7 +125,7 @@ android/app/src/
   test/                 # JVM unit tests (ChatPipelineRegressionTest, NativeToolValidationTest)
   androidTest/          # Instrumentation tests (UpgradeTest, RefactorParityTest, AlarmSchedulerTest, AssistantTimeTest, GeminiConnectionTest)
 tests/                  # Node unit tests (*.test.mjs) and UI preview harness (ui-preview.mjs)
-scripts/                # Dev & QA helpers (mock_ai_server.py, perf_audit.py)
+scripts/                # Dev & QA helpers (mock_ai_server.py, eval_ai.py, perf_audit.py)
 docs/                   # Architecture diagrams (SVG / drawio)
 ```
 

@@ -14,6 +14,8 @@ export type AutomationDraft = {
   include_trackers: boolean;
   include_journal: boolean;
   memory_ids: string[];
+  allow_proposals: boolean;
+  skill_slug: string;
 };
 
 export const DAY_DEFS = [
@@ -94,6 +96,8 @@ export function makeDraft(item?: AutomationItem): AutomationDraft {
       include_trackers: true,
       include_journal: false,
       memory_ids: [],
+      allow_proposals: false,
+      skill_slug: "",
     };
   }
   const t = hhmmTo12h(item.time_hhmm);
@@ -110,6 +114,8 @@ export function makeDraft(item?: AutomationItem): AutomationDraft {
     include_trackers: item.include_trackers,
     include_journal: item.include_journal,
     memory_ids: [...item.memory_ids],
+    allow_proposals: Boolean(item.allow_proposals),
+    skill_slug: item.skill_slug || "",
   };
 }
 

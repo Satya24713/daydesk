@@ -259,12 +259,15 @@ final class AiContextQueries {
         for (int i = 0; i < entries.length() && i < 60; i++) {
             capped.put(entries.getJSONObject(i));
         }
+        boolean truncated = entries.length() > capped.length();
         return new JSONObject()
                 .put("metric", metric)
                 .put("days", safeDays)
                 .put("stats", stats)
                 .put("entries", capped)
-                .put("count", capped.length());
+                .put("count", capped.length())
+                .put("total_matched", entries.length())
+                .put("truncated", truncated);
     }
 
     private static JSONObject computeTrackerStats(JSONObject metric, JSONArray entries) throws Exception {
@@ -378,25 +381,32 @@ final class AiContextQueries {
         JSONArray tasks = new JSONArray();
         JSONArray journal = new JSONArray();
         JSONArray memories = new JSONArray();
+        boolean truncated = false;
 
         if (trimmed.isEmpty()) {
             if ("all".equals(normScope) || "journal".equals(normScope)) {
+                int queryLimit = normFrom.isEmpty() && normTo.isEmpty() ? safeLimit + 1 : 80;
                 JSONArray rawJournal = helper.queryObjects(helper.getReadableDatabase(),
                         "SELECT id, substr(body, 1, 1500) AS body, substr(summary, 1, 600) AS summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT ?",
-                        new String[]{DatabaseHelper.DEFAULT_USER_ID, String.valueOf(normFrom.isEmpty() && normTo.isEmpty() ? safeLimit : 80)});
+                        new String[]{DatabaseHelper.DEFAULT_USER_ID, String.valueOf(queryLimit)});
                 AssistantTime.localizeJournalTimes(rawJournal, timezone);
-                for (int i = 0; i < rawJournal.length() && journal.length() < safeLimit; i++) {
+                int matchedJournal = 0;
+                for (int i = 0; i < rawJournal.length(); i++) {
                     JSONObject row = rawJournal.optJSONObject(i);
                     if (row == null) continue;
                     String d = row.isNull("created_date_local") ? "" : row.optString("created_date_local", "");
                     if (!matchesLocalDateRange(d, normFrom, normTo)) continue;
-                    journal.put(row);
+                    matchedJournal++;
+                    if (journal.length() < safeLimit) journal.put(row);
                 }
+                if (matchedJournal > journal.length()) truncated = true;
             }
             if ("task".equals(normScope)) {
                 JSONObject taskRes = queryTasksForAi(helper, "all", normFrom, normTo, "", timezone);
                 JSONArray rawTasks = taskRes.optJSONArray("tasks");
+                if (taskRes.optBoolean("truncated", false)) truncated = true;
                 if (rawTasks != null) {
+                    if (rawTasks.length() > safeLimit) truncated = true;
                     for (int i = 0; i < rawTasks.length() && tasks.length() < safeLimit; i++) {
                         tasks.put(rawTasks.getJSONObject(i));
                     }
@@ -404,6 +414,7 @@ final class AiContextQueries {
             }
             if ("memory".equals(normScope)) {
                 JSONArray mems = helper.listMemories(false);
+                if (mems.length() > safeLimit) truncated = true;
                 for (int i = 0; i < mems.length() && memories.length() < safeLimit; i++) {
                     JSONObject m = mems.optJSONObject(i);
                     if (m == null) continue;
@@ -421,13 +432,16 @@ final class AiContextQueries {
             JSONArray foundTasks = found.optJSONArray("tasks");
             if (foundTasks != null && ("all".equals(normScope) || "task".equals(normScope))) {
                 AssistantTime.localizeTaskTimes(foundTasks, timezone);
-                for (int i = 0; i < foundTasks.length() && tasks.length() < safeLimit; i++) {
+                int matchedTasks = 0;
+                for (int i = 0; i < foundTasks.length(); i++) {
                     JSONObject t = foundTasks.optJSONObject(i);
                     if (t == null) continue;
                     String d = t.isNull("due_date_local") ? "" : t.optString("due_date_local", "");
                     if ((!normFrom.isEmpty() || !normTo.isEmpty()) && !matchesLocalDateRange(d, normFrom, normTo)) continue;
-                    tasks.put(t);
+                    matchedTasks++;
+                    if (tasks.length() < safeLimit) tasks.put(t);
                 }
+                if (matchedTasks > tasks.length()) truncated = true;
             }
 
             JSONArray foundNotes = found.optJSONArray("notes");
@@ -445,17 +459,21 @@ final class AiContextQueries {
                             .put("created_at", n.optString("created_at", "")));
                 }
                 AssistantTime.localizeJournalTimes(localizedNotes, timezone);
-                for (int i = 0; i < localizedNotes.length() && journal.length() < safeLimit; i++) {
+                int matchedNotes = 0;
+                for (int i = 0; i < localizedNotes.length(); i++) {
                     JSONObject row = localizedNotes.optJSONObject(i);
                     if (row == null) continue;
                     String d = row.isNull("created_date_local") ? "" : row.optString("created_date_local", "");
                     if ((!normFrom.isEmpty() || !normTo.isEmpty()) && !matchesLocalDateRange(d, normFrom, normTo)) continue;
-                    journal.put(row);
+                    matchedNotes++;
+                    if (journal.length() < safeLimit) journal.put(row);
                 }
+                if (matchedNotes > journal.length()) truncated = true;
             }
 
             JSONArray foundMems = found.optJSONArray("memories");
             if (foundMems != null && ("all".equals(normScope) || "memory".equals(normScope))) {
+                if (foundMems.length() > safeLimit) truncated = true;
                 for (int i = 0; i < foundMems.length() && memories.length() < safeLimit; i++) {
                     JSONObject m = foundMems.optJSONObject(i);
                     if (m == null) continue;
@@ -475,7 +493,8 @@ final class AiContextQueries {
                 .put("tasks", tasks)
                 .put("journal", journal)
                 .put("memories", memories)
-                .put("count", total);
+                .put("count", total)
+                .put("truncated", truncated);
     }
 
     /** Native AI read tool: single-round daily/weekly recap of tasks, journal entries, and tracker totals in a local date window. */
@@ -483,6 +502,7 @@ final class AiContextQueries {
         String normFrom = dateFrom == null ? "" : dateFrom.trim();
         String normTo = dateTo == null ? "" : dateTo.trim();
         SQLiteDatabase db = helper.getReadableDatabase();
+        boolean truncated = false;
 
         JSONArray allTasks = helper.queryObjects(db,
                 "SELECT t.id, t.title, substr(t.notes, 1, 300) AS notes, t.tag, t.kind, t.priority, t.due_at, t.done, t.completed_at, " +
@@ -492,7 +512,8 @@ final class AiContextQueries {
                 new String[]{DatabaseHelper.DEFAULT_USER_ID});
         AssistantTime.localizeTaskTimes(allTasks, timezone);
         JSONArray recapTasks = new JSONArray();
-        for (int i = 0; i < allTasks.length() && recapTasks.length() < 60; i++) {
+        int matchedTasks = 0;
+        for (int i = 0; i < allTasks.length(); i++) {
             JSONObject t = allTasks.optJSONObject(i);
             if (t == null) continue;
             t.put("done", t.optInt("done", 0) != 0);
@@ -502,23 +523,28 @@ final class AiContextQueries {
             String dueDate = t.isNull("due_date_local") ? "" : t.optString("due_date_local", "");
             String completedDate = t.isNull("completed_date_local") ? "" : t.optString("completed_date_local", "");
             if (matchesLocalDateRange(dueDate, normFrom, normTo) || matchesLocalDateRange(completedDate, normFrom, normTo)) {
-                recapTasks.put(t);
+                matchedTasks++;
+                if (recapTasks.length() < 60) recapTasks.put(t);
             }
         }
+        if (matchedTasks > recapTasks.length()) truncated = true;
 
         JSONArray rawJournal = helper.queryObjects(db,
                 "SELECT id, substr(body, 1, 1000) AS body, substr(summary, 1, 400) AS summary, created_at FROM journal WHERE user_id = ? ORDER BY created_at DESC LIMIT 100",
                 new String[]{DatabaseHelper.DEFAULT_USER_ID});
         AssistantTime.localizeJournalTimes(rawJournal, timezone);
         JSONArray recapJournal = new JSONArray();
-        for (int i = 0; i < rawJournal.length() && recapJournal.length() < 30; i++) {
+        int matchedJournal = 0;
+        for (int i = 0; i < rawJournal.length(); i++) {
             JSONObject j = rawJournal.optJSONObject(i);
             if (j == null) continue;
             String d = j.isNull("created_date_local") ? "" : j.optString("created_date_local", "");
             if (matchesLocalDateRange(d, normFrom, normTo)) {
-                recapJournal.put(j);
+                matchedJournal++;
+                if (recapJournal.length() < 30) recapJournal.put(j);
             }
         }
+        if (matchedJournal > recapJournal.length()) truncated = true;
 
         JSONArray metrics = helper.queryObjects(db,
                 "SELECT id, title, type, unit, goal, frequency, aggregation FROM metrics WHERE user_id = ? ORDER BY pinned DESC, title ASC",
@@ -556,13 +582,16 @@ final class AiContextQueries {
             for (int i = 0; i < mEntries.length() && i < 10; i++) {
                 capped.put(mEntries.getJSONObject(i));
             }
+            boolean entriesTruncated = mEntries.length() > capped.length();
+            if (entriesTruncated) truncated = true;
             recapTrackers.put(new JSONObject()
                     .put("metric_id", entry.getKey())
                     .put("title", m.optString("title", ""))
                     .put("metric_type", m.optString("type", ""))
                     .put("unit", m.optString("unit", ""))
                     .put("stats", stats)
-                    .put("entries", capped));
+                    .put("entries", capped)
+                    .put("entries_truncated", entriesTruncated));
         }
 
         return new JSONObject()
@@ -574,7 +603,8 @@ final class AiContextQueries {
                 .put("counts", new JSONObject()
                         .put("tasks", recapTasks.length())
                         .put("journal", recapJournal.length())
-                        .put("trackers", recapTrackers.length()));
+                        .put("trackers", recapTrackers.length()))
+                .put("truncated", truncated);
     }
 
     private static boolean matchesLocalDateRange(String dateLocal, String dateFrom, String dateTo) {

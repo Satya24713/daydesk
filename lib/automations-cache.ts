@@ -15,6 +15,8 @@ export type AutomationItem = {
   include_trackers: boolean;
   include_journal: boolean;
   memory_ids: string[];
+  allow_proposals: boolean;
+  skill_slug: string;
   last_run_at: string | null;
   created_at?: string;
   updated_at?: string;
@@ -85,6 +87,8 @@ export function normalizeAutomation(raw: Record<string, unknown>): AutomationIte
     include_trackers: toBoolean(raw.include_trackers, true),
     include_journal: toBoolean(raw.include_journal, false),
     memory_ids: parseStringArray(raw.memory_ids_json ?? raw.memory_ids, []),
+    allow_proposals: toBoolean(raw.allow_proposals, false),
+    skill_slug: typeof raw.skill_slug === "string" ? raw.skill_slug.trim() : "",
     last_run_at:
       typeof raw.last_run_at === "string" && raw.last_run_at ? raw.last_run_at : null,
     created_at: typeof raw.created_at === "string" ? raw.created_at : undefined,

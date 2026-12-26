@@ -574,7 +574,8 @@ final class AssistantValidation {
 
     private static void validateAutomationAction(JSONObject action, boolean update, int index) throws Exception {
         keys(action, "type", "id", "name", "enabled", "time_hhmm", "days", "prompt",
-                "include_tasks", "include_trackers", "include_journal", "memory_ids");
+                "include_tasks", "include_trackers", "include_journal", "memory_ids",
+                "allow_proposals", "skill_slug");
         if (!update) action.remove("id");
         string(action, "name", 120, !update, true);
         if (action.has("time_hhmm") || !update) {
@@ -586,7 +587,7 @@ final class AssistantValidation {
             action.put("time_hhmm", hhmm);
         }
         string(action, "prompt", 4000, !update, true);
-        for (String boolField : new String[]{"enabled", "include_tasks", "include_trackers", "include_journal"}) {
+        for (String boolField : new String[]{"enabled", "include_tasks", "include_trackers", "include_journal", "allow_proposals"}) {
             coerceBoolean(action, boolField);
             if (action.has(boolField) && action.isNull(boolField)) action.remove(boolField);
             if (action.has(boolField) && !(action.opt(boolField) instanceof Boolean)) {
@@ -619,6 +620,24 @@ final class AssistantValidation {
                     throw new Exception("actions[" + index + "].days must contain at least one weekday (mon..sun).");
                 }
                 action.put("days", normalizedDays);
+            }
+        }
+        if (action.has("skill_slug")) {
+            if (action.isNull("skill_slug")) {
+                action.put("skill_slug", "");
+            } else if (!(action.opt("skill_slug") instanceof String)) {
+                throw new Exception("actions[" + index + "].skill_slug must be a string.");
+            } else {
+                String rawSlug = action.getString("skill_slug").trim();
+                if (!rawSlug.isEmpty()) {
+                    String normSlug = SkillRegistry.normalizeSlug(rawSlug);
+                    if (!SkillRegistry.isValidSlug(normSlug)) {
+                        throw new Exception("actions[" + index + "].skill_slug ('" + rawSlug + "') must match [a-z0-9_-]{1,48}.");
+                    }
+                    action.put("skill_slug", normSlug);
+                } else {
+                    action.put("skill_slug", "");
+                }
             }
         }
         if (action.has("memory_ids")) {

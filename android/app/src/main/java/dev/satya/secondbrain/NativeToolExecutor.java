@@ -1,5 +1,6 @@
 package dev.satya.secondbrain;
 
+import android.content.Context;
 import android.content.SharedPreferences;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -13,20 +14,24 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Runs native function-calling loops (Gemini & OpenAI-compatible) for {@link AndroidBridge}. */
 final class NativeToolExecutor {
     private static final int MAX_NATIVE_TOOL_ROUNDS = 5;
+    private static final int MAX_AUTOMATION_TOOL_ROUNDS = 3;
     private static final long TOOL_REJECTION_TTL_MS = 6L * 60L * 60L * 1000L;
     private static final ConcurrentHashMap<String, Long> toolRejectedModels = new ConcurrentHashMap<>();
 
+    private final Context appContext;
     private final DatabaseHelper dbHelper;
     private final SharedPreferences prefs;
     private final AndroidBridge bridge;
 
-    NativeToolExecutor(DatabaseHelper dbHelper, SharedPreferences prefs, AndroidBridge bridge) {
+    NativeToolExecutor(Context appContext, DatabaseHelper dbHelper, SharedPreferences prefs, AndroidBridge bridge) {
+        this.appContext = appContext != null ? appContext.getApplicationContext() : null;
         this.dbHelper = dbHelper;
         this.prefs = prefs;
         this.bridge = bridge;
@@ -64,19 +69,51 @@ final class NativeToolExecutor {
 
 
 
+    private static String buildCallSignature(String name, String rawArgs) {
+        String safeName = name == null ? "" : name.trim().toLowerCase(Locale.US);
+        String trimmed = rawArgs == null ? "{}" : rawArgs.trim();
+        try {
+            return safeName + ":" + new JSONObject(trimmed).toString();
+        } catch (Exception ignored) {
+            return safeName + ":" + trimmed;
+        }
+    }
+
     JSONObject executeNativeToolCall(
             AndroidBridge.NativeToolCall call,
             String userPrompt,
             String timezone,
             JSONArray[] stagedActionsHolder,
             AndroidBridge.ChunkListener listener) throws Exception {
+        return executeNativeToolCall(call, userPrompt, timezone, stagedActionsHolder, listener, new java.util.HashSet<>(), true);
+    }
+
+    JSONObject executeNativeToolCall(
+            AndroidBridge.NativeToolCall call,
+            String userPrompt,
+            String timezone,
+            JSONArray[] stagedActionsHolder,
+            AndroidBridge.ChunkListener listener,
+            java.util.Set<String> failedCallSignatures,
+            boolean allowProposals) throws Exception {
         String label = AndroidBridge.toolRunningLabel(call.name);
         listener.phase("tool_running");
         listener.toolStart(call.id, call.name, label);
 
+        String callSignature = buildCallSignature(call.name, call.argumentsJson);
+        if (failedCallSignatures != null && failedCallSignatures.contains(callSignature)) {
+            String err = "Repeated identical failing tool call for " + call.name + ".";
+            listener.toolError(call.id, call.name, "Skipped duplicate call", err);
+            return NativeToolValidation.buildErrorPayload(
+                    call.name,
+                    err,
+                    "You already attempted this exact tool call with identical arguments and it failed. Change the arguments, try a different tool, or explain the limitation to the user.");
+        }
+
         if (call.malformed) {
             String reason = call.malformedReason != null ? call.malformedReason : "Malformed tool call arguments";
             listener.toolError(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), reason);
+            if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
             return NativeToolValidation.buildErrorPayload(call.name, reason, null);
         }
 
@@ -87,6 +124,7 @@ final class NativeToolExecutor {
         } catch (org.json.JSONException e) {
             String err = "Tool arguments must be a valid JSON object: " + e.getMessage();
             listener.toolError(call.id, call.name, "Invalid tool arguments", err);
+            if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
             return NativeToolValidation.buildErrorPayload(call.name, err, null);
         }
 
@@ -94,6 +132,7 @@ final class NativeToolExecutor {
         if (!validation.ok) {
             String pillLabel = validation.unknownTool ? "Unknown tool" : "Retrying tool…";
             listener.toolError(call.id, call.name, pillLabel, validation.uiDetail);
+            if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
             return validation.errorPayload;
         }
 
@@ -143,13 +182,33 @@ final class NativeToolExecutor {
                             .put("automations", automations)
                             .put("count", count);
                 }
+                case "skill_read": {
+                    JSONObject res = SkillRegistry.readSkillForAi(appContext, dbHelper, validation.slug);
+                    if (res.optBoolean("ok", false)) {
+                        listener.toolDone(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), res.optString("title", validation.slug));
+                    } else {
+                        listener.toolError(call.id, call.name, "Skill not found", res.optString("error", "Skill not found"));
+                        if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
+                    }
+                    return res;
+                }
                 case "propose_workspace_changes": {
+                    if (!allowProposals) {
+                        String err = "Proposals are disabled for this background automation.";
+                        listener.toolError(call.id, call.name, "Proposals disabled", err);
+                        if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
+                        return NativeToolValidation.buildErrorPayload(
+                                call.name,
+                                err,
+                                "Reply with a text-only briefing without calling propose_workspace_changes.");
+                    }
                     JSONArray validated;
                     try {
                         validated = AssistantValidation.actions(validation.actions, timezone);
                     } catch (AssistantValidation.PlanValidationException valErr) {
                         String err = "Action validation failed: " + valErr.detail;
                         listener.toolError(call.id, call.name, "Retrying plan…", valErr.detail);
+                        if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
                         return NativeToolValidation.buildErrorPayload(
                                 call.name,
                                 err,
@@ -159,6 +218,7 @@ final class NativeToolExecutor {
                     if (!missingIds.isEmpty()) {
                         String err = "Referenced non-existent IDs: " + missingIds + ".";
                         listener.toolError(call.id, call.name, "Retrying plan…", "Missing IDs: " + missingIds);
+                        if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
                         return NativeToolValidation.buildErrorPayload(
                                 call.name,
                                 err,
@@ -180,12 +240,14 @@ final class NativeToolExecutor {
                 default: {
                     String err = "Unknown tool: " + call.name;
                     listener.toolError(call.id, call.name, "Unknown tool", err);
+                    if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
                     return NativeToolValidation.buildErrorPayload(call.name, err, null);
                 }
             }
         } catch (Exception ex) {
             String err = ex.getMessage() != null ? ex.getMessage() : "Tool execution failed";
             listener.toolError(call.id, call.name, AndroidBridge.toolDoneLabel(call.name), err);
+            if (failedCallSignatures != null) failedCallSignatures.add(callSignature);
             String hint = "tracker_history".equals(call.name) && err.startsWith("Tracker metric not found:")
                     ? "Copy the exact metric_id from pinned_tracker_summaries or other_trackers in <workspace_context> and call tracker_history again."
                     : null;
@@ -214,10 +276,44 @@ final class NativeToolExecutor {
         String finalUserTurn = AssistantPromptSupport.buildUserTurnWithContext(userPrompt, slimContext);
         JSONArray[] stagedActionsHolder = new JSONArray[] { new JSONArray() };
 
+        String effectiveSystemPrompt = AndroidBridge.buildEffectiveSystemPrompt(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT, bridge.getCustomInstructions());
         if (useGemini) {
-            return runGeminiNativeToolLoop(geminiKey, userPrompt, timezone, history, finalUserTurn, images, requestedModel, thinkingEnabled, stagedActionsHolder, activeListener, deadlineAt, cancelCheck);
+            return runGeminiNativeToolLoop(geminiKey, userPrompt, timezone, history, finalUserTurn, images, requestedModel, thinkingEnabled, stagedActionsHolder, activeListener, deadlineAt, cancelCheck, MAX_NATIVE_TOOL_ROUNDS, effectiveSystemPrompt, AndroidBridge.buildGeminiTools(), true, bridge.deadlines, bridge.activeAssistantConn);
         }
-        return runOpenAiNativeToolLoop(baseUrl, openAiKey, userPrompt, timezone, history, finalUserTurn, images, requestedModel, thinkingEnabled, stagedActionsHolder, activeListener, deadlineAt, cancelCheck);
+        return runOpenAiNativeToolLoop(baseUrl, openAiKey, userPrompt, timezone, history, finalUserTurn, images, requestedModel, thinkingEnabled, stagedActionsHolder, activeListener, deadlineAt, cancelCheck, MAX_NATIVE_TOOL_ROUNDS, effectiveSystemPrompt, AndroidBridge.buildOpenAiTools(), true, bridge.deadlines, bridge.activeAssistantConn);
+    }
+
+    static JSONObject runHeadlessAutomationLoop(
+            Context ctx,
+            DatabaseHelper dbHelper,
+            SharedPreferences prefs,
+            boolean useGemini,
+            String geminiKey,
+            String baseUrl,
+            String openAiKey,
+            String userPrompt,
+            JSONObject contextObj,
+            boolean allowProposals,
+            long deadlineAt,
+            ScheduledExecutorService scheduler) throws Exception {
+        NativeToolExecutor executor = new NativeToolExecutor(ctx, dbHelper, prefs, null);
+        String timezone = contextObj.optString("timezone", TimeZone.getDefault().getID());
+        JSONObject slimContext = AndroidBridge.compactPromptContextForNativeTools(contextObj);
+        String finalUserTurn = AssistantPromptSupport.buildUserTurnWithContext(userPrompt, slimContext);
+        JSONArray[] stagedActionsHolder = new JSONArray[] { new JSONArray() };
+        AndroidBridge.ChunkListener noopListener = text -> { };
+        AndroidBridge.CancelCheck neverCancelled = () -> false;
+        String systemPrompt = AssistantPromptSupport.AUTOMATION_SYSTEM_PROMPT;
+        if (useGemini) {
+            return executor.runGeminiNativeToolLoop(
+                    geminiKey, userPrompt, timezone, new JSONArray(), finalUserTurn, new JSONArray(), "auto", false,
+                    stagedActionsHolder, noopListener, deadlineAt, neverCancelled,
+                    MAX_AUTOMATION_TOOL_ROUNDS, systemPrompt, AssistantPromptSupport.buildGeminiAutomationTools(allowProposals), allowProposals, scheduler, null);
+        }
+        return executor.runOpenAiNativeToolLoop(
+                baseUrl, openAiKey, userPrompt, timezone, new JSONArray(), finalUserTurn, new JSONArray(), "auto", false,
+                stagedActionsHolder, noopListener, deadlineAt, neverCancelled,
+                MAX_AUTOMATION_TOOL_ROUNDS, systemPrompt, AssistantPromptSupport.buildOpenAiAutomationTools(allowProposals), allowProposals, scheduler, null);
     }
 
     private JSONObject runGeminiNativeToolLoop(
@@ -232,10 +328,16 @@ final class NativeToolExecutor {
             JSONArray[] stagedActionsHolder,
             AndroidBridge.ChunkListener listener,
             long deadlineAt,
-            AndroidBridge.CancelCheck cancelCheck) throws Exception {
+            AndroidBridge.CancelCheck cancelCheck,
+            int maxRounds,
+            String effectiveSystemPrompt,
+            JSONArray geminiTools,
+            boolean allowProposals,
+            ScheduledExecutorService scheduler,
+            AtomicReference<HttpURLConnection> activeConnRef) throws Exception {
         String modelHint = (requestedModel == null || requestedModel.isEmpty() || "auto".equalsIgnoreCase(requestedModel))
                 ? AndroidBridge.CANDIDATE_MODELS[0] : requestedModel;
-        String effectiveSystemPrompt = AndroidBridge.buildEffectiveSystemPrompt(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT, bridge.getCustomInstructions());
+        java.util.Set<String> failedCallSignatures = new java.util.HashSet<>();
         int historyBudget = AndroidBridge.computeHistoryTokenBudget(modelHint, effectiveSystemPrompt, finalUserTurn, images, 12000, true);
         JSONArray budgetedHistory = AndroidBridge.trimHistoryToBudget(history, timezone, historyBudget);
         JSONArray contents = new JSONArray();
@@ -272,7 +374,7 @@ final class NativeToolExecutor {
         JSONObject baseRoot = new JSONObject()
                 .put("systemInstruction", new JSONObject().put("parts", new JSONArray().put(new JSONObject().put("text", effectiveSystemPrompt))))
                 .put("contents", contents)
-                .put("tools", AndroidBridge.buildGeminiTools())
+                .put("tools", geminiTools)
                 .put("generationConfig", new JSONObject().put("temperature", 0.35).put("maxOutputTokens", 12000));
         AndroidBridge.attachGeminiImages(baseRoot, images);
 
@@ -283,10 +385,10 @@ final class NativeToolExecutor {
         StringBuilder accumulatedReply = new StringBuilder();
         boolean anyThinking = false;
 
-        for (int round = 0; round <= MAX_NATIVE_TOOL_ROUNDS; round++) {
-            boolean allowTools = round < MAX_NATIVE_TOOL_ROUNDS;
+        for (int round = 0; round <= maxRounds; round++) {
+            boolean allowTools = round < maxRounds;
             if (!allowTools) baseRoot.remove("tools");
-            AndroidBridge.NativeStreamTurn turn = streamGeminiNativeRound(baseRoot, key, modelsToTry, pinnedModel, isAuto, thinkingEnabled, listener, deadlineAt, cancelCheck, round == 0);
+            AndroidBridge.NativeStreamTurn turn = streamGeminiNativeRound(baseRoot, key, modelsToTry, pinnedModel, isAuto, thinkingEnabled, listener, deadlineAt, cancelCheck, round == 0, scheduler, activeConnRef);
             pinnedModel = turn.modelUsed;
             if (turn.sawThinking) anyThinking = true;
             if (turn.toolCalls.isEmpty()) {
@@ -326,7 +428,7 @@ final class NativeToolExecutor {
                     fcPart.put("thoughtSignature", tc.thoughtSignature);
                 }
                 modelParts.put(fcPart);
-                JSONObject toolRes = executeNativeToolCall(tc, userPrompt, timezone, stagedActionsHolder, listener);
+                JSONObject toolRes = executeNativeToolCall(tc, userPrompt, timezone, stagedActionsHolder, listener, failedCallSignatures, allowProposals);
                 responseParts.put(new JSONObject().put("functionResponse", new JSONObject()
                         .put("name", tc.name)
                         .put("response", toolRes)));
@@ -347,7 +449,9 @@ final class NativeToolExecutor {
             AndroidBridge.ChunkListener listener,
             long deadlineAt,
             AndroidBridge.CancelCheck cancelCheck,
-            boolean allowToolFallback) throws Exception {
+            boolean allowToolFallback,
+            ScheduledExecutorService scheduler,
+            AtomicReference<HttpURLConnection> activeConnRef) throws Exception {
         String[] candidates = pinnedModel != null ? new String[] { pinnedModel } : modelsToTry;
         int start = (pinnedModel == null && isAuto && AndroidBridge.preferredModelIndex >= 0 && AndroidBridge.preferredModelIndex < candidates.length) ? AndroidBridge.preferredModelIndex : 0;
         String lastError = null;
@@ -381,8 +485,8 @@ final class NativeToolExecutor {
                 AndroidBridge.StreamWatchdog watchdog = null;
                 try {
                     int initialWait = AndroidBridge.computeInitialWaitMs(deadlineAt, cancelCheck);
-                    conn = AndroidBridge.openGeminiStreamConnection(model, key, initialWait, bridge.activeAssistantConn, cancelCheck);
-                    watchdog = new AndroidBridge.StreamWatchdog(bridge.deadlines, conn, deadlineAt);
+                    conn = AndroidBridge.openGeminiStreamConnection(model, key, initialWait, activeConnRef, cancelCheck);
+                    watchdog = new AndroidBridge.StreamWatchdog(scheduler, conn, deadlineAt);
                     watchdog.start();
                     try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
                     int statusCode = conn.getResponseCode();
@@ -450,7 +554,7 @@ final class NativeToolExecutor {
                     }
                     throw parseOrStreamErr;
                 } finally {
-                    AndroidBridge.cleanupStreamConnection(watchdog, conn, bridge.activeAssistantConn);
+                    AndroidBridge.cleanupStreamConnection(watchdog, conn, activeConnRef);
                 }
             }
         }
@@ -611,11 +715,17 @@ final class NativeToolExecutor {
             JSONArray[] stagedActionsHolder,
             AndroidBridge.ChunkListener listener,
             long deadlineAt,
-            AndroidBridge.CancelCheck cancelCheck) throws Exception {
+            AndroidBridge.CancelCheck cancelCheck,
+            int maxRounds,
+            String effectiveSystemPrompt,
+            JSONArray openAiTools,
+            boolean allowProposals,
+            ScheduledExecutorService scheduler,
+            AtomicReference<HttpURLConnection> activeConnRef) throws Exception {
         String[] modelsToTry = AndroidBridge.resolveOpenAiModelsToTry(prefs, requestedModel);
         String primaryModel = modelsToTry.length > 0 ? modelsToTry[0] : requestedModel;
         int maxTokens = thinkingEnabled ? 16384 : 8192;
-        String effectiveSystemPrompt = AndroidBridge.buildEffectiveSystemPrompt(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT, bridge.getCustomInstructions());
+        java.util.Set<String> failedCallSignatures = new java.util.HashSet<>();
         int historyBudget = AndroidBridge.computeHistoryTokenBudget(primaryModel, effectiveSystemPrompt, finalUserTurn, images, maxTokens, true);
         JSONArray budgetedHistory = AndroidBridge.trimHistoryToBudget(history, timezone, historyBudget);
         JSONArray messages = new JSONArray();
@@ -627,10 +737,10 @@ final class NativeToolExecutor {
         StringBuilder accumulatedReply = new StringBuilder();
         boolean anyThinking = false;
 
-        for (int round = 0; round <= MAX_NATIVE_TOOL_ROUNDS; round++) {
-            boolean allowTools = round < MAX_NATIVE_TOOL_ROUNDS;
+        for (int round = 0; round <= maxRounds; round++) {
+            boolean allowTools = round < maxRounds;
             boolean allowToolFallback = round == 0 || accumulatedReply.length() == 0;
-            AndroidBridge.NativeStreamTurn turn = streamOpenAiNativeRound(baseUrl, key, modelsToTry, pinnedModel, messages, allowTools, thinkingEnabled, listener, deadlineAt, cancelCheck, allowToolFallback, round);
+            AndroidBridge.NativeStreamTurn turn = streamOpenAiNativeRound(baseUrl, key, modelsToTry, pinnedModel, messages, allowTools, openAiTools, thinkingEnabled, listener, deadlineAt, cancelCheck, allowToolFallback, round, scheduler, activeConnRef);
             pinnedModel = turn.modelUsed;
             if (turn.sawThinking) anyThinking = true;
             if (turn.toolCalls.isEmpty()) {
@@ -658,7 +768,7 @@ final class NativeToolExecutor {
             messages.put(buildOpenAiAssistantToolCallMessage(turn.reply, turn.toolCalls));
 
             for (AndroidBridge.NativeToolCall tc : turn.toolCalls) {
-                JSONObject toolRes = executeNativeToolCall(tc, userPrompt, timezone, stagedActionsHolder, listener);
+                JSONObject toolRes = executeNativeToolCall(tc, userPrompt, timezone, stagedActionsHolder, listener, failedCallSignatures, allowProposals);
                 messages.put(buildOpenAiToolResultMessage(tc, toolRes));
             }
         }
@@ -705,12 +815,15 @@ final class NativeToolExecutor {
             String pinnedModel,
             JSONArray messages,
             boolean allowTools,
+            JSONArray openAiTools,
             boolean thinkingEnabled,
             AndroidBridge.ChunkListener listener,
             long deadlineAt,
             AndroidBridge.CancelCheck cancelCheck,
             boolean allowToolFallback,
-            int round) throws Exception {
+            int round,
+            ScheduledExecutorService scheduler,
+            AtomicReference<HttpURLConnection> activeConnRef) throws Exception {
         String[] candidates = pinnedModel != null ? new String[] { pinnedModel } : modelsToTry;
         int maxAttempts = GeminiFailure.MAX_SAME_MODEL_ATTEMPTS;
 
@@ -729,7 +842,7 @@ final class NativeToolExecutor {
                         .put("temperature", 0.35)
                         .put("max_tokens", thinkingEnabled ? 16384 : 8192)
                         .put("stream", true);
-                if (allowTools) payload.put("tools", AndroidBridge.buildOpenAiTools());
+                if (allowTools) payload.put("tools", openAiTools);
                 if (!omitThinking) {
                     AndroidBridge.applyOpenAiThinkingConfig(payload, baseUrl, model, thinkingEnabled);
                 } else {
@@ -744,8 +857,8 @@ final class NativeToolExecutor {
                 AndroidBridge.StreamWatchdog watchdog = null;
                 try {
                     int initialWait = AndroidBridge.computeInitialWaitMs(deadlineAt, cancelCheck);
-                    conn = AndroidBridge.openOpenAiStreamConnection(baseUrl, key, initialWait, bridge.activeAssistantConn, cancelCheck);
-                    watchdog = new AndroidBridge.StreamWatchdog(bridge.deadlines, conn, deadlineAt);
+                    conn = AndroidBridge.openOpenAiStreamConnection(baseUrl, key, initialWait, activeConnRef, cancelCheck);
+                    watchdog = new AndroidBridge.StreamWatchdog(scheduler, conn, deadlineAt);
                     watchdog.start();
                     try (OutputStream os = conn.getOutputStream()) { os.write(postBytes); }
                     int statusCode = conn.getResponseCode();
@@ -812,7 +925,7 @@ final class NativeToolExecutor {
                     }
                     throw parseOrStreamErr;
                 } finally {
-                    AndroidBridge.cleanupStreamConnection(watchdog, conn, bridge.activeAssistantConn);
+                    AndroidBridge.cleanupStreamConnection(watchdog, conn, activeConnRef);
                 }
             }
         }

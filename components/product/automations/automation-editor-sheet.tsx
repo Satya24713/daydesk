@@ -2,12 +2,13 @@
 
 import { Check, FileText, Trash2 } from "lucide-react";
 import { haptic } from "@/lib/haptics";
-import type { Memory } from "@/lib/types";
+import type { Memory, SkillCatalogItem } from "@/lib/types";
 import {
   BottomSheet,
   HOUR_ITEMS,
   MINUTE_ITEMS,
   PERIOD_ITEMS,
+  SheetSelect,
   WheelColumn,
 } from "@/components/ui/native-pickers";
 import { DAY_DEFS, type AutomationDraft } from "./automation-helpers";
@@ -17,6 +18,7 @@ export function AutomationEditorSheet({
   draft,
   setDraft,
   memories,
+  skills = [],
   saving,
   confirmDelete,
   formError,
@@ -30,6 +32,7 @@ export function AutomationEditorSheet({
   draft: AutomationDraft;
   setDraft: React.Dispatch<React.SetStateAction<AutomationDraft>>;
   memories: Memory[];
+  skills?: SkillCatalogItem[];
   saving: boolean;
   confirmDelete: boolean;
   formError: string;
@@ -164,6 +167,49 @@ export function AutomationEditorSheet({
                   );
                 })}
               </div>
+            </div>
+          )}
+        </div>
+
+        <div className="auto-field">
+          <span className="auto-label">Actions &amp; Workflow</span>
+          <div className="auto-chip-group">
+            <button
+              type="button"
+              aria-pressed={draft.allow_proposals}
+              onClick={() => {
+                haptic("selection");
+                setDraft((prev) => ({ ...prev, allow_proposals: !prev.allow_proposals }));
+              }}
+              className={`auto-select-pill ${draft.allow_proposals ? "is-active" : ""}`}
+            >
+              {draft.allow_proposals && <Check size={12.5} strokeWidth={2.6} aria-hidden="true" />}
+              <span>Allow AI to propose changes</span>
+            </button>
+          </div>
+          <span className="auto-sublabel">
+            Staged changes always wait in chat for your review and never auto-apply.
+          </span>
+          {skills.length > 0 && (
+            <div className="auto-memories-block">
+              <label className="auto-sublabel" htmlFor="autoSkillSelect">
+                Workflow skill (optional)
+              </label>
+              <SheetSelect
+                id="autoSkillSelect"
+                aria-label="Workflow skill"
+                title="Workflow skill"
+                value={draft.skill_slug}
+                onChange={(val) => setDraft((prev) => ({ ...prev, skill_slug: val }))}
+                options={[
+                  { value: "", label: "None (custom prompt only)" },
+                  ...skills.map((sk) => ({
+                    value: sk.slug,
+                    label: sk.title,
+                    description: sk.description,
+                  })),
+                ]}
+              />
             </div>
           )}
         </div>

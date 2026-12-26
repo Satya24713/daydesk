@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 
 public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "second_brain.db";
-    static final int DATABASE_VERSION = 13;
+    static final int DATABASE_VERSION = 14;
     static final int PROFILE_MD_MAX_CHARS = 2000;
     static final int PROFILE_MINIMAL_THRESHOLD = 120;
     static final String PROFILE_MD_TEMPLATE =
@@ -230,6 +230,9 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         if (oldVersion < 13) {
             upgradeToV13(db);
         }
+        if (oldVersion < 14) {
+            upgradeToV14(db);
+        }
     }
 
     @Override
@@ -401,6 +404,19 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
     }
 
+    private void upgradeToV14(SQLiteDatabase db) {
+        try {
+            db.execSQL("ALTER TABLE automations ADD COLUMN allow_proposals INTEGER NOT NULL DEFAULT 0");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v14 schema.
+        }
+        try {
+            db.execSQL("ALTER TABLE automations ADD COLUMN skill_slug TEXT NOT NULL DEFAULT ''");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v14 schema.
+        }
+    }
+
     static String migrateLegacyProfileToMarkdown(String role, String context, String goals) { return ProfileMarkdown.migrateLegacyProfileToMarkdown(role, context, goals); }
     static String classifyProfileMd(String profileMd) { return ProfileMarkdown.classifyProfileMd(profileMd); }
     static String applyProfileMdPatch(String current, String oldText, String newText) throws Exception { return ProfileMarkdown.applyProfileMdPatch(current, oldText, newText); }
@@ -539,6 +555,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "include_trackers INTEGER NOT NULL DEFAULT 1, " +
                 "include_journal INTEGER NOT NULL DEFAULT 0, " +
                 "memory_ids_json TEXT NOT NULL DEFAULT '[]', " +
+                "allow_proposals INTEGER NOT NULL DEFAULT 0, " +
+                "skill_slug TEXT NOT NULL DEFAULT '', " +
                 "last_run_at TEXT, " +
                 "created_at TEXT, " +
                 "updated_at TEXT)");

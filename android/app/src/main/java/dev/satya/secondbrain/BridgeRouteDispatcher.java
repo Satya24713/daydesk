@@ -190,6 +190,9 @@ final class BridgeRouteDispatcher {
     }
 
     String handleAutomationsAndLinksRoute(String route, String method, JSONObject body) throws Exception {
+        if ("skills".equals(route) && "GET".equals(method)) {
+            return SkillRegistry.listSkillCatalog(context, dbHelper).toString();
+        }
         if ("automations".equals(route)) {
             if ("GET".equals(method)) return dbHelper.listAutomations().toString();
             if ("POST".equals(method)) {

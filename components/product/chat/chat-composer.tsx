@@ -30,7 +30,7 @@ import {
   type ComposerContextEstimate,
 } from "@/lib/attachments";
 import { MAX_ATTACHED_IMAGES, MAX_ATTACHED_MEMORIES } from "@/lib/workspace-helpers";
-import type { AppData } from "@/lib/types";
+import type { AppData, SkillCatalogItem } from "@/lib/types";
 import type { AttachedImage, View } from "./chat-formatters";
 
 export const STARTER_ITEMS_BY_VIEW: Record<
@@ -264,6 +264,52 @@ export function MemoryAttachPopover({
           Create a memory in Settings to attach it here.
         </p>
       )}
+    </div>
+  );
+}
+
+export function SlashSkillPopover({
+  query,
+  skills,
+  onSelectCommand,
+}: {
+  query: string;
+  skills: SkillCatalogItem[];
+  onSelectCommand: (commandText: string) => void;
+}) {
+  const normalized = query.trim().toLowerCase();
+  const builtInShortcuts: SkillCatalogItem[] = [
+    { slug: "t", title: "Local Time", description: "Instant offline local date, weekday, and clock" },
+    { slug: "context", title: "Context Budget", description: "Inspect live AI prompt and token usage offline" },
+  ];
+  const allItems = [...skills, ...builtInShortcuts];
+  const filtered = allItems.filter(
+    (item) =>
+      !normalized ||
+      item.slug.toLowerCase().includes(normalized) ||
+      item.title.toLowerCase().includes(normalized),
+  );
+  if (filtered.length === 0) return null;
+
+  return (
+    <div className="mem-popover" role="menu" aria-label="Slash commands and workflows">
+      <div className="mem-pop-head">
+        <span>Workflows &amp; Commands</span>
+      </div>
+      {filtered.map((item) => (
+        <button
+          key={item.slug}
+          type="button"
+          className="mem-pop-item"
+          role="menuitem"
+          onClick={() => onSelectCommand(`/${item.slug} `)}
+        >
+          <span className="mem-pop-copy">
+            <span className="mem-pop-title">/{item.slug} — {item.title}</span>
+            <span className="mem-pop-file">{item.description}</span>
+          </span>
+        </button>
+      ))}
     </div>
   );
 }

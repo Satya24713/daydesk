@@ -14,13 +14,14 @@ import {
   getNotificationSettingsApi,
   hasNativeBridge,
   listAutomationsApi,
+  listSkillsApi,
   requestNotificationPermission,
   runAutomationNowApi,
   saveAutomationApi,
   saveNotificationSettingsApi,
 } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
-import type { Memory } from "@/lib/types";
+import type { Memory, SkillCatalogItem } from "@/lib/types";
 
 import {
   DEFAULT_NOTIF_SETTINGS,
@@ -138,6 +139,7 @@ export function AutomationsSettings({
   const [notif, setNotif] = useState<NotificationSettings>(
     () => initialNotifSettings ?? getCachedNotificationSettings() ?? DEFAULT_NOTIF_SETTINGS,
   );
+  const [skills, setSkills] = useState<SkillCatalogItem[]>([]);
   const [runningIds, setRunningIds] = useState<Set<string>>(() => new Set());
   const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<AutomationDraft>(() => makeDraft());
@@ -187,6 +189,22 @@ export function AutomationsSettings({
     const initTimer = window.setTimeout(() => {
       void loadNotificationSettings();
       void loadAutomations();
+      void listSkillsApi()
+        .then((list) => {
+          if (Array.isArray(list)) {
+            setSkills(
+              list
+                .filter((s) => s && typeof s.slug === "string")
+                .map((s) => ({
+                  slug: s.slug,
+                  title: s.title || s.slug,
+                  description: s.description || "",
+                  source: s.source === "user" ? "user" : "builtin",
+                })),
+            );
+          }
+        })
+        .catch(() => {});
     }, 0);
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {
@@ -282,6 +300,8 @@ export function AutomationsSettings({
         include_journal: item.include_journal,
         memory_ids: item.memory_ids,
         memory_ids_json: JSON.stringify(item.memory_ids),
+        allow_proposals: item.allow_proposals,
+        skill_slug: item.skill_slug,
       });
       if (parsed && typeof parsed === "object") {
         const savedItem = normalizeAutomation(parsed);
@@ -386,6 +406,8 @@ export function AutomationsSettings({
         include_journal: draft.include_journal,
         memory_ids: draft.memory_ids,
         memory_ids_json: JSON.stringify(draft.memory_ids),
+        allow_proposals: draft.allow_proposals,
+        skill_slug: draft.skill_slug,
       });
       haptic("success");
       void loadAutomations();
@@ -492,6 +514,7 @@ export function AutomationsSettings({
         draft={draft}
         setDraft={setDraft}
         memories={memories}
+        skills={skills}
         saving={saving}
         confirmDelete={confirmDelete}
         formError={formError}

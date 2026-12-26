@@ -29,7 +29,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { dayKey, formatDue } from "@/lib/dates";
-import type { AiModelOption } from "@/lib/client";
+import { hasNativeBridge, listSkillsApi, type AiModelOption } from "@/lib/client";
 import { smoothRevealIndex, type StreamChannel, type ToolActivityEvent } from "@/lib/stream-channel";
 import { type AppliedActionSnapshot } from "@/lib/action-snapshots";
 import { hasUnbackedMutationClaim } from "@/lib/assistant-contract";
@@ -38,7 +38,7 @@ import {
   estimateComposerContextUsage,
   type AttachedFileItem,
 } from "@/lib/attachments";
-import type { AppData, Message } from "@/lib/types";
+import type { AppData, Message, SkillCatalogItem } from "@/lib/types";
 import { SheetSelect } from "@/components/ui/native-pickers";
 import { AssistantMarkdown } from "./assistant-markdown";
 import {
@@ -59,6 +59,7 @@ import {
   ChatComposer,
   ChatEmptyState,
   MemoryAttachPopover,
+  SlashSkillPopover,
   STARTER_ITEMS_BY_VIEW,
 } from "./chat/chat-composer";
 import { InlineVoiceBar } from "./chat/chat-voice-bar";
@@ -697,6 +698,7 @@ export function ChatDrawer({
 }: ChatDrawerProps) {
   const [memoryPicker, setMemoryPicker] = useState(false);
   const [modelPicker, setModelPicker] = useState(false);
+  const [skills, setSkills] = useState<SkillCatalogItem[]>([]);
   const [allModelsSheetOpen, setAllModelsSheetOpen] = useState(false);
   const shellRef = useRef<HTMLDivElement>(null);
   const modelWrapRef = useRef<HTMLDivElement>(null);
@@ -867,6 +869,43 @@ export function ChatDrawer({
 
   useDismissOnOutsideOrEscape(modelPicker, modelWrapRef, handleCloseModelPicker);
   useDismissOnOutsideOrEscape(memoryPicker, shellRef, handleCloseMemoryPicker);
+
+  useEffect(() => {
+    if (!hasNativeBridge()) return;
+    let active = true;
+    void listSkillsApi()
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        setSkills(
+          list
+            .filter((s) => s && typeof s.slug === "string")
+            .map((s) => ({
+              slug: s.slug,
+              title: s.title || s.slug,
+              description: s.description || "",
+              source: s.source === "user" ? "user" : "builtin",
+            })),
+        );
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const slashMatch = useMemo(() => {
+    if (memoryPicker || aiBusy) return null;
+    const match = /^\/([a-zA-Z0-9_-]*)$/.exec(prompt);
+    return match ? match[1] : null;
+  }, [memoryPicker, aiBusy, prompt]);
+
+  const handleSelectSlashCommand = useCallback(
+    (commandText: string) => {
+      onPromptChange(commandText);
+      promptRef.current?.focus();
+    },
+    [onPromptChange, promptRef],
+  );
 
   useEffect(() => {
     const el = promptRef.current;
@@ -1045,6 +1084,14 @@ export function ChatDrawer({
                   </button>
                 )}
               </div>
+            )}
+
+            {slashMatch !== null && (
+              <SlashSkillPopover
+                query={slashMatch}
+                skills={skills}
+                onSelectCommand={handleSelectSlashCommand}
+              />
             )}
 
             {memoryPicker && (

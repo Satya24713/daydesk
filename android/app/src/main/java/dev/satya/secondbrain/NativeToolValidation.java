@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 final class NativeToolValidation {
 
     static final String AVAILABLE_TOOLS =
-            "memory_read, tasks_query, tracker_history, workspace_search, workspace_recap, automations_list, propose_workspace_changes";
+            "memory_read, tasks_query, tracker_history, workspace_search, workspace_recap, automations_list, skill_read, propose_workspace_changes";
 
     private static final Pattern ISO_DATE = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
 
@@ -32,6 +32,7 @@ final class NativeToolValidation {
     private static final Set<String> WORKSPACE_SEARCH_KEYS = setOf("query", "scope", "date_from", "date_to", "limit");
     private static final Set<String> WORKSPACE_RECAP_KEYS = setOf("date_from", "date_to");
     private static final Set<String> AUTOMATIONS_LIST_KEYS = Collections.emptySet();
+    private static final Set<String> SKILL_READ_KEYS = setOf("slug");
     private static final Set<String> PROPOSE_CHANGES_KEYS = setOf("actions");
 
     private static final Set<String> VALID_TASK_STATUSES = setOf("open", "done", "all");
@@ -55,6 +56,7 @@ final class NativeToolValidation {
         final String query;
         final String scope;
         final int limit;
+        final String slug;
         final JSONArray actions;
 
         private ValidationResult(
@@ -72,6 +74,7 @@ final class NativeToolValidation {
                 String query,
                 String scope,
                 int limit,
+                String slug,
                 JSONArray actions) {
             this.ok = ok;
             this.unknownTool = unknownTool;
@@ -87,40 +90,45 @@ final class NativeToolValidation {
             this.query = query;
             this.scope = scope;
             this.limit = limit;
+            this.slug = slug;
             this.actions = actions;
         }
 
         static ValidationResult failure(String toolName, boolean unknownTool, String errorMessage, String uiDetail, String hintOverride) throws Exception {
             JSONObject payload = buildErrorPayload(toolName, errorMessage, hintOverride);
-            return new ValidationResult(false, unknownTool, payload, uiDetail, null, null, null, null, null, null, 0, null, null, 0, null);
+            return new ValidationResult(false, unknownTool, payload, uiDetail, null, null, null, null, null, null, 0, null, null, 0, null, null);
         }
 
         static ValidationResult okMemoryRead(JSONArray ids) {
-            return new ValidationResult(true, false, null, null, ids, null, null, null, null, null, 0, null, null, 0, null);
+            return new ValidationResult(true, false, null, null, ids, null, null, null, null, null, 0, null, null, 0, null, null);
         }
 
         static ValidationResult okTasksQuery(String status, String dateFrom, String dateTo, String tag) {
-            return new ValidationResult(true, false, null, null, null, status, dateFrom, dateTo, tag, null, 0, null, null, 0, null);
+            return new ValidationResult(true, false, null, null, null, status, dateFrom, dateTo, tag, null, 0, null, null, 0, null, null);
         }
 
         static ValidationResult okTrackerHistory(String metricId, int days) {
-            return new ValidationResult(true, false, null, null, null, null, null, null, null, metricId, days, null, null, 0, null);
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, metricId, days, null, null, 0, null, null);
         }
 
         static ValidationResult okWorkspaceSearch(String query, String scope, String dateFrom, String dateTo, int limit) {
-            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, query, scope, limit, null);
+            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, query, scope, limit, null, null);
         }
 
         static ValidationResult okWorkspaceRecap(String dateFrom, String dateTo) {
-            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, null, null, 0, null);
+            return new ValidationResult(true, false, null, null, null, null, dateFrom, dateTo, null, null, 0, null, null, 0, null, null);
         }
 
         static ValidationResult okAutomationsList() {
-            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, null);
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, null, null);
+        }
+
+        static ValidationResult okSkillRead(String slug) {
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, slug, null);
         }
 
         static ValidationResult okProposeChanges(JSONArray actions) {
-            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, actions);
+            return new ValidationResult(true, false, null, null, null, null, null, null, null, null, 0, null, null, 0, null, actions);
         }
     }
 
@@ -141,6 +149,8 @@ final class NativeToolValidation {
                 return validateWorkspaceRecap(safeArgs);
             case "automations_list":
                 return validateAutomationsList(safeArgs);
+            case "skill_read":
+                return validateSkillRead(safeArgs);
             case "propose_workspace_changes":
                 return validateProposeWorkspaceChanges(safeArgs);
             default:
@@ -425,6 +435,39 @@ final class NativeToolValidation {
         return ValidationResult.okAutomationsList();
     }
 
+    private static ValidationResult validateSkillRead(JSONObject args) throws Exception {
+        List<String> issues = new ArrayList<>();
+        List<String> unexpected = findUnexpectedKeys(args, SKILL_READ_KEYS);
+        if (!unexpected.isEmpty()) {
+            issues.add("unexpected parameter(s): " + unexpected + " (only 'slug' is allowed)");
+        }
+        String slug = "";
+        if (!args.has("slug") || args.isNull("slug")) {
+            issues.add("missing required parameter 'slug' (exact workflow slug from skillCatalog)");
+        } else {
+            Object rawSlug = args.opt("slug");
+            if (!(rawSlug instanceof String)) {
+                issues.add("'slug' must be a string (got " + jsonTypeName(rawSlug) + ")");
+            } else {
+                String normalized = SkillRegistry.normalizeSlug((String) rawSlug);
+                if (!SkillRegistry.isValidSlug(normalized)) {
+                    issues.add("'slug' must match [a-z0-9_-]{1,48} (got '" + rawSlug + "')");
+                } else {
+                    slug = normalized;
+                }
+            }
+        }
+        if (!issues.isEmpty()) {
+            return ValidationResult.failure(
+                    "skill_read",
+                    false,
+                    "Invalid arguments for skill_read: " + joinIssues(issues) + ".",
+                    summarizeIssues(issues),
+                    null);
+        }
+        return ValidationResult.okSkillRead(slug);
+    }
+
     private static ValidationResult validateProposeWorkspaceChanges(JSONObject args) throws Exception {
         List<String> issues = new ArrayList<>();
         List<String> unexpected = findUnexpectedKeys(args, PROPOSE_CHANGES_KEYS);
@@ -481,6 +524,8 @@ final class NativeToolValidation {
                 return "workspace_recap({ \"date_from\": \"YYYY-MM-DD\", \"date_to\": \"YYYY-MM-DD\" }) — both required local dates (max 31-day span).";
             case "automations_list":
                 return "automations_list({}) — takes no parameters; returns all scheduled automations.";
+            case "skill_read":
+                return "skill_read({ \"slug\": \"<skill_slug>\" }) — required exact workflow slug from skillCatalog.";
             case "propose_workspace_changes":
                 return "propose_workspace_changes({ \"actions\": [ { \"type\": \"<action_type>\", ... } ] }) — required 'actions' array of 1-12 flat Daydesk action objects.";
             default:
@@ -502,6 +547,8 @@ final class NativeToolValidation {
                 return "{\"date_from\":\"2026-12-19\",\"date_to\":\"2026-12-25\"}";
             case "automations_list":
                 return "{}";
+            case "skill_read":
+                return "{\"slug\":\"weekly-review\"}";
             case "propose_workspace_changes":
                 return "{\"actions\":[{\"type\":\"metric\",\"title\":\"Sleep\",\"metric_type\":\"time_interval\",\"unit\":\"hours\"},{\"type\":\"metric_entry\",\"metric_ref\":0,\"recorded_at\":\"2026-12-25T01:00\",\"end_at\":\"2026-12-25T10:38\"}]}";
             default:

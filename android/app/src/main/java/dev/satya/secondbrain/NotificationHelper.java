@@ -180,6 +180,10 @@ public final class NotificationHelper {
     }
 
     public static void showAiNotification(Context ctx, String title, String bodyPreview) {
+        showAiNotification(ctx, title, bodyPreview, 0);
+    }
+
+    public static void showAiNotification(Context ctx, String title, String bodyPreview, int proposalCount) {
         if (ctx == null || !hasPermission(ctx) || !isAiNotificationsEnabled(ctx)) return;
         ensureChannels(ctx);
 
@@ -201,6 +205,11 @@ public final class NotificationHelper {
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setAutoCancel(true)
                 .setContentIntent(tapIntent);
+
+        if (proposalCount > 0) {
+            String reviewLabel = "Review " + proposalCount + (proposalCount == 1 ? " change" : " changes");
+            builder.addAction(0, reviewLabel, tapIntent);
+        }
 
         try {
             NotificationManagerCompat.from(ctx).notify(notifId, builder.build());
