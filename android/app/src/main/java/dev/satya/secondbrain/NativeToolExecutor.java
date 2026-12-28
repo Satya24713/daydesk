@@ -332,7 +332,10 @@ final class NativeToolExecutor {
         boolean[] autoApplyHolder = new boolean[] { false };
         JSONObject autonomyPolicy = contextObj.optJSONObject("autonomy_policy");
 
-        String effectiveSystemPrompt = AndroidBridge.buildEffectiveSystemPrompt(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT, bridge.getCustomInstructions());
+        String baseSystemPrompt = AssistantPromptSupport.isLocalWebProxyMode(BuildConfig.DEBUG, useGemini, baseUrl)
+                ? AssistantPromptSupport.DEBUG_WEB_PROXY_SYSTEM_PROMPT
+                : AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT;
+        String effectiveSystemPrompt = AndroidBridge.buildEffectiveSystemPrompt(baseSystemPrompt, bridge.getCustomInstructions());
         if (useGemini) {
             return runGeminiNativeToolLoop(geminiKey, userPrompt, timezone, history, finalUserTurn, images, requestedModel, thinkingEnabled, stagedActionsHolder, autoApplyHolder, autonomyPolicy, activeListener, deadlineAt, cancelCheck, MAX_NATIVE_TOOL_ROUNDS, effectiveSystemPrompt, AndroidBridge.buildGeminiTools(), true, bridge.deadlines, bridge.activeAssistantConn);
         }

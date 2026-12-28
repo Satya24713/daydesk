@@ -9,9 +9,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { CalendarDays, Check, Minus, Plus, Trash2, X } from "lucide-react";
+import { Check, Minus, Plus, Trash2, X } from "lucide-react";
 import { api } from "@/lib/client";
-import { DateTimeSheetPicker } from "@/components/ui/native-pickers";
+import { DateTimeSheetPicker, SheetStepProvider, SheetStepRoot, SheetStepSlot } from "@/components/ui/native-pickers";
 import { MOTION_DURATION } from "@/lib/motion";
 import { haptic } from "@/lib/haptics";
 import { fromZonedInput, safeTimeZone, zonedInput } from "@/lib/dates";
@@ -527,7 +527,7 @@ export function EntryEditor({
   const [endAt, setEndAt] = useState(() => zonedInput(entry?.end_at || null, timezone));
   const [notes, setNotes] = useState(entry?.notes || "");
   const [tags, setTags] = useState(entry?.tags || "");
-  const [whenOpen, setWhenOpen] = useState(Boolean(entry || metric.type === "time_interval"));
+
   const [detailsOpen, setDetailsOpen] = useState(Boolean(entry?.notes || entry?.tags));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -669,6 +669,8 @@ export function EntryEditor({
       }}
     >
       <div ref={sheetRef} className={`ts-sheet ${closing ? "is-closing" : ""}`}>
+        <SheetStepProvider>
+        <SheetStepRoot>
         <div {...handleProps}>
           <div className="ts-handle-wrap" aria-hidden="true">
             <div className="ts-handle" />
@@ -714,37 +716,20 @@ export function EntryEditor({
           <EntryPreviewBanner preview={preview} />
 
           {metric.type !== "time_interval" && (
-            <>
-              <div className="ts-meta-row">
-                <span className="ts-meta-label">When</span>
-                <button
-                  type="button"
-                  className="ts-meta-pill tabular"
-                  aria-expanded={whenOpen}
-                  onClick={() => setWhenOpen((v) => !v)}
-                >
-                  <CalendarDays size={14} aria-hidden="true" />
-                  <span>{formatWhenPill(recordedAt, timezone)}</span>
-                </button>
-              </div>
-              {whenOpen && (
-                <div className="ts-collapsible">
-                  <div className="ts-field">
-                    <span>Date &amp; time</span>
-                    <DateTimeSheetPicker
-                      className="ts-input tabular"
-                      title="Date & time"
-                      aria-label="Date & time"
-                      timezone={timezone}
-                      clearable={false}
-                      value={recordedAt}
-                      onChange={setRecordedAt}
-                    />
-                  </div>
-                  <p className="ts-tz-note">Dates use your planning timezone ({timezone}).</p>
-                </div>
-              )}
-            </>
+            <div className="ts-meta-row">
+              <span className="ts-meta-label">When</span>
+              <DateTimeSheetPicker
+                className="ts-meta-pill tabular"
+                title="Date & time"
+                aria-label="Date & time"
+                timezone={timezone}
+                clearable={false}
+                showIcon
+                displayValue={formatWhenPill(recordedAt, timezone)}
+                value={recordedAt}
+                onChange={setRecordedAt}
+              />
+            </div>
           )}
 
           <button
@@ -823,6 +808,9 @@ export function EntryEditor({
             )}
           </button>
         </footer>
+        </SheetStepRoot>
+        <SheetStepSlot onCloseSheet={() => { if (!busy) requestClose(); }} />
+        </SheetStepProvider>
       </div>
     </div>,
     document.body,

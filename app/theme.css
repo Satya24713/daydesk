@@ -5,24 +5,27 @@
    all resolve coherently from app/tokens.css.
    ========================================================================= */
 
-/* ---------- Settings: Appearance segmented control ---------- */
+/* ---------- Settings: Appearance capsule pill segmented control ---------- */
 .st-theme-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
 }
 
 .st-theme-option {
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 62px;
-  padding: 10px 8px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
   font-size: var(--text-meta);
@@ -33,16 +36,15 @@
 }
 
 .st-theme-option:hover {
-  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 .st-theme-option.is-active {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-foreground);
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
   font-weight: 640;
-  box-shadow: inset 0 0 0 1px var(--accent-soft);
+  box-shadow: var(--shadow-sm);
 }
 
 /* ---------- Espresso & Linen shared surface & accent harmonization ---------- */
@@ -122,7 +124,7 @@
 .wm-input:focus,
 .wm-textarea:focus,
 .wm-select:focus {
-  border-color: var(--accent);
+  border-color: var(--border-strong);
 }
 
 .wm-tab-indicator,
@@ -257,8 +259,8 @@
   color: var(--text-muted);
 }
 
-.mobile-nav > button.active {
-  color: var(--accent-foreground);
+.mobile-nav > button:not(.mobile-add).active {
+  color: var(--accent);
 }
 
 /* Layered momentum / hydration band */
@@ -268,10 +270,6 @@
 }
 
 /* Cards get subtle espresso elevation instead of flat hairline soup */
-.st-cat-card,
-.st-pref-card,
-.st-gemini-card,
-.auto-card,
 .tk-row,
 .section-card,
 .kpi-tile,
@@ -279,12 +277,12 @@
   box-shadow: var(--shadow-sm);
 }
 
-/* Primary focus/border states follow warm amber accent */
+/* Subtle neutral focus states without outer focus rings */
 .st-input:focus,
 .st-textarea:focus,
 .st-select:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--border-strong);
+  box-shadow: none;
 }
 
 /* Neutralized hardcoded cool ink rules -> theme tokens */
@@ -298,18 +296,18 @@
 }
 
 .completed-surface {
+  background: transparent;
+}
+
+.completed-surface [data-swipe-row] {
   background: var(--bg-subtle);
 }
 
 .filter-clear-btn {
-  background: var(--bg-surface);
+  background: transparent;
 }
 
 /* Automations surfaces */
-.auto-card,
-.auto-empty-card,
-.auto-item-card.is-paused,
-.auto-notif-card.is-paused,
 .auto-ctx-memory,
 .auto-pill-btn-subtle,
 .auto-sheet-body {
@@ -511,40 +509,639 @@
 
 /* ---------- Walnut-Espresso Dark Mode specifics ---------- */
 :root[data-theme="dark"] [style*="--tag-hue"] {
-  --tag-bg: hsl(var(--tag-hue) 12% 16%) !important;
-  --tag-color: hsl(var(--tag-hue) 34% 76%) !important;
-  --tag-border: hsl(var(--tag-hue) 14% 25%) !important;
+  --tag-bg: hsl(var(--tag-hue) 36% 14%) !important;
+  --tag-color: hsl(var(--tag-hue) 74% 76%) !important;
+  --tag-border: hsl(var(--tag-hue) 48% 40% / 0.62) !important;
 }
 
-:root[data-theme="dark"] .task-row.tagged-task {
-  background: hsl(var(--tag-hue, 30) 11% 16%);
-  border-color: hsl(var(--tag-hue, 30) 12% 24%);
+:root[data-theme="dark"] .task-surface.task-capsule-list [data-swipe-row],
+:root[data-theme="dark"] .completed-surface [data-swipe-row],
+:root[data-theme="dark"] #upcomingView .up-day-list [data-swipe-row] {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
-:root[data-theme="dark"] .task-row.tagged-task::before {
-  background: hsl(var(--tag-hue, 30) 38% 54%);
+:root[data-theme="dark"] .task-card-head {
+  background: var(--bg-surface);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 
-:root[data-theme="dark"] .task-row.tagged-task .task-tag-label,
+:root[data-theme="dark"] .task-surface .task-row.tagged-task .task-card-head,
+:root[data-theme="dark"] .completed-surface .task-row.tagged-task .task-card-head,
+:root[data-theme="dark"] #upcomingView .up-day-list .task-row.tagged-task .task-card-head {
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tag-hue, 30) 28% 19%),
+    hsl(var(--tag-hue, 30) 24% 15%)
+  );
+  border: 0;
+  box-shadow:
+    inset 0 1px 0 hsl(var(--tag-hue, 30) 50% 70% / 0.06),
+    0 4px 14px rgba(0, 0, 0, 0.34),
+    0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="dark"] .task-head-notes {
+  border-top-color: rgba(255, 248, 240, 0.1);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task .task-head-notes {
+  border-top-color: hsl(var(--tag-hue, 30) 44% 52% / 0.22);
+}
+
+
+:root[data-theme="dark"] .task-time-pill {
+  background: hsl(var(--tag-hue, 30) 34% 34% / 0.48);
+  color: hsl(var(--tag-hue, 30) 76% 88%);
+}
+
+:root[data-theme="dark"] .task-row:not(.tagged-task) .task-time-pill {
+  background: rgba(245, 237, 227, 0.1);
+  color: var(--text-primary);
+}
+
+:root[data-theme="dark"] .task-time-pill.is-overdue {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+
+:root[data-theme="dark"] .task-surface .priority-dot.priority-high,
+:root[data-theme="dark"] .completed-surface .priority-dot.priority-high,
+:root[data-theme="dark"] #upcomingView .up-day-list .priority-dot.priority-high {
+  background: #f87171;
+  box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.22);
+}
+
+:root[data-theme="dark"] .task-surface .priority-dot.priority-normal,
+:root[data-theme="dark"] .completed-surface .priority-dot.priority-normal,
+:root[data-theme="dark"] #upcomingView .up-day-list .priority-dot.priority-normal {
+  background: #60a5fa;
+  box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.22);
+}
+
+:root[data-theme="dark"] .task-surface .priority-dot.priority-low,
+:root[data-theme="dark"] .completed-surface .priority-dot.priority-low,
+:root[data-theme="dark"] #upcomingView .up-day-list .priority-dot.priority-low {
+  background: #4ade80;
+  box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.22);
+}
+
+:root[data-theme="dark"] .task-surface .task-row.tagged-task .task-card-head:hover,
+:root[data-theme="dark"] .completed-surface .task-row.tagged-task .task-card-head:hover,
+:root[data-theme="dark"] #upcomingView .up-day-list .task-row.tagged-task .task-card-head:hover {
+  filter: brightness(1.08);
+}
+
+:root[data-theme="dark"] .task-surface .task-check,
+:root[data-theme="dark"] .completed-surface .task-check,
+:root[data-theme="dark"] #upcomingView .up-day-list .task-check {
+  border-radius: 6px;
+}
+
+:root[data-theme="dark"] .task-surface .check-target:not([aria-pressed="true"]) .task-check,
+:root[data-theme="dark"] .completed-surface .check-target:not([aria-pressed="true"]) .task-check,
+:root[data-theme="dark"] #upcomingView .up-day-list .check-target:not([aria-pressed="true"]) .task-check {
+  border-color: var(--border-strong);
+  background: rgba(245, 237, 227, 0.05);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task .check-target:not([aria-pressed="true"]) .task-check {
+  border-color: hsl(var(--tag-hue, 30) 56% 58% / 0.68);
+  background: hsl(var(--tag-hue, 30) 46% 32% / 0.26);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task .task-tag-label {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  color: hsl(var(--tag-hue, 30) 76% 75%);
+  background: hsl(var(--tag-hue, 30) 52% 52% / 0.16);
+  font-weight: 560;
+  line-height: 1.35;
+}
+
+
+
 :root[data-theme="dark"] .ss-tag-chip,
 :root[data-theme="dark"] .cm-tag-chip,
 :root[data-theme="dark"] .cm-tag-option-pill {
-  color: hsl(var(--tag-hue, 30) 30% 78%);
-  background: hsl(var(--tag-hue, 30) 14% 22%);
-  border-color: hsl(var(--tag-hue, 30) 14% 30%);
+  color: hsl(var(--tag-hue, 30) 74% 76%);
+  background: hsl(var(--tag-hue, 30) 42% 20% / 0.72);
+  border-color: hsl(var(--tag-hue, 30) 46% 40% / 0.5);
 }
 
 :root[data-theme="dark"] .task-row.tagged-task .task-title {
   color: var(--text-primary);
 }
 
-:root[data-theme="dark"] .task-row.is-overdue:not(.is-done) {
+:root[data-theme="dark"] .task-subtask-pill,
+:root[data-theme="dark"] .task-detail-chip {
+  background: rgba(255, 248, 240, 0.07);
+  border-color: rgba(255, 248, 240, 0.13);
+}
+
+:root[data-theme="dark"] .task-detail-chip.is-priority-high,
+:root[data-theme="dark"] .task-detail-chip.is-overdue {
+  color: #f6a49b;
+  background: rgba(224, 108, 96, 0.18);
   border-color: rgba(243, 166, 157, 0.34);
 }
 
-:root[data-theme="dark"] .task-row.is-done {
-  background: var(--bg-subtle);
+:root[data-theme="dark"] .task-detail-chip.is-priority-normal {
+  color: #e6c6a2;
+  background: rgba(214, 165, 114, 0.14);
+  border-color: rgba(214, 165, 114, 0.28);
 }
+
+:root[data-theme="dark"] .subtask-card {
+  background: var(--bg-surface);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28), 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task:not(.is-done) .subtask-card {
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tag-hue, 30) 25% 16.5%),
+    hsl(var(--tag-hue, 30) 22% 13.5%)
+  );
+  box-shadow:
+    inset 0 1px 0 hsl(var(--tag-hue, 30) 48% 68% / 0.05),
+    0 3px 10px rgba(0, 0, 0, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="dark"] .task-row.is-done .subtask-card {
+  background: #211b17;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="dark"] .task-expand-wrap:not(.is-open) .subtask-card:nth-child(1) {
+  background: #251e19;
+  border-bottom: 1px solid rgba(255, 248, 240, 0.07);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="dark"] .task-expand-wrap:not(.is-open) .subtask-card:nth-child(2) {
+  background: #1f1914;
+  border-bottom: 1px solid rgba(255, 248, 240, 0.05);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="dark"] .task-expand-wrap:not(.is-open) .subtask-card:nth-child(n + 3) {
+  background: #191410;
+  border-bottom: 1px solid rgba(255, 248, 240, 0.03);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task:not(.is-done) .task-expand-wrap:not(.is-open) .subtask-card:nth-child(1) {
+  background: hsl(var(--tag-hue, 30) 25% 14%);
+  border-bottom: 1px solid hsl(var(--tag-hue, 30) 40% 48% / 0.18);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task:not(.is-done) .task-expand-wrap:not(.is-open) .subtask-card:nth-child(2) {
+  background: hsl(var(--tag-hue, 30) 23% 11.5%);
+  border-bottom: 1px solid hsl(var(--tag-hue, 30) 36% 42% / 0.14);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task:not(.is-done) .task-expand-wrap:not(.is-open) .subtask-card:nth-child(n + 3) {
+  background: hsl(var(--tag-hue, 30) 21% 9.5%);
+  border-bottom: 1px solid hsl(var(--tag-hue, 30) 32% 38% / 0.1);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="dark"] .task-row.is-done .task-expand-wrap:not(.is-open) .subtask-card:nth-child(1) {
+  background: #1c1612;
+  border-bottom: 1px solid rgba(255, 248, 240, 0.05);
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .task-row.is-done .task-expand-wrap:not(.is-open) .subtask-card:nth-child(2) {
+  background: #17120e;
+  border-bottom: 1px solid rgba(255, 248, 240, 0.03);
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .subtask-item:not(.is-done) .subtask-check,
+:root[data-theme="dark"] .cm-subtask-row:not(.is-done) .subtask-check {
+  background: rgba(255, 248, 240, 0.06);
+  border-color: rgba(255, 248, 240, 0.28);
+}
+
+:root[data-theme="dark"] .task-row.tagged-task .subtask-item:not(.is-done) .subtask-check {
+  border-color: hsl(var(--tag-hue, 30) 56% 58% / 0.62);
+  background: hsl(var(--tag-hue, 30) 46% 32% / 0.22);
+}
+
+:root[data-theme="dark"] .task-surface .check-target[aria-pressed="true"] .task-check,
+:root[data-theme="dark"] .completed-surface .check-target[aria-pressed="true"] .task-check,
+:root[data-theme="dark"] .task-surface .task-row.is-done .check-target[aria-pressed="true"] .task-check,
+:root[data-theme="dark"] .completed-surface .task-row.is-done .check-target[aria-pressed="true"] .task-check,
+:root[data-theme="dark"] #upcomingView .up-day-list .check-target[aria-pressed="true"] .task-check,
+:root[data-theme="dark"] #upcomingView .up-day-list .task-row.is-done .check-target[aria-pressed="true"] .task-check,
+:root[data-theme="dark"] .subtask-item.is-done .subtask-check,
+:root[data-theme="dark"] .cm-subtask-row.is-done .subtask-check,
+:root[data-theme="dark"] .ss-task-card.is-done .ss-check-visual {
+  background: #155c43;
+  border-color: #155c43;
+  color: #d8efe5;
+}
+
+:root[data-theme="dark"] .subtask-add-trigger {
+  border-color: rgba(255, 248, 240, 0.18);
+  background: rgba(255, 248, 240, 0.03);
+  border-radius: 16px;
+}
+
+:root[data-theme="dark"] .task-row.tagged-task .subtask-add-trigger {
+  border-color: hsl(var(--tag-hue, 30) 46% 52% / 0.28);
+  background: hsl(var(--tag-hue, 30) 26% 14% / 0.72);
+  color: hsl(var(--tag-hue, 30) 64% 78%);
+}
+
+:root[data-theme="dark"] .subtask-remove:hover {
+  background: rgba(255, 248, 240, 0.08);
+}
+
+:root[data-theme="dark"] .cm-subtask-row:not(:last-child) {
+  border-bottom-color: rgba(255, 248, 240, 0.09);
+}
+
+:root[data-theme="dark"] .note-link-chip-wrap {
+  background: color-mix(in srgb, var(--accent) 16%, rgba(255, 248, 240, 0.05));
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:root[data-theme="dark"] .note-link-chip-wrap.is-youtube {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.28);
+}
+
+:root[data-theme="dark"] .note-link-chip-wrap.is-github,
+:root[data-theme="dark"] .note-link-chip-wrap.is-code {
+  background: rgba(129, 140, 248, 0.15);
+  border-color: rgba(129, 140, 248, 0.3);
+}
+
+:root[data-theme="dark"] .note-link-chip-wrap.is-docs,
+:root[data-theme="dark"] .note-link-chip-wrap.is-drive {
+  background: rgba(96, 165, 250, 0.15);
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+:root[data-theme="dark"] .note-link-chip-wrap.is-music {
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.28);
+}
+
+:root[data-theme="dark"] .note-link-chip {
+  color: #f3c4a2;
+}
+
+:root[data-theme="dark"] .note-link-chip.is-youtube {
+  color: #fca5a5;
+}
+
+:root[data-theme="dark"] .note-link-chip.is-github,
+:root[data-theme="dark"] .note-link-chip.is-code {
+  color: #c7d2fe;
+}
+
+:root[data-theme="dark"] .note-link-chip.is-docs,
+:root[data-theme="dark"] .note-link-chip.is-drive {
+  color: #93c5fd;
+}
+
+:root[data-theme="dark"] .note-link-chip.is-music {
+  color: #86efac;
+}
+
+:root[data-theme="dark"] .note-link-chip-remove:hover {
+  background: rgba(255, 248, 240, 0.1);
+}
+
+:root[data-theme="dark"] .note-link-chip-favicon-wrap {
+  background: rgba(255, 255, 255, 0.92);
+}
+
+:root[data-theme="dark"] .note-link-chip-monogram {
+  color: hsl(var(--chip-hue, 220) 75% 84%);
+  background: hsl(var(--chip-hue, 220) 42% 28%);
+}
+
+:root[data-theme="dark"] .cm-link-composer {
+  background: rgba(255, 248, 240, 0.04);
+  border-color: rgba(255, 248, 240, 0.1);
+}
+
+:root[data-theme="dark"] .cm-link-url-row,
+:root[data-theme="dark"] .cm-link-label-input {
+  background: rgba(15, 13, 12, 0.55);
+  border-color: rgba(255, 248, 240, 0.11);
+}
+
+:root[data-theme="dark"] .cm-link-paste-btn {
+  background: rgba(255, 248, 240, 0.08);
+}
+
+:root[data-theme="dark"] .cm-link-cancel-btn:hover {
+  background: rgba(255, 248, 240, 0.08);
+}
+
+:root[data-theme="dark"] .subtask-add-trigger:hover {
+  background: rgba(255, 248, 240, 0.07);
+}
+
+:root[data-theme="dark"] .task-surface .task-row.is-overdue:not(.is-done) .task-card-head,
+:root[data-theme="dark"] #upcomingView .up-day-list .task-row.is-overdue:not(.is-done) .task-card-head {
+  background: #2b1a18;
+  border: 0;
+}
+
+:root[data-theme="dark"] .task-surface .task-row.is-done .task-card-head,
+:root[data-theme="dark"] .completed-surface .task-row.is-done .task-card-head,
+:root[data-theme="dark"] #upcomingView .up-day-list .task-row.is-done .task-card-head {
+  background: var(--bg-subtle);
+  border: 0;
+  box-shadow: none;
+}
+
+/* Quiet tonal filter/sort controls in Dark Mode (unfiltered) */
+:root[data-theme="dark"] .filter-control-group:not(.is-filtered),
+:root[data-theme="dark"] .sort-btn {
+  background: rgba(255, 248, 240, 0.055);
+  border-color: rgba(255, 248, 240, 0.1);
+  box-shadow: none;
+}
+
+/* Unique tracker progress bar, glyph, and detail colors in Dark Mode */
+:root[data-theme="dark"] .detail-sheet {
+  --metric-accent: hsl(var(--tracker-hue, 28) 80% 62%);
+  --metric-accent-strong: hsl(var(--tracker-hue, 28) 84% 68%);
+  --metric-accent-soft: hsl(var(--tracker-hue, 28) 68% 58% / 0.18);
+  --metric-accent-bar-soft: hsl(var(--tracker-hue, 28) 68% 58% / 0.36);
+  --metric-accent-border: hsl(var(--tracker-hue, 28) 72% 62% / 0.34);
+  --metric-accent-glow: hsl(var(--tracker-hue, 28) 82% 62% / 0.42);
+  --metric-heatmap-l: 58%;
+}
+
+:root[data-theme="dark"] .tk-progress-track,
+:root[data-theme="dark"] .tk-streak-seg {
+  background: hsl(var(--tracker-hue, 28) 55% 60% / 0.18);
+}
+
+:root[data-theme="dark"] .tk-progress-fill,
+:root[data-theme="dark"] .tk-streak-seg.is-filled {
+  background: hsl(var(--tracker-hue, 28) 78% 60%);
+}
+
+:root[data-theme="dark"] .tk-row.is-reached .tk-progress-fill,
+:root[data-theme="dark"] .tk-row.is-reached .tk-streak-seg.is-filled {
+  background: hsl(var(--tracker-hue, 28) 84% 64%);
+  box-shadow: 0 0 8px hsl(var(--tracker-hue, 28) 82% 60% / 0.35);
+}
+
+:root[data-theme="dark"] .tk-row .tk-glyph {
+  color: hsl(var(--tracker-hue, 28) 80% 70%);
+  background: hsl(var(--tracker-hue, 28) 65% 58% / 0.16);
+}
+
+/* Today Skeleton Loader Dark Mode parity */
+:root[data-theme="dark"] .skel-bar,
+:root[data-theme="dark"] .skel-circle,
+:root[data-theme="dark"] .skel-pill,
+:root[data-theme="dark"] .today-skel-dot,
+:root[data-theme="dark"] .today-skel-subtask-pill,
+:root[data-theme="dark"] .today-skel-check {
+  background: rgba(255, 248, 240, 0.085);
+}
+
+:root[data-theme="dark"] .skel-bar::after,
+:root[data-theme="dark"] .skel-circle::after,
+:root[data-theme="dark"] .skel-pill::after,
+:root[data-theme="dark"] .today-skel-subtask-pill::after,
+:root[data-theme="dark"] .today-skel-check::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 248, 240, 0.12) 50%,
+    transparent 100%
+  );
+}
+
+:root[data-theme="dark"] .today-skel-progress {
+  background: rgba(255, 248, 240, 0.08);
+}
+
+:root[data-theme="dark"] .today-skel-progress-fill {
+  background: rgba(255, 248, 240, 0.18);
+}
+
+/* Vibrant tag-colored Category & Tag filter pills in Dark Mode */
+:root[data-theme="dark"] .filter-control-group.is-filtered,
+:root[data-theme="dark"] .up-split-pill.is-tagged {
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tag-hue, 30) 54% 26%),
+    hsl(var(--tag-hue, 30) 48% 21%)
+  );
+  border-color: hsl(var(--tag-hue, 30) 64% 52% / 0.72);
+  color: hsl(var(--tag-hue, 30) 88% 86%);
+  box-shadow: 0 2px 10px hsl(var(--tag-hue, 30) 62% 32% / 0.36);
+}
+
+:root[data-theme="dark"] .filter-control-group.is-filtered .cat-dot,
+:root[data-theme="dark"] .up-split-pill.is-tagged .cat-dot {
+  background: hsl(var(--tag-hue, 30) 86% 68%) !important;
+}
+
+:root[data-theme="dark"] .filter-control-group.is-filtered .filter-clear-btn,
+:root[data-theme="dark"] .up-split-pill.is-tagged .up-util-clear {
+  color: hsl(var(--tag-hue, 30) 84% 82%);
+  border-left-color: hsl(var(--tag-hue, 30) 64% 62% / 0.32);
+}
+
+:root[data-theme="dark"] .up-tag-pop-chip,
+:root[data-theme="dark"] .ss-quick-tag-chip.has-tag {
+  background: hsl(var(--tag-hue, 30) 44% 21% / 0.88);
+  border-color: hsl(var(--tag-hue, 30) 54% 44% / 0.52);
+  color: hsl(var(--tag-hue, 30) 82% 80%);
+}
+
+:root[data-theme="dark"] .up-tag-pop-chip.is-active,
+:root[data-theme="dark"] .ss-quick-tag-chip.has-tag.is-highlighted {
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tag-hue, 30) 54% 28%),
+    hsl(var(--tag-hue, 30) 48% 22%)
+  );
+  border-color: hsl(var(--tag-hue, 30) 68% 56% / 0.82);
+  color: hsl(var(--tag-hue, 30) 90% 88%);
+  box-shadow: 0 0 0 2px hsl(var(--tag-hue, 30) 64% 52% / 0.25);
+}
+
+:root[data-theme="dark"] .task-row.is-done .task-title {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: rgba(245, 237, 227, 0.52);
+}
+
+:root[data-theme="dark"] [data-swipe-row][data-striking="true"] .task-row.is-done .task-title {
+  text-decoration: none;
+}
+
+:root[data-theme="dark"] .ai-orb-svg {
+  --orb-bg-0: #ffffff;
+  --orb-bg-1: #f5efe8;
+  --orb-bg-2: #e6ddd2;
+  --orb-glow-0: #d98c3a;
+  --orb-glow-1: #c9a68a;
+  --orb-star-0: #2b1d17;
+  --orb-star-1: #181210;
+  --orb-star-2: #0c0908;
+  --orb-dot: #1d1614;
+}
+
+:root[data-theme="dark"] .mobile-nav > button.mobile-add {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+/* Matte Espresso & Linen shade & tint hierarchy (Light Mode) */
+:root:not([data-theme="dark"]) {
+  --popover: #ffffff;
+}
+
+:root:not([data-theme="dark"]) .capture-modal {
+  background: #f5eee3;
+  border: 1px solid #dacbb6;
+  border-bottom: 0;
+  box-shadow: 0 -10px 32px rgba(36, 27, 19, 0.16);
+}
+
+:root:not([data-theme="dark"]) .capture-modal .cm-subtasks-section,
+:root:not([data-theme="dark"]) .capture-modal .cm-link-composer {
+  background: #fbf7f0;
+  border-color: #dfd2be;
+}
+
+:root:not([data-theme="dark"]) .capture-modal .cm-when-pill,
+:root:not([data-theme="dark"]) .capture-modal .cm-tag-wrap,
+:root:not([data-theme="dark"]) .capture-modal .cm-subtask-input,
+:root:not([data-theme="dark"]) .capture-modal .cm-link-url-row,
+:root:not([data-theme="dark"]) .capture-modal .cm-link-label-input,
+:root:not([data-theme="dark"]) .capture-modal .cm-type-group,
+:root:not([data-theme="dark"]) .capture-modal .cm-prio-group,
+:root:not([data-theme="dark"]) .tk-segmented,
+:root:not([data-theme="dark"]) #upcomingView .up-segmented,
+:root:not([data-theme="dark"]) .st-brain-mode-toggle,
+:root:not([data-theme="dark"]) .st-input,
+:root:not([data-theme="dark"]) .st-textarea,
+:root:not([data-theme="dark"]) .st-select,
+:root:not([data-theme="dark"]) .st-mem-body-textarea,
+:root:not([data-theme="dark"]) .st-mem-search-input,
+:root:not([data-theme="dark"]) .st-mem-title-input {
+  background: #e7dccb;
+  border-color: #d3c4ae;
+}
+
+:root:not([data-theme="dark"]) .capture-modal .cm-type-btn.is-active,
+:root:not([data-theme="dark"]) .capture-modal .cm-prio-btn.is-active,
+:root:not([data-theme="dark"]) .tk-segmented-thumb,
+:root:not([data-theme="dark"]) #upcomingView .up-seg-thumb,
+:root:not([data-theme="dark"]) .st-brain-mode-btn.is-active {
+  background: #ffffff;
+  border-color: #d5c7b2;
+}
+
+:root:not([data-theme="dark"]) .capture-modal .cm-add-link-trigger,
+:root:not([data-theme="dark"]) .capture-modal .cm-link-paste-btn,
+:root:not([data-theme="dark"]) #upcomingView .up-controls-card .up-util-btn:not(.is-active-blue):not(.is-tagged) {
+  background: #f5eee3;
+  border-color: #d8cab5;
+}
+
+:root:not([data-theme="dark"]) .cm-tag-menu,
+:root:not([data-theme="dark"]) .up-tag-popover {
+  background: #ffffff;
+  border-color: #cfc0aa;
+  box-shadow: 0 14px 34px rgba(36, 27, 19, 0.16), 0 4px 10px rgba(36, 27, 19, 0.08);
+}
+
+/* Matte Walnut-Espresso shade & tint hierarchy (pure tonal separation, no glossy effects) */
+:root[data-theme="dark"] {
+  --popover: #31261f;
+}
+
+:root[data-theme="dark"] .capture-modal {
+  background: #1d1713;
+  border: 1px solid #3c3027;
+  border-bottom: 0;
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.58);
+}
+
+/* Distinct matte surface for grouped cards inside sheets */
+:root[data-theme="dark"] .capture-modal .cm-subtasks-section,
+:root[data-theme="dark"] .capture-modal .cm-link-composer {
+  background: #271f19;
+  border-color: #3f3228;
+}
+
+/* Deeper matte espresso shade for inputs & segmented tracks */
+:root[data-theme="dark"] .capture-modal .cm-when-pill,
+:root[data-theme="dark"] .capture-modal .cm-tag-wrap,
+:root[data-theme="dark"] .capture-modal .cm-subtask-input,
+:root[data-theme="dark"] .capture-modal .cm-link-url-row,
+:root[data-theme="dark"] .capture-modal .cm-link-label-input,
+:root[data-theme="dark"] .capture-modal .cm-type-group,
+:root[data-theme="dark"] .capture-modal .cm-prio-group,
+:root[data-theme="dark"] .tk-segmented,
+:root[data-theme="dark"] #upcomingView .up-segmented,
+:root[data-theme="dark"] .st-brain-mode-toggle,
+:root[data-theme="dark"] .st-input,
+:root[data-theme="dark"] .st-textarea,
+:root[data-theme="dark"] .st-select,
+:root[data-theme="dark"] .st-mem-body-textarea,
+:root[data-theme="dark"] .st-mem-search-input,
+:root[data-theme="dark"] .st-mem-title-input {
+  background: #15100d;
+  border-color: #3b2f26;
+}
+
+/* Lighter matte walnut tint for active pills & interactive controls */
+:root[data-theme="dark"] .capture-modal .cm-type-btn.is-active,
+:root[data-theme="dark"] .capture-modal .cm-prio-btn.is-active,
+:root[data-theme="dark"] .tk-segmented-thumb,
+:root[data-theme="dark"] #upcomingView .up-seg-thumb,
+:root[data-theme="dark"] .st-brain-mode-btn.is-active {
+  background: #332820;
+  border-color: #4f3f33;
+}
+
+:root[data-theme="dark"] .capture-modal .cm-add-link-trigger,
+:root[data-theme="dark"] .capture-modal .cm-link-paste-btn,
+:root[data-theme="dark"] #upcomingView .up-controls-card .up-util-btn:not(.is-active-blue):not(.is-tagged) {
+  background: #2b221b;
+  border-color: #47382d;
+}
+
+:root[data-theme="dark"] .tk-row {
+  background: var(--bg-surface);
+  border-color: var(--border-hairline);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34), 0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+/* Brightest matte walnut surface for floating dropdowns & popovers */
+:root[data-theme="dark"] .cm-tag-menu,
+:root[data-theme="dark"] .up-tag-popover {
+  background: #31261f;
+  border-color: #544336;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
 
 :root[data-theme="dark"] .progress-fill.complete,
 :root[data-theme="dark"] .tracker-ledger .progress-fill.is-complete {
@@ -673,6 +1270,10 @@
   background: #f5ede3;
 }
 
+:root[data-theme="dark"] .st-switch:checked::after {
+  background: #1a1410;
+}
+
 :root[data-theme="dark"] .ai-drawer {
   --chat-bg-user: #382c22;
   --chat-danger-border: rgba(243, 166, 157, 0.34);
@@ -739,11 +1340,67 @@
 :root[data-theme="dark"] .jn-reader-card,
 :root[data-theme="dark"] .rem-card,
 :root[data-theme="dark"] .rem-editor-card,
-:root[data-theme="dark"] .ss-task-card,
+:root[data-theme="dark"] .ss-task-card:not(.has-tag),
 :root[data-theme="dark"] .ss-result-row {
   background: var(--bg-surface);
   border-color: var(--border-subtle);
   color: var(--text-primary);
+}
+
+:root[data-theme="dark"] .ss-task-card.has-tag:not(.is-done) {
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tag-hue, 30) 28% 19%),
+    hsl(var(--tag-hue, 30) 24% 15%)
+  );
+  border: 0;
+  color: var(--text-primary);
+  box-shadow:
+    inset 0 1px 0 hsl(var(--tag-hue, 30) 50% 70% / 0.06),
+    0 4px 14px rgba(0, 0, 0, 0.34),
+    0 1px 3px rgba(0, 0, 0, 0.22);
+}
+
+:root[data-theme="dark"] .ss-task-card.is-done {
+  background: var(--bg-subtle);
+  border: 0;
+  box-shadow: none;
+}
+
+:root[data-theme="dark"] .ss-task-card.has-tag:not(.is-done) .ss-check-visual {
+  border-color: hsl(var(--tag-hue, 30) 56% 58% / 0.68);
+  background: hsl(var(--tag-hue, 30) 46% 32% / 0.26);
+}
+
+:root[data-theme="dark"] .ss-task-card:not(.has-tag):not(.is-done) .ss-check-visual {
+  border-color: var(--border-strong);
+  background: rgba(245, 237, 227, 0.05);
+}
+
+:root[data-theme="dark"] .ss-task-card.has-tag .ss-cat-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  color: hsl(var(--tag-hue, 30) 76% 75%);
+  background: hsl(var(--tag-hue, 30) 52% 52% / 0.16);
+  font-weight: 560;
+  line-height: 1.35;
+}
+
+:root[data-theme="dark"] .ss-task-card .ss-prio-dot.is-high {
+  background: #f87171;
+  box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.22);
+}
+
+:root[data-theme="dark"] .ss-task-card .ss-prio-dot.is-normal {
+  background: #60a5fa;
+  box-shadow: 0 0 0 4px rgba(96, 165, 250, 0.22);
+}
+
+:root[data-theme="dark"] .ss-task-card .ss-prio-dot.is-low {
+  background: #4ade80;
+  box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.22);
 }
 
 :root[data-theme="dark"] .tracker-chart-tooltip,

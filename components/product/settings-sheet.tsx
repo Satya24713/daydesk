@@ -8,8 +8,11 @@ import {
   Check,
   ChevronRight,
   Cpu,
+  Eye,
+  Globe,
   HardDriveDownload,
   Mic,
+  Pencil,
   ShieldCheck,
   Sparkles,
   UserRound,
@@ -22,6 +25,7 @@ import {
   PROFILE_MD_TEMPLATE,
 } from "@/lib/profile";
 import type { AppData, Profile } from "@/lib/types";
+import { AssistantMarkdown } from "./assistant-markdown";
 import { MemoryManager } from "./memory-manager";
 import {
   getCachedAutomations,
@@ -112,19 +116,19 @@ const SETTINGS_SECTIONS: Array<{
       {
         id: "model",
         title: "Providers & Model",
-        subtitle: "API keys, base URL, and model selection",
+        subtitle: "AI providers, default model, and reply style",
         icon: Cpu,
       },
       {
         id: "voice",
         title: "Voice Input",
-        subtitle: "Groq Whisper dictation & offline speech models",
+        subtitle: "Dictation, cloud & offline speech",
         icon: Mic,
       },
       {
         id: "autonomy",
         title: "AI Autonomy",
-        subtitle: "Choose what the assistant can auto-apply",
+        subtitle: "What the assistant can do without asking",
         icon: ShieldCheck,
       },
       {
@@ -141,19 +145,19 @@ const SETTINGS_SECTIONS: Array<{
       {
         id: "memories",
         title: "Brain",
-        subtitle: "Markdown Notes & Solutions the assistant recalls",
+        subtitle: "Saved notes and reusable guides",
         icon: BookMarked,
       },
       {
         id: "semantic",
         title: "Semantic Brain",
-        subtitle: "On-device EmbeddingGemma 2 hybrid vector search",
+        subtitle: "Smarter meaning-based search on your phone",
         icon: Brain,
       },
       {
         id: "profile",
         title: "Profile",
-        subtitle: "Name, focus, goals, and planning timezone",
+        subtitle: "Your name, timezone, and personal context",
         icon: UserRound,
       },
     ],
@@ -164,7 +168,7 @@ const SETTINGS_SECTIONS: Array<{
       {
         id: "app",
         title: "Appearance & App",
-        subtitle: "Theme (light/dark), backup & app tour",
+        subtitle: "Theme, local backup, and app tour",
         icon: HardDriveDownload,
       },
     ],
@@ -199,12 +203,19 @@ function SettingsProfileTab({
   onSubmit: (e?: React.FormEvent) => Promise<void>;
   onBuildWithAI?: () => void;
 }) {
+  const [mode, setMode] = useState<"read" | "edit">("read");
   const classification = useMemo(
     () => classifyProfileMd(editorProfileMd),
     [editorProfileMd],
   );
   const charCount = editorProfileMd.length;
   const nearLimit = charCount >= PROFILE_MD_MAX_CHARS - 150;
+  const initials = useMemo(() => {
+    const parts = (profile.name || "").trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "?";
+    if (parts.length === 1) return parts[0].slice(0, 1).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }, [profile.name]);
 
   return (
     <form
@@ -214,14 +225,52 @@ function SettingsProfileTab({
       className="st-form-stack st-tabpanel-enter"
       onSubmit={onSubmit}
     >
-      <div className="st-profile-bar">
-        <span
-          className={`st-profile-pill is-${classification.state}`}
-          aria-label={`Profile status: ${classification.pillLabel}`}
-        >
-          <span className="st-profile-pill-dot" aria-hidden="true" />
-          <span>{classification.pillLabel}</span>
-        </span>
+      <header className="st-profile-hero">
+        <div className="st-profile-hero-main">
+          <div className="st-profile-avatar" aria-hidden="true">
+            {initials}
+          </div>
+          <div className="st-profile-identity">
+            <label className="st-profile-name-wrap" htmlFor="stNameInput">
+              <input
+                id="stNameInput"
+                className="st-profile-name-input"
+                aria-label="Display name"
+                placeholder="Your name"
+                required
+                size={Math.max(6, Math.min(26, (profile.name || "Your name").length + 1))}
+                value={profile.name}
+                maxLength={100}
+                onChange={(e) => onChangeProfile({ ...profile, name: e.target.value })}
+              />
+              <Pencil size={13} className="st-profile-name-pencil" aria-hidden="true" />
+            </label>
+            <div className="st-profile-meta-row">
+              <span className="st-profile-tz-wrap">
+                <Globe size={13} className="st-profile-tz-icon" aria-hidden="true" />
+                <SheetSelect
+                  id="stTzSelect"
+                  className="st-profile-tz-trigger"
+                  title="Planning timezone"
+                  aria-label="Planning timezone"
+                  searchable={true}
+                  searchPlaceholder="Search country or city…"
+                  value={profile.timezone}
+                  onChange={(tz) => onChangeProfile({ ...profile, timezone: tz })}
+                  options={timezoneOptions}
+                />
+              </span>
+              <span className="st-stat-dot" aria-hidden="true">·</span>
+              <span
+                className={`st-profile-status-inline is-${classification.state}`}
+                aria-label={`Profile status: ${classification.pillLabel}`}
+              >
+                <span className="st-profile-pill-dot" aria-hidden="true" />
+                <span>{classification.pillLabel}</span>
+              </span>
+            </div>
+          </div>
+        </div>
         {onBuildWithAI && (
           <button
             type="button"
@@ -232,63 +281,67 @@ function SettingsProfileTab({
             <span>Build with AI</span>
           </button>
         )}
-      </div>
+      </header>
 
-      <div className="st-profile-compact-card">
-        <div className="st-field">
-          <label className="st-label" htmlFor="stNameInput">
-            Display name
-          </label>
-          <input
-            id="stNameInput"
-            className="st-input"
-            required
-            value={profile.name}
-            maxLength={100}
-            onChange={(e) => onChangeProfile({ ...profile, name: e.target.value })}
-          />
-        </div>
-
-        <div className="st-field">
-          <label className="st-label" htmlFor="stTzSelect">
-            Planning timezone
-          </label>
-          <SheetSelect
-            id="stTzSelect"
-            className="st-select"
-            title="Planning timezone"
-            aria-label="Planning timezone"
-            searchable={true}
-            searchPlaceholder="Search country or city…"
-            value={profile.timezone}
-            onChange={(tz) => onChangeProfile({ ...profile, timezone: tz })}
-            options={timezoneOptions}
-          />
-        </div>
-      </div>
-
-      <div className="st-mem-editor-card">
+      <div className="st-mem-editor-card st-profile-md-section">
         <div className="st-profile-editor-head">
-          <label className="st-profile-editor-title" htmlFor="stProfileMdInput">
-            Profile.md
-          </label>
-          <span
-            className={`st-mem-char-count tabular ${nearLimit ? "st-profile-char-count is-near-limit" : ""}`}
-          >
-            {charCount.toLocaleString()} / {PROFILE_MD_MAX_CHARS.toLocaleString()}
-          </span>
+          <div className="st-profile-editor-meta">
+            <label className="st-profile-editor-title" htmlFor="stProfileMdInput">
+              Profile.md
+            </label>
+            {mode === "edit" && (
+              <span
+                className={`st-mem-char-count tabular ${nearLimit ? "st-profile-char-count is-near-limit" : ""}`}
+              >
+                {charCount.toLocaleString()} / {PROFILE_MD_MAX_CHARS.toLocaleString()}
+              </span>
+            )}
+          </div>
+          <div className="st-brain-mode-toggle" role="tablist" aria-label="Profile view mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "read"}
+              className={`st-brain-mode-btn ${mode === "read" ? "is-active" : ""}`}
+              onClick={() => setMode("read")}
+            >
+              <Eye size={13} aria-hidden="true" /> Read
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "edit"}
+              className={`st-brain-mode-btn ${mode === "edit" ? "is-active" : ""}`}
+              onClick={() => setMode("edit")}
+            >
+              <Pencil size={13} aria-hidden="true" /> Edit
+            </button>
+          </div>
         </div>
-        <textarea
-          id="stProfileMdInput"
-          aria-label="Profile.md"
-          className="st-mem-body-textarea"
-          value={editorProfileMd}
-          maxLength={PROFILE_MD_MAX_CHARS}
-          onChange={(e) =>
-            onChangeProfile({ ...profile, profile_md: e.target.value })
-          }
-          placeholder={PROFILE_MD_TEMPLATE}
-        />
+
+        {mode === "read" ? (
+          <div className="st-profile-md-reader">
+            {editorProfileMd.trim() ? (
+              <AssistantMarkdown content={editorProfileMd} />
+            ) : (
+              <p className="st-mem-preview">
+                No profile notes yet. Switch to Edit or tap Build with AI.
+              </p>
+            )}
+          </div>
+        ) : (
+          <textarea
+            id="stProfileMdInput"
+            aria-label="Profile.md"
+            className="st-mem-body-textarea"
+            value={editorProfileMd}
+            maxLength={PROFILE_MD_MAX_CHARS}
+            onChange={(e) =>
+              onChangeProfile({ ...profile, profile_md: e.target.value })
+            }
+            placeholder={PROFILE_MD_TEMPLATE}
+          />
+        )}
       </div>
 
       {error && (
@@ -520,11 +573,13 @@ export function SettingsSheet({
                               bodyRef.current?.scrollTo({ top: 0 });
                             }}
                           >
-                            <span className="st-cat-icon" aria-hidden="true">
-                              <Icon size={18} strokeWidth={1.9} />
-                            </span>
                             <span className="st-cat-copy">
-                              <span className="st-cat-title">{item.title}</span>
+                              <span className="st-cat-heading">
+                                <span className="st-cat-icon" aria-hidden="true">
+                                  <Icon size={15} strokeWidth={2.1} />
+                                </span>
+                                <span className="st-cat-title">{item.title}</span>
+                              </span>
                               <span className="st-cat-sub">{item.subtitle}</span>
                             </span>
                             {item.id === "memories" && memoriesCount > 0 && (

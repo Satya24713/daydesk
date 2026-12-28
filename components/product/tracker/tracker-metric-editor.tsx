@@ -6,7 +6,7 @@ import { Pin, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/client";
 import { MOTION_DURATION } from "@/lib/motion";
-import { SheetSelect } from "@/components/ui/native-pickers";
+import { SheetSelect, SheetStepProvider, SheetStepRoot, SheetStepSlot } from "@/components/ui/native-pickers";
 import { useVisualViewport } from "@/lib/use-visual-viewport";
 import {
   changeMetricType,
@@ -273,6 +273,8 @@ export function MetricEditor({
           }}
         >
           <div className={`ts-sheet ${closing ? "is-closing" : ""}`}>
+            <SheetStepProvider>
+            <SheetStepRoot>
             <div className="ts-handle-wrap" aria-hidden="true">
               <div className="ts-handle" />
             </div>
@@ -477,6 +479,9 @@ export function MetricEditor({
                 {busy ? "Saving…" : metric ? "Save changes" : "Create tracker"}
               </button>
             </footer>
+            </SheetStepRoot>
+            <SheetStepSlot onCloseSheet={() => { if (!busy) requestClose(); }} />
+            </SheetStepProvider>
           </div>
         </div>,
         document.body,

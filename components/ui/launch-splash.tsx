@@ -1,12 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { readStorage, writeStorage } from "@/lib/storage";
+
+const LAUNCH_SPLASH_STORAGE_KEY = "daydesk_launch_splash_enabled";
+
+export function readLaunchSplashEnabled(): boolean {
+  return readStorage(LAUNCH_SPLASH_STORAGE_KEY) !== "false";
+}
+
+export function saveLaunchSplashEnabled(enabled: boolean): void {
+  writeStorage(LAUNCH_SPLASH_STORAGE_KEY, enabled ? "true" : "false");
+}
 
 let splashPlayed = false;
 
-function shouldSkipColdStartSplash(): boolean {
+export function shouldSkipColdStartSplash(): boolean {
   if (splashPlayed) return true;
   if (typeof window === "undefined") return true;
+  if (!readLaunchSplashEnabled()) return true;
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
     return true;
   }

@@ -3,14 +3,15 @@
 [![CI](https://github.com/Satya24713/daydesk/actions/workflows/ci.yml/badge.svg)](https://github.com/Satya24713/daydesk/actions/workflows/ci.yml)
 [![Copyright](https://img.shields.io/badge/Copyright-All%20Rights%20Reserved-red.svg)](LICENSE)
 
-Local-first Android productivity workspace and AI companion. Tasks, recurring reminders, journal entries, habit & metric trackers, a linked Markdown Brain with optional on-device semantic search, voice dictation, scheduled briefings, and an on-device SQLite v17 database — all running without a hosted backend, accounts, or cloud sync.
+Local-first Android productivity workspace and AI companion. Tasks with subtasks, recurring reminders, journal entries, habit & metric trackers, a linked Markdown Brain with optional on-device semantic search, voice dictation, scheduled briefings, and an on-device SQLite v19 database — all running without a hosted backend, accounts, or cloud sync.
 
 ## Feature Overview
 
 ### Tasks, Reminders & Calendar
 - **Today & Upcoming views**: Grouped overdue triage, priority indicators, deterministic tag colors, jump-to-top scrolling, animated segmented tabs, and a month calendar grid (`UpcomingCalendar`) for browsing scheduled and historical tasks by local date.
 - **Dedicated Reminders**: First-class `reminders` table (with FTS triggers and custom sections like `Birthdays`, `Bills`, `Health`, `General`) separate from Tasks, supporting `once`, `daily`, `weekly`, `monthly`, and `yearly` repeats plus lead-time alerts via `AlarmManager` (`RemindersPanel`).
-- **Swipe gestures & unified editor**: Swipeable task rows with quick complete/edit/undo wiring, timezone-aware scheduling (`zonedInput` / `fromZonedInput`), and batch mutation undo.
+- **Subtasks & smart note links**: Expandable task cards with checklist subtasks (`tasks.subtasks_json`, max 30 per task, auto-migrated from Markdown `- [ ]` note checklists in SQLite v19), swipe-to-strike completion for both tasks and subtasks, auto-complete/reopen syncing, AI `subtasks` / `add_subtasks` support, and auto-detected URL/Markdown link chips (`lib/note-links.ts`, `NoteLinkChip`) with favicons, monograms, and tracking-parameter stripping.
+- **Swipe gestures & unified editor**: Swipe-to-strike task and subtask rows (`useStrikeSwipe`), long-press task editing, timezone-aware scheduling (`zonedInput` / `fromZonedInput`), inline Step-2 bottom-sheet pickers (`SheetStepProvider` / `SheetStepSlot` with Escape & Android back navigation), and batch mutation undo.
 - **Task ↔ Tracker linking**: Link tasks directly to trackers via SQLite (`task_tracker_links` with cascading deletes and full backup parity).
 - **Native reminders**: Exact `AlarmManager` due notifications with `Mark Done` actions and `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / timezone-change rescheduling.
 
@@ -21,7 +22,7 @@ Local-first Android productivity workspace and AI companion. Tasks, recurring re
 
 ### Trackers & Insights
 - **Flexible metric types**: Numeric, `yes_no`, and `time_interval` trackers across `daily`, `weekly`, and `monthly` frequencies with exact rational unit conversions (`UnitCatalog` / `tracker-config`).
-- **Visualizations**: Recharts area/bar/scatter charts (supporting negative values), calendar heatmaps, streak tracking, period selectors, and derived ratios.
+- **Visualizations**: Recharts area/bar/scatter charts (supporting negative values) with unique deterministic per-tracker HSL hues (`computeTrackerHueMap`), calendar heatmaps, streak tracking, period selectors, month-grouped collapsible entry lists, and derived ratios.
 - **Rituals & offline insights**: Time-aware Morning/Evening ritual pill, Quick Habits strip, and local cross-metric insights (`proactive-insights.ts`).
 
 ### Multi-Provider AI Assistant
@@ -52,8 +53,8 @@ Local-first Android productivity workspace and AI companion. Tasks, recurring re
 ### Automations, Appearance & Settings
 - **Scheduled AI Automations**: Background recurring briefings/prompts scheduled via `AlarmManager` + `AutomationJobService` (persistent across reboots and timezone changes) with retry backoff, stacked notification preference cards, and paused states. Automations can run a headless native tool loop (up to 3 rounds), attach an optional workflow skill (`skill_slug`), and opt into `allow_proposals` to stage reviewable plans in chat with a **Review change(s)** notification action (never auto-applied).
 - **Espresso & Linen + Dark Mode**: Complete visual redesign with **Light**, **Dark** (warm Walnut-Espresso), and **System** appearance modes (`app/theme.css`, `lib/theme.ts`), synced to native Android status/navigation bars (`setSystemTheme`) and refreshed home screen widget layouts.
-- **Grouped Settings**: Organized into `Providers & Model`, `Voice Input`, `AI Autonomy`, `Automations & Alerts`, `Brain`, `Semantic Brain`, `Profile` (with `SheetSelect` timezone picker), and `Appearance & App` (theme, backup & app tour) subpages with Android predictive back support.
-- **Mobile Polish**: Concentric notched bottom navigation bar, physics-driven bottom sheets (`useSheetDrag`), swipe-to-dismiss toasts, native O-Haptics (`VIBRATE`), bundled `Instrument Serif` & `Inter` fonts (`public/fonts/`), and launch splash.
+- **Grouped Settings**: Organized into `Providers & Model`, `Voice Input`, `AI Autonomy`, `Automations & Alerts`, `Brain`, `Semantic Brain`, `Profile` (Read/Edit hero view with `SheetSelect` timezone picker), and `Appearance & App` (theme, opening animation & haptics toggles, backup & app tour) subpages with Android predictive back support.
+- **Mobile Polish**: Concentric notched bottom navigation bar with animated icons (`NavTabIcon`), cold-start `TodaySkeleton`, physics-driven bottom sheets (`useSheetDrag`), swipe-to-dismiss toasts, native O-Haptics (`VIBRATE`), bundled `Instrument Serif` & `Inter` fonts (`public/fonts/`), display-cutout insets, high refresh-rate preference, and launch splash.
 
 ### Home Screen Widgets
 3 native Android widgets with two-way SQLite sync and cold-start deep links:
@@ -63,7 +64,7 @@ Local-first Android productivity workspace and AI companion. Tasks, recurring re
 
 ## Local-First Storage, Privacy & Security
 
-- **On-device SQLite v17** (`second_brain.db`): Stores `users` (including `profile_md`), `tasks`, `reminders`, `journal`, `messages` (with `status`, `attachments_json`, `tool_trace_json`, `auto_applied`, `undo_json`), `metrics`, `metric_entries`, `memories` (with `pinned` and `area`), `vector_chunks`, `automations` (including `allow_proposals` and `skill_slug`), `task_tracker_links`, and `search_fts` (FTS5 with FTS4 fallback).
+- **On-device SQLite v19** (`second_brain.db`): Stores `users` (including `profile_md`), `tasks` (including `subtasks_json`), `reminders`, `journal`, `messages` (with `status`, `attachments_json`, `tool_trace_json`, `auto_applied`, `undo_json`), `metrics`, `metric_entries`, `memories` (with `pinned` and `area`), `vector_chunks`, `automations` (including `allow_proposals` and `skill_slug`), `task_tracker_links`, and `search_fts` (FTS5 with FTS4 fallback).
 - **No cloud backend or auto-backup**: `android:allowBackup="false"` and no external server or login. User-initiated `.zip` backup and restore export/import the full workspace including `Profile.md`, Brain pages, reminders, and `task_tracker_links`.
 - **Keystore-encrypted API keys**: User-supplied API keys (Gemini, OpenAI-compatible, and Groq voice) are encrypted on-device with **Android Keystore AES-256-GCM** (`KeystoreHelper.java`). Keys are never written to WebView `localStorage`, returned to JS, or committed to git.
 - **On-demand model downloads**: Semantic Brain (`EmbeddingGemma 2`) and offline `sherpa-onnx` speech models download only when explicitly requested by the user and run locally on-device.
@@ -72,7 +73,7 @@ Local-first Android productivity workspace and AI companion. Tasks, recurring re
 ## Tech Stack
 
 - **Web SPA**: React 19, TypeScript 5.9, Vite 8, Tailwind CSS 4, Radix UI, Recharts 3, React Markdown + remark-gfm, Zod 4, Sonner, Lucide React, `node --test`
-- **Android Shell**: Pure Java WebView (`minSdk 28`, `targetSdk 36`, `compileSdk 36`, `arm64-v8a`), SQLite v17, AndroidX AppCompat/Activity/Core/WebKit, LiteRT-LM (`litertlm-android`), `lib-sherpa-onnx`, `commons-compress`, JUnit 4 + `org.json` unit tests & Android instrumentation tests
+- **Android Shell**: Pure Java WebView (`minSdk 28`, `targetSdk 36`, `compileSdk 36`, `arm64-v8a`), SQLite v19, AndroidX AppCompat/Activity/Core/WebKit, LiteRT-LM (`litertlm-android`), `lib-sherpa-onnx`, `commons-compress`, JUnit 4 + `org.json` unit tests & Android instrumentation tests
 
 ## Architecture & Project Layout
 
@@ -87,14 +88,14 @@ components/
     chat/               # Extracted composer, proposal card/rows, receipts, thinking, user message, voice bar
     tracker/            # Extracted charts, detail sheet, metric editor, metric row
   ui/                   # Reusable primitives (native pickers, swipeable rows, dialog, splash, AI/voice orbs)
-lib/                    # Domain logic, theme, brain-links, Zod schemas, storage, dates, tracking, backup ZIP, streaming, search, haptics
+lib/                    # Domain logic, theme, brain-links, note-links, Zod schemas, storage, dates, tracking, backup ZIP, streaming, search, haptics
 public/                 # Bundled local fonts (Instrument Serif, Inter) and static icons
 android/app/src/
   main/assets/skills/   # Bundled AI workflow Markdown skills (weekly-review, habit-audit, overdue-triage)
   main/java/dev/satya/secondbrain/
     AndroidBridge.java          # WebView JS bridge facade & core orchestration
     BridgeRouteDispatcher.java  # API route dispatching (incl. brain, reminders, undo)
-    DatabaseHelper.java         # SQLite v17 schema, migrations & CRUD
+    DatabaseHelper.java         # SQLite v19 schema, migrations & CRUD
     AutonomyPolicy.java         # Per-category AI autonomy settings & safety gates
     BrainEngine.java            # Wiki-links, backlinks, Brain Lint & Solution auto-recall
     BrainIndexer.java           # Incremental SHA-256 vector indexing

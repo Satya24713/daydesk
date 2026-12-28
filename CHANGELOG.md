@@ -5,6 +5,32 @@ All notable changes to Daydesk are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-12-29
+
+**Subtasks (SQLite v18–v19), smart note-link chips, swipe-to-strike tasks & subtasks, inline sheet pickers, per-tracker colors, Settings & motion polish, and prompt/reliability fixes.**
+
+### Added
+- **Subtasks (SQLite v18–v19)**: Added `tasks.subtasks_json` (max 30 per task, auto-migrated from Markdown `- [ ]` note checklists), expandable task cards with subtask checklists, swipe-to-strike completion for both tasks and subtasks, auto-complete/reopen syncing, editor subtask management, and AI `subtasks` / `add_subtasks` validation and context support.
+- **Smart note-link chips (`lib/note-links.ts`, `NoteLinkChip`)**: Auto-detects URLs and Markdown links in task notes with site-aware labels, favicons, monograms, tracking-parameter stripping, and an inline link composer in `TaskEditor`.
+- **UI & Tracker polish**: Animated bottom-nav icons (`NavTabIcon`), cold-start `TodaySkeleton`, deterministic unique per-tracker HSL hues (`computeTrackerHueMap`), month-grouped collapsible tracker entries, and Motion & Haptics toggles in Settings → Appearance & App.
+- **Inline Step-2 sheet pickers**: Added `SheetStepProvider` / `SheetStepRoot` / `SheetStepSlot` with calendar month-slide transitions inside Task, Entry, Metric editors and Tracker Detail.
+- **Tests**: Added `tests/note-links.test.mjs` and subtask/prompt-contract assertions in `ChatPipelineRegressionTest` and `tests/assistant-contract.test.mjs`.
+
+### Changed
+- **Shared AI prompt action-schema module**: Extracted `AssistantPromptSupport.buildActionSchemasBlock`, `CORE_ACTION_TYPES`, and `ALL_ACTION_TYPES` so `STATIC_SYSTEM_PROMPT`, `NATIVE_TOOLS_SYSTEM_PROMPT`, and `DEBUG_WEB_PROXY_SYSTEM_PROMPT` share a single source of truth.
+- **Strike-swipe hook consolidation**: Extracted shared `useStrikeSwipe` hook in `components/ui/swipeable-task-row.tsx` for both task and subtask rows.
+- **Visual & Settings refresh**: Refined Espresso & Linen light/dark styling across `app/*.css`, Profile Read/Edit hero view, grouped Settings cards, progressive disclosure in Voice, Semantic Brain, and Autonomy tabs, Memory card action menu, compact Upcoming controls, and Search cards.
+- **Android shell**: Switched `MainActivity` to explicit window insets with `navBarScrimView`, display-cutout handling, and high refresh-rate preference.
+- **Auto-apply sync**: Synced auto-applied `linkedTrackers`, undo snapshots, and workspace refresh after native auto-apply responses.
+
+### Fixed
+- **Note-link `URIError` crash**: Guarded `decodeURIComponent` with `safeDecodeURIComponent` for malformed `%`-encoded Wikipedia/PDF URLs and slugs.
+- **Inline picker Escape & Back navigation**: Added `closeActiveSheetStep()` and capture-phase Escape handling so backing out of inline Step-2 pickers returns to Step 1 instead of closing the parent sheet.
+- **Subtask toggle race condition**: Switched non-completing `updateSubtasks` patches to functional state updates with per-task revision guards so late failures don't roll back newer toggles.
+- **Invalid timezone crash in Tracker Detail**: Used `safeTimeZone(timezone)` in `groupEntriesByMonth`.
+- **Subtask limits & boolean coercion**: Enforced the 30-subtask cap in `TaskEditor` and added `DatabaseHelper.parseSubtaskDone` to accept string booleans (`"true"`, `"1"`, `"yes"`).
+- **Android test & ESLint config**: Updated `ChatPipelineRegressionTest` for SQLite v19 and ignored local tool directories (`.agent/`, `.agents/`, `.serena/`, `.skylos/`, `.fallow/`, `.impeccable/`) in `eslint.config.mjs`.
+
 ## [3.0.0] - 2026-12-26
 
 **Espresso & Linen light/dark redesign, on-device Semantic Brain (EmbeddingGemma 2), Brain Notes & Solutions with wiki-links, Groq + offline sherpa-onnx voice pipeline, dedicated Reminders, granular AI Autonomy with Undo (SQLite v15–v17), and Android 9+ / arm64-v8a baseline.**

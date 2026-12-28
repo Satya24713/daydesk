@@ -1,12 +1,17 @@
 import { createReplyStreamParser, readSSE } from "./assistant-stream.ts";
 import { safeAssistantResult, safeWorkspaceData } from "./assistant-contract.ts";
-import type { Action } from "./types";
+import type { Action, Message } from "./types";
 
 type AssistantResult = {
   id: string;
   userId?: string;
   reply: string;
   thinking?: string;
+  applied?: boolean;
+  auto_applied?: boolean;
+  can_undo?: boolean;
+  tool_trace?: Message["tool_trace"];
+  linkedTrackers?: { taskId: string; metricId: string }[];
   actions?: Action[];
   proposal?: Action[];
   proposal_error?: string;

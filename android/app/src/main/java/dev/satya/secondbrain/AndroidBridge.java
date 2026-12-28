@@ -992,6 +992,10 @@ public class AndroidBridge {
                     finalized.put("autoApplied", true);
                     finalized.put("can_undo", applyResult.optBoolean("canUndo", false));
                     finalized.put("appliedCount", applyResult.optInt("count", actions.length()));
+                    JSONArray linkedTrackers = applyResult.optJSONArray("linkedTrackers");
+                    if (linkedTrackers != null && linkedTrackers.length() > 0) {
+                        finalized.put("linkedTrackers", linkedTrackers);
+                    }
                 } catch (Exception applyErr) {
                     android.util.Log.w("DaydeskAI", "Auto-apply failed; leaving proposal for manual review: " + applyErr.getMessage());
                 }
@@ -1131,7 +1135,15 @@ public class AndroidBridge {
             int expectedAssistantGen) throws Exception {
         String modelHint = normalizeRequestedModel(requestedModel);
         if ("auto".equalsIgnoreCase(modelHint)) modelHint = CANDIDATE_MODELS[0];
-        String effectiveSystem = buildEffectiveSystemPrompt(NATIVE_TOOLS_SYSTEM_PROMPT, getCustomInstructions());
+        String geminiKey = getGeminiKey();
+        String openAiKey = getAiKey();
+        boolean hasGemini = geminiKey != null && !geminiKey.isEmpty();
+        boolean hasOpenAi = openAiKey != null && !openAiKey.isEmpty();
+        boolean useGemini = ModelCatalog.shouldUseGemini(modelHint, hasGemini, hasOpenAi);
+        String baseSystemPrompt = AssistantPromptSupport.isLocalWebProxyMode(BuildConfig.DEBUG, useGemini, getAiBaseUrl())
+                ? AssistantPromptSupport.DEBUG_WEB_PROXY_SYSTEM_PROMPT
+                : NATIVE_TOOLS_SYSTEM_PROMPT;
+        String effectiveSystem = buildEffectiveSystemPrompt(baseSystemPrompt, getCustomInstructions());
         JSONObject slim = compactPromptContextForNativeTools(contextObj);
         String profileBlock = AssistantPromptSupport.buildUserProfileContextBlock(slim);
         String activeMemory = slim.optString("active_memory", "");
@@ -1898,7 +1910,7 @@ public class AndroidBridge {
             .put("responseMimeType", "application/json");
     }
 
-    private static final String STATIC_SYSTEM_PROMPT =
+    static final String STATIC_SYSTEM_PROMPT =
         "You are Daydesk — a calm, sharp, practical personal planning companion embedded inside the user's private workspace (Today, Upcoming, Trackers, Journal, and Markdown Memories).\n\n" +
         "## VOICE & AGENCY\n" +
         "- Use short, natural sentences; use concise bullets when listing 3+ items. Ask at most ONE focused question per turn, and only when needed to unblock action.\n" +
@@ -1916,15 +1928,11 @@ public class AndroidBridge {
         "- Answer /t using current_local_datetime. Ask only for genuinely ambiguous dates.\n\n" +
         "## OUTPUT CONTRACT\n" +
         "Return ONLY valid JSON with keys in this order: {\"reply\": string, \"actions\": Action[], \"recall\": string[]}. Maximum 12 flat action objects (never nest fields inside task, data, parameters, arguments, or function wrappers). If no changes are needed, actions is []. recall defaults to [].\n" +
-        "Available action types: task, task_update, task_delete, journal, journal_update, journal_delete, profile, metric, metric_update, metric_delete, metric_entry, metric_entry_update, metric_entry_delete, memory, memory_update, memory_delete.\n" +
+        "Available action types: " + AssistantPromptSupport.CORE_ACTION_TYPES + ".\n" +
         "- For every *_update or *_delete, copy id verbatim from <workspace_context>. Never invent IDs. Include ONLY changed fields on updates — omitting a field preserves its existing value. Highlight destructive *_delete actions clearly in reply.\n\n" +
         "## ACTION SCHEMAS\n" +
-        "- TASKS (task / task_update): title, notes, tag, kind ('task'|'event'), priority ('normal'|'high'|'low'), due_at (local timestamp or null), metric_id (optional existing tracker id from tracker_summaries when task relates to a tracker like Study, DSA, Workout, Sleep, Water, Reading; omit if none). task_update also supports done (boolean) and metric_id (tracker id or '' to unlink). Check task_buckets first to avoid duplicates.\n" +
-        "- JOURNAL (journal / journal_update): body (preserve raw user writing verbatim), summary (concise reflection; on journal_update omitting summary preserves the existing summary, pass '' only to clear it).\n" +
-        "- PROFILE (profile): Update structured fields (name, timezone) or Profile.md (max 2,000 chars, strictly separate from Memories) using mode:'patch' (old_text, new_text exact swap), mode:'append_section' (section heading like 'Current Focus & Goals', content bullet), or mode:'replace' (full profile_md, used at the end of a Build with AI profile interview). Routing rule: identity/routine/goals/preferences -> Profile.md; project notes/syllabi/specs/logs -> Memories (*.md); daily reflections/events -> Journal.\n" +
-        "- TRACKERS (metric / metric_update): title, metric_type ('quantity'|'duration'|'count'|'score'|'event'|'yes_no'|'time_interval'), unit, goal (positive number or null), frequency ('daily'|'weekly'|'monthly'), aggregation ('sum'|'average'|'count'|'latest'|'max'|'streak'|'percentage'), category, tags, notes, icon (optional Lucide kebab-case ID e.g. 'droplets','scale','dumbbell','book-open','brain','code-2','calculator','moon','smile','sprout','coffee','flame','footprints','target', or single emoji, max 32 chars), pinned (boolean). Use tracker_summaries (today_value, week_value, today_goal_met, week_goal_met, week_elapsed_target, entry_count_total, last_entry_local) instead of guessing sums. Sensible defaults: Water=quantity/ml/sum/droplets/pinned:true, Weight=quantity/kg/latest/scale, Study=duration/min/sum/brain, Questions=count/problems/sum/calculator, Sleep=time_interval/hours/sum/moon/pinned:true, Mood=score/pts/average/smile, Habits=yes_no/percentage/sprout.\n" +
-        "- METRIC ENTRIES (metric_entry / metric_entry_update): metric_id (or metric_ref: zero-based index of an earlier metric creation in the same plan), value (finite number; optional for time_interval when end_at is provided because duration is derived automatically), recorded_at (local timestamp), end_at (optional local timestamp; required for time_interval and must be after recorded_at), notes, tags. yes_no uses 1 or 0; count/event uses nonnegative whole numbers; duration >= 0.\n" +
-        "- MEMORIES (memory / memory_update): filename (ends .md), title, summary (max 500), content (Markdown, max 20,000), pinned (optional boolean; pinned memories and active_memory.md are always injected in <active_memory_context>). On memory_update, optional mode is 'replace' (default), 'append' (appends content), or 'patch' (replaces unique old_string with new_string). Prefer mode='patch' or 'append' for targeted edits after reading the memory.\n\n" +
+        AssistantPromptSupport.buildActionSchemasBlock(false) + "\n" +
+        "- Defaults: Check task_buckets first to avoid duplicate tasks. Use tracker_summaries instead of guessing sums (Water=quantity/ml/sum/droplets/pinned:true, Weight=quantity/kg/latest/scale, Study=duration/min/sum/brain, Questions=count/problems/sum/calculator, Sleep=time_interval/hours/sum/moon/pinned:true, Mood=score/pts/average/smile, Habits=yes_no/percentage/sprout).\n\n" +
         "## MEMORY RECALL\n" +
         "- memoryCatalog lists metadata only; recalled_memories contains full file contents.\n" +
         "- When you need memory content before answering or editing, return ONLY {\"reply\":\"\",\"actions\":[],\"recall\":[\"exact-memory-id\"]} (max 10 IDs from memoryCatalog, never already-recalled IDs). Never combine recall with reply or actions.\n" +
@@ -1978,16 +1986,9 @@ public class AndroidBridge {
         "- PARALLELISM & ROUND BUDGET (max 5 rounds): Batch independent read calls in parallel in Round 1. Finish reads in 1-2 rounds so at least 2 rounds remain for propose_workspace_changes and any validation retry. If a tool returns truncated:true, narrow date_from/date_to or note the cap in your reply.\n" +
         "- READ-BEFORE-WRITE BARRIER: Never call propose_workspace_changes in the same round as read tools whose IDs or content you need. Required pre-reads: memory_read before memory_update (unless full replace); reminders_query before reminder_update/delete; tracker_history before metric_entry_update/delete; workspace_search(scope:'journal') before journal_update/delete; automations_list before automation/automation_update/automation_delete. Stage ALL mutations in ONE propose_workspace_changes call (1-12 flat actions; a second call overwrites the first).\n\n" +
         "## NATIVE TOOLS & ACTION SCHEMAS\n" +
-        "- Available action types for propose_workspace_changes(actions, require_approval): task, task_update, task_delete, reminder, reminder_update, reminder_delete, journal, journal_update, journal_delete, profile, metric, metric_update, metric_delete, metric_entry, metric_entry_update, metric_entry_delete, memory, memory_update, memory_delete, automation, automation_update, automation_delete.\n" +
+        "- Available action types for propose_workspace_changes(actions, require_approval): " + AssistantPromptSupport.ALL_ACTION_TYPES + ".\n" +
         "- For every *_update or *_delete, copy exact id verbatim from <workspace_context> or tool results. Include ONLY changed fields on updates. Highlight destructive *_delete actions clearly in your reply.\n" +
-        "- TASKS (task/task_update): title, notes, tag, kind ('task'|'event'), priority ('normal'|'high'|'low'), due_at (local timestamp or null), metric_id (optional tracker id), done (boolean on task_update).\n" +
-        "- REMINDERS (reminder/reminder_update/reminder_delete): section (e.g. 'Birthdays', 'Bills', or custom), title, notes, next_trigger_at (local timestamp YYYY-MM-DDTHH:mm), repeat_rule ('once'|'daily'|'weekly'|'monthly'|'yearly'), lead_time_mins (integer >= 0, default 0), enabled (boolean).\n" +
-        "- JOURNAL (journal/journal_update): body (preserve raw user writing verbatim), summary.\n" +
-        "- PROFILE (profile): Update structured fields (name, timezone) or Profile.md (max 2,000 chars, strictly separate from Brain) using mode:'patch' (old_text, new_text exact swap), mode:'append_section' (section heading like 'Current Focus & Goals', content bullet), or mode:'replace' (full profile_md, used at the end of a Build with AI profile interview).\n" +
-        "- TRACKERS (metric/metric_update): title, metric_type ('quantity'|'duration'|'count'|'score'|'event'|'yes_no'|'time_interval'), unit, goal, frequency ('daily'|'weekly'|'monthly'), aggregation ('sum'|'average'|'count'|'latest'|'max'|'streak'|'percentage'), category, tags (comma-separated string, e.g. 'sleep, health'), notes, icon, pinned (boolean). Use metric_type:'time_interval' with a time unit ('hours', 'minutes', or 'seconds') for start-to-end windows like sleep or focus sessions; use 'duration' only for manual numeric lengths.\n" +
-        "- METRIC ENTRIES (metric_entry/metric_entry_update): metric_id (or metric_ref: 0-based index of an earlier 'metric' action in the SAME propose_workspace_changes call — never combine metric_id and metric_ref), value (omit for time_interval when end_at is provided so duration auto-calculates), recorded_at (for time_interval, this is the interval START time — NOT the current clock time), end_at (interval END time, strictly after recorded_at; use the next calendar date for overnight intervals), notes, tags (comma-separated string).\n" +
-        "- BRAIN (memory/memory_update/memory_delete): filename (ends .md), title, area ('note' for general knowledge/reference or 'solution' for reusable fixes/lessons/recipes), summary (max 500), content (Markdown, max 20,000), pinned (optional boolean; pinned pages and active_memory.md are always injected in <active_memory_context>). Cross-link related Brain pages using [[Page Title]] wikilinks. On memory_update, optional mode is 'replace' (default; forces approval), 'append' (appends content), or 'patch' (replaces unique old_string with new_string — note: profile uses old_text/new_text, memory_update uses old_string/new_string). Prefer 'patch' or 'append' when updating an existing Brain page; if unsure between merging and replacing (or if consolidation_hints warns of a similar page), set require_approval:true and explain.\n" +
-        "- AUTOMATIONS (automation/automation_update): name, enabled (boolean), time_hhmm (24-hour HH:MM), days (array of 'mon'..'sun'), prompt, include_tasks (boolean), include_trackers (boolean), include_journal (boolean), memory_ids (array of memory IDs), allow_proposals (boolean), skill_slug (optional workflow slug).\n" +
+        AssistantPromptSupport.buildActionSchemasBlock(true) + "\n" +
         "- PARTIAL BATCHES: When updating a subset of similarly tagged/titled tasks (e.g. completing engineering tasks while leaving a design task open), briefly mention the skipped sibling item(s) and why you left them open.\n" +
         "- LIVE SELF-TESTS: When the user asks you to test tool navigation or check capabilities, actually run 2–3 safe read-only tools (e.g. tasks_query, tracker_history, brain_lint) and report the live results instead of only describing routing rules.\n" +
         "- SELF-CORRECTION: If any tool returns ok:false, read error, expected_format, and example carefully, fix the arguments, and retry before replying. NEVER repeat an identical failing tool call without changing its arguments or approach.";

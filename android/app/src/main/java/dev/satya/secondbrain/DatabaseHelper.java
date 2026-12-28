@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
 
 public class DatabaseHelper extends SQLiteOpenHelper {
     private static final String DATABASE_NAME = "second_brain.db";
-    static final int DATABASE_VERSION = 17;
+    static final int DATABASE_VERSION = 19;
     static final int PROFILE_MD_MAX_CHARS = 2000;
     static final int PROFILE_MINIMAL_THRESHOLD = 120;
     static final String PROFILE_MD_TEMPLATE =
@@ -127,6 +127,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 "due_at TEXT, " +
                 "done INTEGER NOT NULL DEFAULT 0, " +
                 "completed_at TEXT, " +
+                "subtasks_json TEXT NOT NULL DEFAULT '[]', " +
                 "created_at TEXT NOT NULL, " +
                 "updated_at TEXT NOT NULL)");
 
@@ -175,6 +176,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         upgradeToV15(db);
         upgradeToV16(db);
         upgradeToV17(db);
+        upgradeToV18(db);
 
         ContentValues userValues = new ContentValues();
         userValues.put("id", DEFAULT_USER_ID);
@@ -247,6 +249,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         }
         if (oldVersion < 17) {
             upgradeToV17(db);
+        }
+        if (oldVersion < 18) {
+            upgradeToV18(db);
+        }
+        if (oldVersion < 19) {
+            upgradeToV19(db);
         }
     }
 
@@ -516,6 +524,153 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } catch (Exception ignored) {
             // Column already exists on fresh tables created with v17 schema.
         }
+    }
+
+    private void upgradeToV18(SQLiteDatabase db) {
+        try {
+            db.execSQL("ALTER TABLE tasks ADD COLUMN subtasks_json TEXT NOT NULL DEFAULT '[]'");
+        } catch (Exception ignored) {
+            // Column already exists on fresh tables created with v18 schema.
+        }
+    }
+
+    private static final Pattern CHECKLIST_LINE_PATTERN =
+            Pattern.compile("^\\s*[-*]\\s*\\[([ xX])\\]\\s+(.+?)\\s*$");
+    private static final Pattern SUBTASKS_HEADING_PATTERN =
+            Pattern.compile("^\\s*(?:#+\\s*)?subtasks\\s*:?\\s*$", Pattern.CASE_INSENSITIVE);
+
+    static final class ExtractedNoteSubtasks {
+        final String cleanedNotes;
+        final JSONArray subtasks;
+
+        ExtractedNoteSubtasks(String cleanedNotes, JSONArray subtasks) {
+            this.cleanedNotes = cleanedNotes;
+            this.subtasks = subtasks;
+        }
+    }
+
+    static ExtractedNoteSubtasks extractChecklistSubtasksFromNotes(String rawNotes) {
+        if (rawNotes == null || rawNotes.trim().isEmpty()) {
+            return new ExtractedNoteSubtasks(rawNotes == null ? "" : rawNotes, new JSONArray());
+        }
+        String[] lines = rawNotes.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
+        JSONArray extracted = new JSONArray();
+        List<String> kept = new ArrayList<>();
+        for (String line : lines) {
+            Matcher m = CHECKLIST_LINE_PATTERN.matcher(line);
+            if (m.matches() && extracted.length() < MAX_SUBTASKS_PER_TASK) {
+                boolean done = !" ".equals(m.group(1));
+                String title = m.group(2).trim();
+                if (!title.isEmpty()) {
+                    if (title.length() > MAX_SUBTASK_TITLE_LEN) {
+                        title = title.substring(0, MAX_SUBTASK_TITLE_LEN).trim();
+                    }
+                    try {
+                        extracted.put(new JSONObject()
+                                .put("id", UUID.randomUUID().toString())
+                                .put("title", title)
+                                .put("done", done));
+                    } catch (Exception ignored) { }
+                }
+                continue;
+            }
+            kept.add(line);
+        }
+        if (extracted.length() == 0) {
+            return new ExtractedNoteSubtasks(rawNotes, extracted);
+        }
+        List<String> trimmed = new ArrayList<>();
+        for (String line : kept) {
+            if (SUBTASKS_HEADING_PATTERN.matcher(line).matches()) continue;
+            trimmed.add(line);
+        }
+        StringBuilder cleaned = new StringBuilder();
+        for (String line : trimmed) {
+            if (cleaned.length() > 0) cleaned.append('\n');
+            cleaned.append(line);
+        }
+        return new ExtractedNoteSubtasks(cleaned.toString().trim(), extracted);
+    }
+
+    private void upgradeToV19(SQLiteDatabase db) {
+        try (Cursor c = db.rawQuery(
+                "SELECT id, notes, COALESCE(subtasks_json, '[]') FROM tasks WHERE notes LIKE '%[ ]%' OR notes LIKE '%[x]%' OR notes LIKE '%[X]%'",
+                null)) {
+            while (c.moveToNext()) {
+                String id = c.getString(0);
+                String notes = c.isNull(1) ? "" : c.getString(1);
+                String existingSub = c.isNull(2) ? "[]" : c.getString(2);
+                if (parseSubtasksArray(existingSub).length() > 0) continue;
+                ExtractedNoteSubtasks parsed = extractChecklistSubtasksFromNotes(notes);
+                if (parsed.subtasks.length() == 0) continue;
+                ContentValues cv = new ContentValues();
+                cv.put("notes", parsed.cleanedNotes);
+                cv.put("subtasks_json", parsed.subtasks.toString());
+                db.update("tasks", cv, "id = ?", new String[]{id});
+            }
+        } catch (Exception ignored) {
+            // Preserve existing task rows if migration query fails.
+        }
+    }
+
+    static final int MAX_SUBTASKS_PER_TASK = 30;
+    static final int MAX_SUBTASK_TITLE_LEN = 200;
+
+    static JSONArray parseSubtasksArray(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return new JSONArray();
+        try {
+            return sanitizeSubtasks(new JSONArray(raw));
+        } catch (Exception ignored) {
+            return new JSONArray();
+        }
+    }
+
+    static boolean parseSubtaskDone(Object rawDone) {
+        if (rawDone instanceof Boolean) return (Boolean) rawDone;
+        if (rawDone instanceof Number) return ((Number) rawDone).intValue() != 0;
+        if (rawDone instanceof String) {
+            String s = ((String) rawDone).trim().toLowerCase(Locale.US);
+            return "true".equals(s) || "1".equals(s) || "yes".equals(s);
+        }
+        return false;
+    }
+
+    static JSONArray sanitizeSubtasks(JSONArray raw) {
+        JSONArray out = new JSONArray();
+        if (raw == null) return out;
+        int limit = Math.min(raw.length(), MAX_SUBTASKS_PER_TASK);
+        Set<String> seenIds = new HashSet<>();
+        for (int i = 0; i < limit; i++) {
+            Object entry = raw.opt(i);
+            String id = "";
+            String title = "";
+            boolean done = false;
+            if (entry instanceof String) {
+                title = ((String) entry).trim();
+            } else if (entry instanceof JSONObject) {
+                JSONObject obj = (JSONObject) entry;
+                id = obj.isNull("id") ? "" : obj.optString("id", "").trim();
+                title = obj.isNull("title") ? "" : obj.optString("title", "").trim();
+                done = parseSubtaskDone(obj.opt("done"));
+            } else {
+                continue;
+            }
+            if (title.isEmpty()) continue;
+            if (title.length() > MAX_SUBTASK_TITLE_LEN) {
+                title = title.substring(0, MAX_SUBTASK_TITLE_LEN).trim();
+            }
+            if (id.isEmpty() || id.length() > 64 || !seenIds.add(id)) {
+                id = UUID.randomUUID().toString();
+                seenIds.add(id);
+            }
+            try {
+                out.put(new JSONObject()
+                        .put("id", id)
+                        .put("title", title)
+                        .put("done", done));
+            } catch (Exception ignored) { }
+        }
+        return out;
     }
 
     static String sanitizeToolTraceJson(String raw) {
@@ -1156,6 +1311,10 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         t.put("completed_at", taskCursor.isNull(8) ? JSONObject.NULL : taskCursor.getString(8));
         t.put("created_at", taskCursor.getString(9));
         t.put("updated_at", taskCursor.getString(10));
+        JSONArray subtasks = taskCursor.getColumnCount() > 11 && !taskCursor.isNull(11)
+                ? parseSubtasksArray(taskCursor.getString(11))
+                : new JSONArray();
+        t.put("subtasks", subtasks);
         return t;
     }
 
@@ -1250,8 +1409,8 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     private JSONArray readWorkspaceTasks(SQLiteDatabase db, boolean windowed, String taskCutoff) throws Exception {
         JSONArray tasks = new JSONArray();
         String taskSql = windowed
-                ? "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? AND (done = 0 OR COALESCE(completed_at, updated_at, created_at) >= ?) ORDER BY created_at DESC"
-                : "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE user_id = ? ORDER BY created_at DESC";
+                ? "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at, COALESCE(subtasks_json, '[]') FROM tasks WHERE user_id = ? AND (done = 0 OR COALESCE(completed_at, updated_at, created_at) >= ?) ORDER BY created_at DESC"
+                : "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at, COALESCE(subtasks_json, '[]') FROM tasks WHERE user_id = ? ORDER BY created_at DESC";
         String[] taskArgs = windowed
                 ? new String[]{DEFAULT_USER_ID, taskCutoff}
                 : new String[]{DEFAULT_USER_ID};
@@ -1363,7 +1522,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         JSONArray tasks = new JSONArray();
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor c = db.rawQuery(
-                "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at " +
+                "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at, COALESCE(subtasks_json, '[]') " +
                         "FROM tasks WHERE user_id = ? AND done = 1 AND COALESCE(completed_at, updated_at, created_at) < ? " +
                         "ORDER BY COALESCE(completed_at, updated_at, created_at) DESC LIMIT ?",
                 new String[]{DEFAULT_USER_ID, cutoff, String.valueOf(safeLimit)})) {
@@ -2071,6 +2230,13 @@ public class DatabaseHelper extends SQLiteOpenHelper {
                 cv.putNull("due_at");
             }
             cv.put("done", 0);
+            if (json.has("subtasks") && !json.isNull("subtasks")) {
+                JSONArray rawSub = json.optJSONArray("subtasks");
+                if (rawSub == null) throw new Exception("subtasks must be a list.");
+                cv.put("subtasks_json", sanitizeSubtasks(rawSub).toString());
+            } else {
+                cv.put("subtasks_json", "[]");
+            }
             cv.put("created_at", now);
             cv.put("updated_at", now);
             db.insertOrThrow("tasks", null, cv);
@@ -2097,6 +2263,7 @@ public class DatabaseHelper extends SQLiteOpenHelper {
             if (patch.has("priority")) cv.put("priority", choice(patch.getString("priority"), "normal|high|low", "priority"));
             applyTaskDueAt(cv, patch);
             applyTaskDoneStatus(cv, patch, now);
+            applyTaskSubtasks(db, id, cv, patch);
             db.update("tasks", cv, "id = ? AND user_id = ?", new String[]{id, DEFAULT_USER_ID});
             db.setTransactionSuccessful();
             return new JSONObject().put("ok", true);
@@ -2130,6 +2297,34 @@ public class DatabaseHelper extends SQLiteOpenHelper {
         } else {
             String rawCompletedAt = patch.getString("completed_at").trim();
             cv.put("completed_at", rawCompletedAt.isEmpty() ? now : validTimestamp(rawCompletedAt));
+        }
+    }
+
+    private void applyTaskSubtasks(SQLiteDatabase db, String taskId, ContentValues cv, JSONObject patch) throws Exception {
+        if (patch.has("subtasks")) {
+            if (patch.isNull("subtasks")) {
+                cv.put("subtasks_json", "[]");
+                return;
+            }
+            JSONArray rawSub = patch.optJSONArray("subtasks");
+            if (rawSub == null) throw new Exception("subtasks must be a list.");
+            cv.put("subtasks_json", sanitizeSubtasks(rawSub).toString());
+            return;
+        }
+        if (patch.has("add_subtasks") && !patch.isNull("add_subtasks")) {
+            JSONArray toAdd = patch.optJSONArray("add_subtasks");
+            if (toAdd == null) throw new Exception("add_subtasks must be a list.");
+            String existingRaw = "[]";
+            try (Cursor c = db.rawQuery(
+                    "SELECT COALESCE(subtasks_json, '[]') FROM tasks WHERE id = ? AND user_id = ?",
+                    new String[]{taskId, DEFAULT_USER_ID})) {
+                if (c.moveToFirst() && !c.isNull(0)) existingRaw = c.getString(0);
+            }
+            JSONArray merged = parseSubtasksArray(existingRaw);
+            for (int i = 0; i < toAdd.length() && merged.length() < MAX_SUBTASKS_PER_TASK; i++) {
+                merged.put(toAdd.opt(i));
+            }
+            cv.put("subtasks_json", sanitizeSubtasks(merged).toString());
         }
     }
 
@@ -2558,10 +2753,12 @@ public class DatabaseHelper extends SQLiteOpenHelper {
     public JSONObject getTaskById(String taskId) {
         if (taskId == null || taskId.trim().isEmpty()) return null;
         try {
-            JSONArray rows = queryObjects(
-                    "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at FROM tasks WHERE id = ? AND user_id = ?",
-                    new String[]{taskId, DEFAULT_USER_ID});
-            return rows.length() > 0 ? rows.getJSONObject(0) : null;
+            SQLiteDatabase db = getReadableDatabase();
+            try (Cursor c = db.rawQuery(
+                    "SELECT id, title, notes, tag, kind, priority, due_at, done, completed_at, created_at, updated_at, COALESCE(subtasks_json, '[]') FROM tasks WHERE id = ? AND user_id = ?",
+                    new String[]{taskId, DEFAULT_USER_ID})) {
+                return c.moveToFirst() ? readTaskRow(c) : null;
+            }
         } catch (Exception ignored) {
             return null;
         }

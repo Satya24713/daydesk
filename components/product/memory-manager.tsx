@@ -8,6 +8,7 @@ import {
   FileText,
   Lightbulb,
   Link2,
+  MoreVertical,
   Pencil,
   Pin,
   Plus,
@@ -71,6 +72,7 @@ export function MemoryManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [health, setHealth] = useState<BrainHealthReport | null>(null);
   const [healthOpen, setHealthOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -106,6 +108,23 @@ export function MemoryManager({
   useEffect(() => {
     onEditingChange?.(editing === undefined ? "none" : editing === null ? "new" : "edit");
   }, [editing, onEditingChange]);
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest(".st-mem-menu-wrap")) setOpenMenuId(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenuId(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenuId]);
 
   useEffect(() => {
     if (!closeEditorRef) return;
@@ -466,9 +485,8 @@ export function MemoryManager({
       ) : (
         <div>
           <p className="st-mem-helper">
-            Structured Markdown knowledge your assistant can recall. Separate general{" "}
-            <strong>Notes</strong> from reusable <strong>Solutions</strong>, and pin key pages to
-            always stay in context.
+            Notes and reusable <strong>Solutions</strong> the assistant remembers for you. Pin key
+            pages to keep them always in context.
           </p>
 
           <div className="st-mem-actions">
@@ -702,72 +720,95 @@ export function MemoryManager({
             <div className="st-mem-list">
               {visibleMemories.map((memory) => {
                 const isSolution = memory.area === "solution";
+                const menuOpen = openMenuId === memory.id;
                 return (
-                  <article key={memory.id} className="st-mem-card">
+                  <article
+                    key={memory.id}
+                    className={`st-mem-card ${menuOpen ? "is-menu-open" : ""}`}
+                  >
                     <div className="st-mem-main">
                       <button
                         type="button"
                         className="st-mem-open"
                         disabled={busy}
-                        onClick={() => void openMemory(memory, "read")}
+                        onClick={() => {
+                          setOpenMenuId(null);
+                          void openMemory(memory, "read");
+                        }}
                       >
-                        <span
-                          className={`st-mem-icon ${isSolution ? "is-solution" : ""}`}
-                          aria-hidden="true"
-                        >
-                          {isSolution ? <Lightbulb size={16} /> : <FileText size={16} />}
-                        </span>
-                        <span className="st-mem-text">
-                          <span className="st-mem-title-line">
-                            <span className="st-mem-title">{memory.title}</span>
-                            <span
-                              className={`st-brain-area-badge ${isSolution ? "is-solution" : ""}`}
-                            >
-                              {isSolution ? "Solution" : "Note"}
-                            </span>
-                            {memory.pinned && (
-                              <span className="st-brain-area-badge is-pinned">Pinned</span>
+                        <span className="st-mem-title-line">
+                          <span
+                            className={`st-mem-icon ${isSolution ? "is-solution" : ""}`}
+                            aria-hidden="true"
+                          >
+                            {isSolution ? (
+                              <Lightbulb size={15} strokeWidth={2.1} />
+                            ) : (
+                              <FileText size={15} strokeWidth={2.1} />
                             )}
                           </span>
-                          <span className="st-mem-file">{memory.filename}</span>
-                          {memory.summary && (
-                            <span className="st-mem-preview">{memory.summary}</span>
+                          <span className="st-mem-title">{memory.title}</span>
+                          {memory.pinned && (
+                            <Pin
+                              size={12}
+                              className="st-mem-pin-indicator"
+                              aria-label="Pinned"
+                            />
                           )}
                         </span>
                       </button>
-                      <div className="st-mem-row-actions">
-                        <button
-                          type="button"
-                          className={`st-icon-action ${memory.pinned ? "is-pinned" : ""}`}
-                          title={memory.pinned ? "Unpin page" : "Pin to context"}
-                          aria-label={
-                            memory.pinned ? `Unpin ${memory.title}` : `Pin ${memory.title}`
-                          }
-                          disabled={busy}
-                          onClick={() => void togglePin(memory)}
-                        >
-                          <Pin size={15} />
-                        </button>
+                      <div className="st-mem-menu-wrap">
                         <button
                           type="button"
                           className="st-icon-action"
-                          title="Export markdown"
-                          aria-label={`Export ${memory.filename}`}
+                          aria-label={`More actions for ${memory.title}`}
+                          aria-haspopup="menu"
+                          aria-expanded={menuOpen}
                           disabled={busy}
-                          onClick={() => void download(memory)}
+                          onClick={() => setOpenMenuId(menuOpen ? null : memory.id)}
                         >
-                          <Upload size={15} />
+                          <MoreVertical size={16} aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          className="st-icon-action delete"
-                          title="Delete page"
-                          aria-label={`Delete ${memory.filename}`}
-                          disabled={busy}
-                          onClick={() => setDeleting(memory.id)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
+                        {menuOpen && (
+                          <div className="st-mem-menu" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="st-mem-menu-item"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void togglePin(memory);
+                              }}
+                            >
+                              <Pin size={14} aria-hidden="true" />
+                              <span>{memory.pinned ? "Unpin" : "Pin to context"}</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="st-mem-menu-item"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                void download(memory);
+                              }}
+                            >
+                              <Upload size={14} aria-hidden="true" />
+                              <span>Export .md</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="st-mem-menu-item is-danger"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setDeleting(memory.id);
+                              }}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                              <span>Delete</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                     {deleting === memory.id && (

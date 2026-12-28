@@ -98,9 +98,23 @@ function TaskProposalMeta({
     `${newDue}${isDel && taskTag ? ` · ${taskTag}` : ""}`
   );
 
+  const subCount = Array.isArray(action.subtasks) ? action.subtasks.length : 0;
+  const addSubCount = Array.isArray(action.add_subtasks) ? action.add_subtasks.length : 0;
+
   return (
     <span className="row-meta tabular">
       {primaryMeta}
+      {addSubCount > 0 ? (
+        <>
+          {" · "}
+          +{addSubCount} {addSubCount === 1 ? "subtask" : "subtasks"}
+        </>
+      ) : subCount > 0 ? (
+        <>
+          {" · "}
+          {subCount} {subCount === 1 ? "subtask" : "subtasks"}
+        </>
+      ) : null}
       {linkedMetric ? (
         <>
           {" · "}

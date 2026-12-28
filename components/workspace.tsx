@@ -53,8 +53,10 @@ import { AiOrbLogo } from "./ui/ai-orb-logo";
 import { PanelErrorBoundary } from "./product/workspace-error-boundary";
 import { MOTION_DURATION } from "@/lib/motion";
 import {
+  buildActionSnapshots,
   clearSnapshotStore,
   loadSnapshotStore,
+  saveSnapshotStore,
   type AppliedActionSnapshot,
 } from "@/lib/action-snapshots";
 import {
@@ -76,8 +78,11 @@ import { useVoiceSession } from "@/lib/use-voice-session";
 import { useNativeEvents } from "@/lib/use-native-events";
 import { prefetchAutomationsAndNotifications } from "@/lib/automations-cache";
 import type { SearchScope } from "@/lib/search-index";
-import { LaunchSplash } from "./ui/launch-splash";
+import { LaunchSplash, shouldSkipColdStartSplash } from "./ui/launch-splash";
+import { TodaySkeleton } from "./ui/today-skeleton";
 import { WORKSPACE_NAV } from "./views/view-types";
+import { NavTabIcon } from "@/components/ui/nav-tab-icon";
+import { closeActiveSheetStep } from "@/components/ui/native-pickers";
 import { WorkspaceSidebar } from "./views/workspace-sidebar";
 import { UpcomingView } from "./views/upcoming-view";
 import { JournalView } from "./views/journal-view";
@@ -94,6 +99,7 @@ import {
   mergeAssistantTurnIntoData,
   mergeCreatedJournalEntry,
   resolveAttachedMemoriesForSend,
+  syncAppliedLinkedTrackers,
   workspaceShellClass,
 } from "./workspace/workspace-utils";
 import { useWorkspaceAttachments } from "./workspace/use-workspace-attachments";
@@ -157,6 +163,7 @@ export default function Workspace() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchInitialScope, setSearchInitialScope] = useState<SearchScope>("all");
   const [splashSkipped, setSplashSkipped] = useState(false);
+  const [splashHandlesInitialLoad] = useState(() => !shouldSkipColdStartSplash());
   const [editing, setEditing] = useState<Task | null | undefined>(undefined);
   const [settings, setSettings] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<
@@ -670,6 +677,7 @@ export default function Workspace() {
     saved,
     handleJournalUpdated,
     handleJournalDeleted,
+    updateSubtasks,
     toggle,
     snoozeToTomorrow,
     triageOverdueToToday,
@@ -688,8 +696,11 @@ export default function Workspace() {
     setLogMetric,
   });
 
+  const [navAnimTick, setNavAnimTick] = useState(0);
+
   const changeView = useCallback((v: View) => {
     haptic("light");
+    setNavAnimTick((n) => n + 1);
     setView(v);
     setCalendarDate("");
     setTag("");
@@ -846,6 +857,9 @@ export default function Workspace() {
     window.__daydeskHandleBack = () => {
       if (voice.voiceSurface) {
         voice.stopVoice();
+        return true;
+      }
+      if (closeActiveSheetStep()) {
         return true;
       }
       if (editing !== undefined) {
@@ -1139,11 +1153,38 @@ export default function Workspace() {
       if (actions.length) {
         setLiveProposalIds((prev) => new Set(prev).add(result.id));
       }
+      const didAutoApply = Boolean(result.applied || result.auto_applied);
+      const autoAppliedSnapshots =
+        didAutoApply && actions.length
+          ? buildActionSnapshots(actions, dataRef.current, tz, today, actions)
+          : [];
       beginWorkspaceLoad();
       setData((current) =>
         mergeAssistantTurnIntoData(current, optimisticUser, optimisticReply, result, finalThinking, actions),
       );
       setPendingChat([]);
+      if (didAutoApply) {
+        if (autoAppliedSnapshots.length) {
+          setAppliedSnapshots((prev) => {
+            const next = { ...prev, [result.id]: autoAppliedSnapshots };
+            saveSnapshotStore(next);
+            return next;
+          });
+        }
+        if (
+          actions.some(
+            (a) =>
+              a.type === "profile" &&
+              (a.mode === "replace" || (!a.mode && a.profile_md !== undefined)),
+          )
+        ) {
+          profileInterviewModeRef.current = false;
+        }
+        await syncAppliedLinkedTrackers(result.linkedTrackers);
+        aiBusyRef.current = false;
+        await load();
+        haptic("success");
+      }
     } catch (e) {
       if (!isCurrent()) return;
       setPendingChat([]);
@@ -1307,17 +1348,8 @@ export default function Workspace() {
       />
 
       {loading ? (
-        <main id="main-content" className="app-shell">
-          <div
-            className="loading-state"
-            role="status"
-            aria-label="Loading your workspace"
-          >
-            <div />
-            <div />
-            <div />
-            <p>Finding your headspace…</p>
-          </div>
+        <main id="main-content" className="app-shell app-shell--today" aria-busy="true">
+          {(!splashHandlesInitialLoad || splashSkipped) && <TodaySkeleton />}
         </main>
       ) : error ? (
         <main id="main-content" className="app-shell">
@@ -1343,6 +1375,8 @@ export default function Workspace() {
               recovery={recovery}
               tasks={tasks}
               reminders={data?.reminders || []}
+              metrics={metrics}
+              onUpdateSubtasks={updateSubtasks}
               upcomingVisibleTasks={upcomingVisibleTasks}
               upcomingGroups={upcomingGroups}
               horizon={horizon}
@@ -1466,6 +1500,8 @@ export default function Workspace() {
                 overdueCount={overdueCount}
                 progress={progress}
                 pinnedMetrics={pinnedMetrics}
+                metrics={metrics}
+                onUpdateSubtasks={updateSubtasks}
                 ritualMode={ritualMode}
                 ritualDismissed={ritualDismissed}
                 triagingOverdue={triagingOverdue}
@@ -1707,18 +1743,18 @@ export default function Workspace() {
           <div className="mobile-nav-wing" />
           <div className="mobile-nav-notch">
             <svg
-              width="116"
+              width="104"
               height="48"
-              viewBox="0 0 116 48"
+              viewBox="0 0 104 48"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
             >
               <path
-                d="M0 0.5H15A10 10 0 0 1 25 10.62A33 33 0 0 0 91 10.62A10 10 0 0 1 101 0.5H116V48H0V0.5Z"
+                d="M0 0.5H8.48A12 12 0 0 1 20.35 10.73A32 32 0 0 0 83.65 10.73A12 12 0 0 1 95.52 0.5H104V48H0V0.5Z"
                 fill="var(--bg-surface)"
               />
               <path
-                d="M0 0.5H15A10 10 0 0 1 25 10.62A33 33 0 0 0 91 10.62A10 10 0 0 1 101 0.5H116"
+                d="M0 0.5H8.48A12 12 0 0 1 20.35 10.73A32 32 0 0 0 83.65 10.73A12 12 0 0 1 95.52 0.5H104"
                 stroke="var(--border-subtle)"
                 strokeWidth="1"
               />
@@ -1735,7 +1771,7 @@ export default function Workspace() {
             className={view === n.id ? "active" : ""}
             onClick={() => changeView(n.id)}
           >
-            <n.icon size={20} />
+            <NavTabIcon id={n.id} active={view === n.id} animKey={navAnimTick} size={20} />
             <span>{n.label}</span>
           </button>
         ))}
@@ -1755,7 +1791,7 @@ export default function Workspace() {
             setAiOpen(true);
           }}
         >
-          <AiOrbLogo size={54} />
+          <AiOrbLogo size={56} />
         </button>
         {WORKSPACE_NAV.slice(2).map((n) => (
           <button
@@ -1765,7 +1801,7 @@ export default function Workspace() {
             className={view === n.id ? "active" : ""}
             onClick={() => changeView(n.id)}
           >
-            <n.icon size={20} />
+            <NavTabIcon id={n.id} active={view === n.id} animKey={navAnimTick} size={20} />
             <span>{n.label}</span>
           </button>
         ))}

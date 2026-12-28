@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Check,
+  ChevronDown,
   Download,
   Eye,
   EyeOff,
@@ -30,20 +31,24 @@ const MODE_OPTIONS: Array<{
 }> = [
   {
     value: "auto",
-    label: "Auto (Groq online + offline fallback)",
-    description: "Uses fast Groq Whisper when online and switches to your offline model when offline.",
+    label: "Auto",
+    description: "Uses fast cloud speech when online, and switches to your on-device model offline.",
   },
   {
     value: "online",
-    label: "Online only (Groq Whisper)",
-    description: "Always uses Groq whisper-large-v3-turbo for highest speed and accuracy.",
+    label: "Online",
+    description: "Uses cloud speech for the fastest, most accurate Hindi, Hinglish, and English dictation.",
   },
   {
     value: "offline",
-    label: "Offline only (On-device)",
-    description: "Runs 100% locally via sherpa-onnx. No internet or API key required.",
+    label: "Offline",
+    description: "Transcribes privately on your phone — no internet or API key required.",
   },
 ];
+
+function cleanModelName(name: string): string {
+  return name.replace(/\s*\(int8\)\s*/gi, " ").replace(/\s+/g, " ").trim();
+}
 
 export function SettingsVoiceTab() {
   const native = hasNativeBridge();
@@ -52,6 +57,7 @@ export function SettingsVoiceTab() {
   const [busy, setBusy] = useState("");
   const [groqInput, setGroqInput] = useState("");
   const [showGroqKey, setShowGroqKey] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(false);
   const [confirmDeleteModelId, setConfirmDeleteModelId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -95,9 +101,9 @@ export function SettingsVoiceTab() {
       const next = await saveVoiceSettingsApi({ groqApiKey: trimmed });
       setStatus(next);
       setGroqInput("");
-      setNotice("Groq API key saved securely.");
+      setNotice("Speech key saved.");
     } catch (err) {
-      setError((err as Error).message || "Could not save Groq API key.");
+      setError((err as Error).message || "Could not save speech key.");
     } finally {
       setBusy("");
     }
@@ -110,9 +116,9 @@ export function SettingsVoiceTab() {
     try {
       const next = await disconnectGroqVoiceApi();
       setStatus(next);
-      setNotice("Groq API key removed.");
+      setNotice("Speech key removed.");
     } catch (err) {
-      setError((err as Error).message || "Could not remove Groq API key.");
+      setError((err as Error).message || "Could not remove speech key.");
     } finally {
       setBusy("");
     }
@@ -190,309 +196,350 @@ export function SettingsVoiceTab() {
   if (!native) {
     return (
       <div role="tabpanel" className="st-pref-stack st-tabpanel-enter">
-        <div className="st-gemini-card">
-          <div className="st-gemini-identity">
-            <span className="st-gemini-icon" aria-hidden="true">
-              <Mic size={17} />
+        <section className="st-pref-card">
+          <div className="st-pref-head">
+            <span className="st-pref-heading">
+              <span className="st-pref-icon" aria-hidden="true">
+                <Mic size={15} strokeWidth={2.1} />
+              </span>
+              <h3 className="st-pref-title">Voice Input</h3>
             </span>
-            <div>
-              <h3 className="st-gemini-title">Voice Input (Android)</h3>
-              <p className="st-gemini-sub">
-                Groq Whisper + offline sherpa-onnx voice dictation is available in the Daydesk Android app.
-              </p>
-            </div>
+            <p className="st-pref-sub">
+              Voice dictation is available in the Daydesk Android app.
+            </p>
           </div>
-        </div>
+        </section>
       </div>
     );
   }
 
+  const currentMode = status?.mode ?? "auto";
+  const activeModeMeta = MODE_OPTIONS.find((opt) => opt.value === currentMode) ?? MODE_OPTIONS[0];
+  const offlineModels = status?.offlineModels ?? [];
+  const selectedOfflineModel = offlineModels.find((m) => m.selected && m.downloaded);
+  const downloadedCount = offlineModels.filter((m) => m.downloaded).length;
+  const isAnyDownloading = Boolean(status?.downloadingModelId);
+  const showOfflineCatalog =
+    modelsOpen || isAnyDownloading || (currentMode === "offline" && downloadedCount === 0);
+  const showCloudSection = currentMode !== "offline";
+  const showVadToggle = status?.vadSupported !== false;
+
   return (
     <div role="tabpanel" className="st-pref-stack st-tabpanel-enter">
-      {/* 1. Groq Whisper Online API Card */}
-      <div className="st-gemini-card">
-        <div className="st-gemini-identity">
-          <span className="st-gemini-icon" aria-hidden="true">
-            <KeyRound size={17} />
+      {/* 1. Primary intent: how voice should work */}
+      <section className="st-pref-card">
+        <div className="st-pref-head">
+          <span className="st-pref-heading">
+            <span className="st-pref-icon" aria-hidden="true">
+              <Mic size={15} strokeWidth={2.1} />
+            </span>
+            <h3 className="st-pref-title">Dictation mode</h3>
           </span>
-          <div>
-            <h3 className="st-gemini-title">Groq Whisper (Online Dictation)</h3>
-            <p className="st-gemini-sub">
-              Ultra-fast whisper-large-v3-turbo for Hindi, Hinglish &amp; English. Stored encrypted in Android Keystore.
-            </p>
-          </div>
+          <p className="st-pref-sub">{activeModeMeta.description}</p>
         </div>
 
-        {status?.groqConfigured ? (
-          <div className="st-autonomy-quick-actions" style={{ marginTop: 12, justifyContent: "space-between", alignItems: "center" }}>
-            <span className="st-cat-badge" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
-              <Check size={13} aria-hidden="true" />
-              Connected
-            </span>
-            <button
-              type="button"
-              className="st-btn st-btn-sm st-btn-secondary"
-              disabled={busy !== ""}
-              onClick={() => void disconnectGroq()}
-            >
-              Remove key
-            </button>
-          </div>
-        ) : (
-          <form onSubmit={(e) => void saveGroqKey(e)} className="st-inline-key-form">
-            <div className="st-input-toggle-wrap" style={{ flex: 1, minWidth: 0 }}>
-              <input
-                type={showGroqKey ? "text" : "password"}
-                className="st-input st-input-mono"
-                placeholder="gsk_..."
-                value={groqInput}
-                onChange={(e) => setGroqInput(e.target.value)}
-                aria-label="Groq API key"
-                autoComplete="off"
-                spellCheck={false}
-              />
+        <div className="st-theme-grid" role="radiogroup" aria-label="Voice dictation mode">
+          {MODE_OPTIONS.map((opt) => {
+            const active = currentMode === opt.value;
+            return (
               <button
+                key={opt.value}
                 type="button"
-                className="st-eye-btn"
-                aria-label={showGroqKey ? "Hide Groq API key" : "Show Groq API key"}
-                onClick={() => setShowGroqKey((v) => !v)}
+                role="radio"
+                aria-checked={active}
+                className={`st-theme-option ${active ? "is-active" : ""}`}
+                disabled={loading || busy !== ""}
+                onClick={() => void updatePatch({ mode: opt.value })}
               >
-                {showGroqKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                <span>{opt.label}</span>
               </button>
-            </div>
-            <button
-              type="submit"
-              className="st-btn st-btn-sm st-btn-primary"
-              disabled={busy !== "" || !groqInput.trim()}
-            >
-              {busy === "groq" ? "Saving…" : "Save"}
-            </button>
-          </form>
-        )}
-      </div>
+            );
+          })}
+        </div>
+      </section>
 
       {error && (
-        <p role="alert" className="st-feedback error">
+        <p role="alert" className="st-feedback error" style={{ padding: "8px 2px" }}>
           {error}
         </p>
       )}
       {status?.error && !error && (
-        <p role="alert" className="st-feedback error">
+        <p role="alert" className="st-feedback error" style={{ padding: "8px 2px" }}>
           {status.error}
         </p>
       )}
       {notice && (
-        <p role="status" className="st-feedback">
+        <p role="status" className="st-feedback" style={{ padding: "8px 2px" }}>
           {notice}
         </p>
       )}
 
-      {/* 2. Mode & Smart Features */}
-      <div className="st-cat-card" role="radiogroup" aria-label="Voice dictation mode">
-        {MODE_OPTIONS.map((opt) => {
-          const active = (status?.mode ?? "auto") === opt.value;
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              role="radio"
-              aria-checked={active}
-              className={`st-autonomy-row st-mode-option ${active ? "is-active" : ""}`}
-              disabled={loading || busy !== ""}
-              onClick={() => void updatePatch({ mode: opt.value })}
-            >
-              <span className="st-autonomy-copy">
-                <span className="st-cat-title">{opt.label}</span>
-                <span className="st-cat-sub">{opt.description}</span>
+      {/* 2. Cloud dictation key — surfaced only when online/auto is active */}
+      {showCloudSection && (
+        <section className="st-pref-card">
+          <div className="st-pref-head">
+            <span className="st-pref-heading">
+              <span className="st-pref-icon" aria-hidden="true">
+                <KeyRound size={15} strokeWidth={2.1} />
               </span>
-              <span className={`st-status-pill ${active ? "connected" : "disconnected"}`}>
-                {active && <Check size={12} strokeWidth={2.6} aria-hidden="true" />}
-                <span>{active ? "Active" : "Select"}</span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="st-cat-card">
-        <label className="st-autonomy-row">
-          <span className="st-autonomy-copy">
-            <span className="st-cat-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <Sparkles size={14} aria-hidden="true" />
-              <span>Wispr-style AI Text Cleanup</span>
+              <h3 className="st-pref-title">Cloud dictation (Groq)</h3>
             </span>
-            <span className="st-cat-sub">
-              Removes filler words (&ldquo;umm&rdquo;, &ldquo;matlab&rdquo;) and fixes punctuation using your same Groq API key (llama-3.1-8b-instant).
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="st-switch"
-            checked={status?.aiCleanup ?? true}
-            disabled={loading || busy !== ""}
-            aria-label="Wispr-style AI Text Cleanup"
-            onChange={() => void updatePatch({ aiCleanup: !(status?.aiCleanup ?? true) })}
-          />
-        </label>
-
-        <label className="st-autonomy-row">
-          <span className="st-autonomy-copy">
-            <span className="st-cat-title">Smart Silence Trimmer (Silero VAD)</span>
-            <span className="st-cat-sub">
-              {status?.vadSupported === false
-                ? "Built-in RMS silence trimmer active (Silero VAD wrapper is not bundled in lib-sherpa-onnx 8.6.10)."
-                : status?.vadDownloaded
-                  ? "Silero VAD ready — trims dead silence before transcription."
-                  : "Uses lightweight RMS trimmer until an offline model downloads Silero VAD (~0.6 MB)."}
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            className="st-switch"
-            checked={status?.vadSupported === false ? false : (status?.vadEnabled ?? true)}
-            disabled={loading || busy !== "" || status?.vadSupported === false}
-            aria-label="Smart Silence Trimmer"
-            onChange={() => void updatePatch({ vadEnabled: !(status?.vadEnabled ?? true) })}
-          />
-        </label>
-      </div>
-
-      {/* 3. Offline Models Catalog */}
-      <div className="st-gemini-card">
-        <div className="st-gemini-identity">
-          <span className="st-gemini-icon" aria-hidden="true">
-            <WifiOff size={17} />
-          </span>
-          <div>
-            <h3 className="st-gemini-title">Offline Voice Models (sherpa-onnx)</h3>
-            <p className="st-gemini-sub">
-              Optional on-device models for zero-API or offline dictation. Unloads from RAM automatically after 150s idle.
+            <p className="st-pref-sub">
+              Fast online speech for Hindi, Hinglish, and English. Your key stays encrypted on this phone.
             </p>
           </div>
-        </div>
-      </div>
 
-      <div className="st-cat-card" aria-busy={loading}>
-        {loading && !status?.offlineModels?.length ? (
-          <div className="st-skeleton-list" role="status" aria-label="Loading voice models">
-            {[0, 1].map((i) => (
-              <div key={i} className="st-skeleton-row" />
-            ))}
-          </div>
-        ) : (status?.offlineModels ?? []).map((model) => {
-          const isDownloading = status?.downloadingModelId === model.id;
-          const anyDownloading = Boolean(status?.downloadingModelId);
-          const pct = Math.max(0, Math.min(100, status?.downloadPercent ?? 0));
-          const isConfirmingDelete = confirmDeleteModelId === model.id;
-          return (
-            <div key={model.id} className="st-voice-model-item">
-              <div className="st-voice-model-row">
-                <span className="st-autonomy-copy" style={{ flex: 1 }}>
-                  <span className="st-cat-title" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-                    <span>{model.name}</span>
-                    <span className="st-cat-badge">{model.badge}</span>
-                    <span className="st-cat-sub tabular">{model.sizeLabel}</span>
-                  </span>
-                  <span className="st-cat-sub" style={{ display: "block", marginTop: 2 }}>
-                    {model.languages}
-                  </span>
-                  <span className="st-cat-sub" style={{ display: "block", marginTop: 2 }}>
-                    Example: {model.exampleUse}
-                  </span>
-                  {isDownloading && (
-                    <div className="st-dl-progress">
-                      <span className="st-cat-sub tabular" style={{ fontWeight: 500 }}>
-                        {status?.downloadPhase === "extracting"
-                          ? "Extracting model files…"
-                          : `Downloading… ${pct}%`}
-                      </span>
-                      <div
-                        className="st-progress-track"
-                        role="progressbar"
-                        aria-label={`Downloading ${model.name}`}
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={pct}
-                      >
-                        <div className="st-progress-fill" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                  )}
-                </span>
-
-                <div className="st-voice-model-actions">
-                  {isDownloading ? (
-                    <button
-                      type="button"
-                      className="st-btn st-btn-sm st-btn-secondary"
-                      onClick={() => void handleCancelDownload()}
-                      aria-label="Cancel download"
-                    >
-                      <X size={14} aria-hidden="true" />
-                      <span>Cancel</span>
-                    </button>
-                  ) : model.downloaded ? (
-                    <>
-                      <button
-                        type="button"
-                        className={`st-btn st-btn-sm ${model.selected ? "st-btn-primary" : "st-btn-secondary"}`}
-                        disabled={busy !== "" || model.selected}
-                        onClick={() => void handleSelect(model.id)}
-                      >
-                        {model.selected ? "Active" : "Use"}
-                      </button>
-                      <button
-                        type="button"
-                        className="st-btn st-btn-sm st-btn-secondary"
-                        disabled={busy !== ""}
-                        aria-label={`Delete ${model.name}`}
-                        onClick={() => setConfirmDeleteModelId(isConfirmingDelete ? null : model.id)}
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="st-btn st-btn-sm st-btn-secondary"
-                      disabled={busy !== "" || anyDownloading}
-                      onClick={() => void handleDownload(model.id)}
-                    >
-                      <Download size={14} aria-hidden="true" />
-                      <span>Download</span>
-                    </button>
-                  )}
-                </div>
+          {status?.groqConfigured ? (
+            <div className="st-inline-status-row">
+              <span className="st-status-pill connected">
+                <Check size={12} strokeWidth={2.6} aria-hidden="true" />
+                Connected
+              </span>
+              <button
+                type="button"
+                className="st-btn st-btn-sm st-btn-secondary"
+                disabled={busy !== ""}
+                onClick={() => void disconnectGroq()}
+              >
+                Remove key
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void saveGroqKey(e)} className="st-inline-key-form" style={{ marginTop: 0 }}>
+              <div className="st-input-toggle-wrap" style={{ flex: 1, minWidth: 0 }}>
+                <input
+                  type={showGroqKey ? "text" : "password"}
+                  className="st-input st-input-mono"
+                  placeholder="Paste Groq API key (gsk_…)"
+                  value={groqInput}
+                  onChange={(e) => setGroqInput(e.target.value)}
+                  aria-label="Groq API key"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className="st-eye-btn"
+                  aria-label={showGroqKey ? "Hide Groq API key" : "Show Groq API key"}
+                  onClick={() => setShowGroqKey((v) => !v)}
+                >
+                  {showGroqKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
               </div>
-              {isConfirmingDelete && (
-                <div className="st-confirm-bar">
-                  <span>Delete {model.name} ({model.sizeLabel})?</span>
-                  <div className="st-confirm-actions">
-                    <button
-                      type="button"
-                      className="st-btn st-btn-sm st-btn-secondary"
-                      disabled={busy !== ""}
-                      onClick={() => setConfirmDeleteModelId(null)}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="st-btn st-btn-sm st-btn-danger"
-                      disabled={busy !== ""}
-                      onClick={() => void handleDelete(model.id)}
-                    >
-                      {busy === `del:${model.id}` ? "Deleting…" : "Delete"}
-                    </button>
-                  </div>
+              <button
+                type="submit"
+                className="st-btn st-btn-sm st-btn-primary"
+                disabled={busy !== "" || !groqInput.trim()}
+              >
+                {busy === "groq" ? "Saving…" : "Save"}
+              </button>
+            </form>
+          )}
+        </section>
+      )}
+
+      {/* 3. Working enhancement toggles only (hide unsupported Silero VAD) */}
+      {(showCloudSection || showVadToggle) && (
+        <section className="st-pref-card" style={{ gap: 0, paddingBlock: 6 }}>
+          {showCloudSection && (
+            <label className="st-autonomy-row">
+              <span className="st-autonomy-copy">
+                <span className="st-cat-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <Sparkles size={14} aria-hidden="true" />
+                  <span>Polish dictated text</span>
+                </span>
+                <span className="st-cat-sub">
+                  Removes filler words (&ldquo;umm&rdquo;, &ldquo;matlab&rdquo;) and fixes punctuation automatically.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="st-switch"
+                checked={status?.aiCleanup ?? true}
+                disabled={loading || busy !== ""}
+                aria-label="Polish dictated text"
+                onChange={() => void updatePatch({ aiCleanup: !(status?.aiCleanup ?? true) })}
+              />
+            </label>
+          )}
+
+          {showVadToggle && (
+            <label className="st-autonomy-row">
+              <span className="st-autonomy-copy">
+                <span className="st-cat-title">Trim long pauses</span>
+                <span className="st-cat-sub">
+                  Automatically trims dead silence before transcribing.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                role="switch"
+                className="st-switch"
+                checked={status?.vadEnabled ?? true}
+                disabled={loading || busy !== ""}
+                aria-label="Trim long pauses"
+                onChange={() => void updatePatch({ vadEnabled: !(status?.vadEnabled ?? true) })}
+              />
+            </label>
+          )}
+        </section>
+      )}
+
+      {/* 4. Offline models — progressive disclosure */}
+      {currentMode !== "online" && (
+        <section className="st-pref-card">
+          <button
+            type="button"
+            className="st-disclosure-trigger"
+            aria-expanded={showOfflineCatalog}
+            onClick={() => setModelsOpen((v) => !v)}
+          >
+            <div className="st-pref-head">
+              <span className="st-pref-heading">
+                <span className="st-pref-icon" aria-hidden="true">
+                  <WifiOff size={15} strokeWidth={2.1} />
+                </span>
+                <h3 className="st-pref-title">Offline speech</h3>
+              </span>
+              <p className="st-pref-sub">
+                {selectedOfflineModel
+                  ? `Active: ${cleanModelName(selectedOfflineModel.name)}`
+                  : downloadedCount > 0
+                    ? `${downloadedCount} downloaded · tap to choose`
+                    : "Download a model to dictate without internet"}
+              </p>
+            </div>
+            <ChevronDown
+              size={16}
+              className={`st-accordion-chevron ${showOfflineCatalog ? "is-open" : ""}`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {showOfflineCatalog && (
+            <div className="st-disclosure-body" aria-busy={loading}>
+              {loading && !offlineModels.length ? (
+                <div className="st-skeleton-list" role="status" aria-label="Loading voice models">
+                  {[0, 1].map((i) => (
+                    <div key={i} className="st-skeleton-row" />
+                  ))}
                 </div>
+              ) : (
+                offlineModels.map((model) => {
+                  const isDownloading = status?.downloadingModelId === model.id;
+                  const pct = Math.max(0, Math.min(100, status?.downloadPercent ?? 0));
+                  const isConfirmingDelete = confirmDeleteModelId === model.id;
+                  return (
+                    <div key={model.id} className="st-voice-model-item">
+                      <div className="st-voice-model-row">
+                        <span className="st-autonomy-copy" style={{ flex: 1 }}>
+                          <span className="st-cat-title">{cleanModelName(model.name)}</span>
+                          <span className="st-cat-sub tabular">
+                            {model.badge}
+                            <span className="st-stat-dot" aria-hidden="true">·</span>
+                            {model.sizeLabel}
+                            <span className="st-stat-dot" aria-hidden="true">·</span>
+                            {model.languages}
+                          </span>
+                          {isDownloading && (
+                            <div className="st-dl-progress">
+                              <span className="st-cat-sub tabular" style={{ fontWeight: 500 }}>
+                                {status?.downloadPhase === "extracting"
+                                  ? "Preparing model…"
+                                  : `Downloading… ${pct}%`}
+                              </span>
+                              <div
+                                className="st-progress-track"
+                                role="progressbar"
+                                aria-label={`Downloading ${model.name}`}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={pct}
+                              >
+                                <div className="st-progress-fill" style={{ width: `${pct}%` }} />
+                              </div>
+                            </div>
+                          )}
+                        </span>
+
+                        <div className="st-voice-model-actions">
+                          {isDownloading ? (
+                            <button
+                              type="button"
+                              className="st-btn st-btn-sm st-btn-secondary"
+                              onClick={() => void handleCancelDownload()}
+                              aria-label="Cancel download"
+                            >
+                              <X size={14} aria-hidden="true" />
+                              <span>Cancel</span>
+                            </button>
+                          ) : model.downloaded ? (
+                            <>
+                              <button
+                                type="button"
+                                className={`st-btn st-btn-sm ${model.selected ? "st-btn-primary" : "st-btn-secondary"}`}
+                                disabled={busy !== "" || model.selected}
+                                onClick={() => void handleSelect(model.id)}
+                              >
+                                {model.selected ? "Active" : "Use"}
+                              </button>
+                              <button
+                                type="button"
+                                className="st-btn st-btn-sm st-btn-secondary"
+                                disabled={busy !== ""}
+                                aria-label={`Delete ${model.name}`}
+                                onClick={() =>
+                                  setConfirmDeleteModelId(isConfirmingDelete ? null : model.id)
+                                }
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="st-btn st-btn-sm st-btn-secondary"
+                              disabled={busy !== "" || isAnyDownloading}
+                              onClick={() => void handleDownload(model.id)}
+                            >
+                              <Download size={14} aria-hidden="true" />
+                              <span>Download</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {isConfirmingDelete && (
+                        <div className="st-confirm-bar">
+                          <span>Delete {cleanModelName(model.name)} ({model.sizeLabel})?</span>
+                          <div className="st-confirm-actions">
+                            <button
+                              type="button"
+                              className="st-btn st-btn-sm st-btn-secondary"
+                              disabled={busy !== ""}
+                              onClick={() => setConfirmDeleteModelId(null)}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              className="st-btn st-btn-sm st-btn-danger"
+                              disabled={busy !== ""}
+                              onClick={() => void handleDelete(model.id)}
+                            >
+                              {busy === `del:${model.id}` ? "Deleting…" : "Delete"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
-          );
-        })}
-      </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -7,6 +7,17 @@ const dueSchema = z
   .refine((value) => Number.isFinite(Date.parse(value)), "Invalid date.")
   .nullable()
   .transform((value) => (value ? new Date(value).toISOString() : null));
+const subtaskInputSchema = z.union([
+  text(200).min(1),
+  z
+    .object({
+      id: text(64).min(1).optional(),
+      title: text(200).min(1),
+      done: z.boolean().optional(),
+    })
+    .strict(),
+]);
+const subtasksArraySchema = z.array(subtaskInputSchema).max(30);
 export const taskSchema = z
   .object({
     title: text(240).min(1, "Give your task a title."),
@@ -15,6 +26,7 @@ export const taskSchema = z
     kind: z.enum(["task", "event"]).default("task"),
     priority: z.enum(["normal", "high", "low"]).default("normal"),
     due_at: dueSchema.default(null),
+    subtasks: subtasksArraySchema.optional(),
   })
   .strict();
 export const taskPatch = taskSchema
@@ -48,6 +60,7 @@ const baseActionSchema = z.discriminatedUnion("type", [
     type: z.literal("task_update"),
     id: text(100).min(1),
     metric_id: text(100).optional(),
+    add_subtasks: subtasksArraySchema.optional(),
   }),
   z.object({ type: z.literal("task_delete"), id: text(100).min(1) }).strict(),
   journalSchema

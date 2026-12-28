@@ -327,7 +327,8 @@ final class AssistantValidation {
         aliasDate(action, "due_at", "due_at_local", "due_date_local", "dueDate", "due", "scheduled_at", "due_date", "start_at", "datetime");
         aliasDate(action, "notes", "description");
         aliasDate(action, "metric_id", "linked_metric_id", "tracker_id");
-        keys(action, "type", "id", "title", "notes", "tag", "kind", "priority", "due_at", "done", "metric_id");
+        aliasDate(action, "subtasks", "checklist", "steps");
+        keys(action, "type", "id", "title", "notes", "tag", "kind", "priority", "due_at", "done", "metric_id", "subtasks", "add_subtasks");
         string(action, "title", 240, !update, true);
         optionalText(action, "notes", 5000);
         optionalText(action, "tag", 60);
@@ -337,13 +338,73 @@ final class AssistantValidation {
         date(action, "due_at", false, true, timezone);
         coerceBoolean(action, "done");
         if (action.has("done") && !(action.opt("done") instanceof Boolean)) throw new Exception("done must be boolean");
-        if (!update) {
+        validateSubtasksField(action, "subtasks");
+        if (update) {
+            validateSubtasksField(action, "add_subtasks");
+            if (action.has("subtasks") && action.has("add_subtasks")) {
+                throw new Exception("Use either subtasks or add_subtasks on task_update, not both");
+            }
+        } else {
             action.remove("id");
             action.remove("done");
+            action.remove("add_subtasks");
             if (action.optString("metric_id", "").trim().isEmpty()) {
                 action.remove("metric_id");
             }
         }
+        if (action.has("notes") && !action.isNull("notes")
+                && !action.has("subtasks") && !action.has("add_subtasks")) {
+            DatabaseHelper.ExtractedNoteSubtasks extracted =
+                    DatabaseHelper.extractChecklistSubtasksFromNotes(action.optString("notes", ""));
+            if (extracted.subtasks.length() > 0) {
+                action.put("notes", extracted.cleanedNotes);
+                action.put(update ? "add_subtasks" : "subtasks", extracted.subtasks);
+            }
+        }
+    }
+
+    private static void validateSubtasksField(JSONObject action, String field) throws Exception {
+        if (!action.has(field)) return;
+        if (action.isNull(field)) {
+            action.remove(field);
+            return;
+        }
+        Object raw = action.opt(field);
+        if (!(raw instanceof JSONArray)) {
+            throw new Exception(field + " must be an array of strings or {title, done} objects");
+        }
+        JSONArray arr = (JSONArray) raw;
+        if (arr.length() > DatabaseHelper.MAX_SUBTASKS_PER_TASK) {
+            throw new Exception(field + " allows at most " + DatabaseHelper.MAX_SUBTASKS_PER_TASK + " items");
+        }
+        JSONArray normalized = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            Object item = arr.opt(i);
+            if (item instanceof String) {
+                String t = ((String) item).trim();
+                if (t.isEmpty()) continue;
+                if (t.length() > DatabaseHelper.MAX_SUBTASK_TITLE_LEN) {
+                    throw new Exception(field + "[" + i + "] must be " + DatabaseHelper.MAX_SUBTASK_TITLE_LEN + " characters or fewer");
+                }
+                normalized.put(new JSONObject().put("title", t).put("done", false));
+            } else if (item instanceof JSONObject) {
+                JSONObject obj = (JSONObject) item;
+                String t = obj.isNull("title") ? "" : obj.optString("title", "").trim();
+                if (t.isEmpty()) continue;
+                if (t.length() > DatabaseHelper.MAX_SUBTASK_TITLE_LEN) {
+                    throw new Exception(field + "[" + i + "].title must be " + DatabaseHelper.MAX_SUBTASK_TITLE_LEN + " characters or fewer");
+                }
+                JSONObject clean = new JSONObject();
+                String subId = obj.isNull("id") ? "" : obj.optString("id", "").trim();
+                if (!subId.isEmpty() && subId.length() <= 64) clean.put("id", subId);
+                clean.put("title", t);
+                clean.put("done", DatabaseHelper.parseSubtaskDone(obj.opt("done")));
+                normalized.put(clean);
+            } else {
+                throw new Exception(field + "[" + i + "] must be a string or {title, done} object");
+            }
+        }
+        action.put(field, normalized);
     }
 
     private static void validateLegacyTrackerAction(JSONObject action, boolean allowLegacyTracker, String timezone) throws Exception {

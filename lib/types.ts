@@ -35,6 +35,11 @@ export type AutonomyPolicy = {
   automations: boolean;
   auto_delete: boolean;
 };
+export type Subtask = {
+  id: string;
+  title: string;
+  done: boolean;
+};
 export type Task = {
   id: string;
   title: string;
@@ -45,6 +50,7 @@ export type Task = {
   due_at: string | null;
   done: number;
   completed_at: string | null;
+  subtasks?: Subtask[];
   created_at: string;
   updated_at: string;
 };
@@ -89,6 +95,8 @@ export type Action = {
     | "automation_delete";
   id?: string;
   done?: boolean;
+  subtasks?: Array<string | { id?: string; title: string; done?: boolean }>;
+  add_subtasks?: Array<string | { title: string; done?: boolean }>;
   metric_type?: Metric["type"];
   unit?: string;
   goal?: number | null;

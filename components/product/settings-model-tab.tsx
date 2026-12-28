@@ -12,7 +12,7 @@ type ModelCardId = "gemini" | "openai" | "advanced" | "instructions";
 
 function GoogleProviderIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M21.35 11.1h-9.18v2.92h5.27c-.23 1.24-.93 2.29-1.98 3v2.49h3.2c1.87-1.72 2.95-4.26 2.95-7.28 0-.4-.04-.78-.11-1.13h-.15z" />
       <path d="M12.17 22c2.68 0 4.93-.89 6.57-2.41l-3.2-2.49c-.89.6-2.02.95-3.37.95-2.59 0-4.78-1.75-5.57-4.1H3.29v2.57A9.93 9.93 0 0 0 12.17 22z" />
       <path d="M6.6 13.95a5.98 5.98 0 0 1 0-3.9V7.48H3.29a9.95 9.95 0 0 0 0 9.04l3.31-2.57z" />
@@ -23,7 +23,7 @@ function GoogleProviderIcon() {
 
 function OpenAiProviderIcon() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
       <path d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07zM13.26 22.43a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zm-9.66-4.13a4.47 4.47 0 0 1-.54-3.01l.14.09 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.65zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0L4 14.01A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.86-5.83-3.39 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.41-.67zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86 6.29 11.7a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08L8.7 5.46a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z" />
     </svg>
   );
@@ -173,13 +173,13 @@ function GeminiProviderCard({
         onClick={onToggle}
       >
         <div className="st-gemini-identity">
-          <span className="st-gemini-icon" aria-hidden="true">
-            <GoogleProviderIcon />
-          </span>
-          <div>
+          <span className="st-gemini-heading">
+            <span className="st-gemini-icon" aria-hidden="true">
+              <GoogleProviderIcon />
+            </span>
             <h3 className="st-gemini-title">Gemini</h3>
-            <p className="st-gemini-sub">Google Gemini &amp; Gemma models</p>
-          </div>
+          </span>
+          <p className="st-gemini-sub">Google Gemini &amp; Gemma models</p>
         </div>
         <div className="st-accordion-right">
           <span className={`st-status-pill ${connected ? "connected" : "disconnected"}`}>
@@ -196,7 +196,7 @@ function GeminiProviderCard({
 
       {expanded && (
         <>
-          <p className="st-gemini-privacy">Your key is encrypted locally and safe.</p>
+          <p className="st-gemini-privacy">Encrypted locally on this device.</p>
           <div className="st-field">
             <label className="st-label" htmlFor="stGeminiKey">
               Gemini API key
@@ -359,13 +359,13 @@ function OpenAiProviderCard({
         onClick={onToggle}
       >
         <div className="st-gemini-identity">
-          <span className="st-gemini-icon" aria-hidden="true">
-            <OpenAiProviderIcon />
-          </span>
-          <div>
+          <span className="st-gemini-heading">
+            <span className="st-gemini-icon" aria-hidden="true">
+              <OpenAiProviderIcon />
+            </span>
             <h3 className="st-gemini-title">OpenAI-compatible</h3>
-            <p className="st-gemini-sub">OpenRouter, Groq, or any custom /v1 URL</p>
-          </div>
+          </span>
+          <p className="st-gemini-sub">OpenRouter, Groq, or any custom /v1 URL</p>
         </div>
         <div className="st-accordion-right">
           <span className={`st-status-pill ${connected ? "connected" : "disconnected"}`}>
@@ -382,7 +382,7 @@ function OpenAiProviderCard({
 
       {expanded && (
         <>
-          <p className="st-gemini-privacy">Your key is encrypted locally and safe.</p>
+          <p className="st-gemini-privacy">Encrypted locally on this device.</p>
           <div className="st-field">
             <label className="st-label" htmlFor="stAiBaseUrl">
               Base URL
@@ -542,81 +542,89 @@ export function SettingsModelTab({
 
   return (
     <div role="tabpanel" key="model" className="st-pref-stack st-tabpanel-enter">
-      <GeminiProviderCard
-        expanded={expandedModelCard.gemini}
-        connected={geminiConnected}
-        keyStorageReady={Boolean(data.keyStorageReady)}
-        busy={busy}
-        onToggle={() => toggleModelCard("gemini")}
-        setBusy={setBusy}
-        setError={setError}
-        onConnectedChange={(value) =>
-          setGeminiConnectedOverride({ forDataValue: dataGeminiConnected, value })
-        }
-        onSaved={onSaved}
-      />
+      <div className="st-cat-group">
+        <p className="st-section-kicker">Connections</p>
+        <div className="st-group-card">
+          <GeminiProviderCard
+            expanded={expandedModelCard.gemini}
+            connected={geminiConnected}
+            keyStorageReady={Boolean(data.keyStorageReady)}
+            busy={busy}
+            onToggle={() => toggleModelCard("gemini")}
+            setBusy={setBusy}
+            setError={setError}
+            onConnectedChange={(value) =>
+              setGeminiConnectedOverride({ forDataValue: dataGeminiConnected, value })
+            }
+            onSaved={onSaved}
+          />
 
-      <OpenAiProviderCard
-        expanded={expandedModelCard.openai}
-        connected={connected}
-        aiBaseUrl={data.aiBaseUrl ?? ""}
-        keyStorageReady={Boolean(data.keyStorageReady)}
-        busy={busy}
-        onToggle={() => toggleModelCard("openai")}
-        setBusy={setBusy}
-        setError={setError}
-        onConnectedChange={(value) =>
-          setConnectedOverride({ forDataValue: dataOpenAiConnected, value })
-        }
-        onSaved={onSaved}
-      />
-
-      <div className="st-gemini-card">
-        <button
-          type="button"
-          className="st-accordion-head"
-          aria-expanded={expandedModelCard.advanced}
-          onClick={() => toggleModelCard("advanced")}
-        >
-          <div className="st-gemini-identity">
-            <span className="st-gemini-icon" aria-hidden="true">
-              <Cpu size={17} />
-            </span>
-            <div>
-              <h3 className="st-gemini-title">Default Model</h3>
-              <p className="st-gemini-sub">Manually select the model for chat &amp; tools</p>
-            </div>
-          </div>
-          <div className="st-accordion-right">
-            <span className="st-status-pill connected">
-              {activeModelObj ? activeModelObj.name : selectedModel}
-            </span>
-            <ChevronDown
-              size={16}
-              className={`st-accordion-chevron ${expandedModelCard.advanced ? "is-open" : ""}`}
-              aria-hidden="true"
-            />
-          </div>
-        </button>
-        {expandedModelCard.advanced && (
-          <div className="st-field">
-            <label className="st-label" htmlFor="stAiModelSelect">
-              AI Model
-            </label>
-            <SheetSelect
-              id="stAiModelSelect"
-              className="st-select"
-              title="AI Model"
-              aria-label="AI Model"
-              searchable={true}
-              searchPlaceholder="Search models…"
-              value={selectedModel}
-              onChange={(val) => onSelectModel?.(val)}
-              options={modelOptions}
-            />
-          </div>
-        )}
+          <OpenAiProviderCard
+            expanded={expandedModelCard.openai}
+            connected={connected}
+            aiBaseUrl={data.aiBaseUrl ?? ""}
+            keyStorageReady={Boolean(data.keyStorageReady)}
+            busy={busy}
+            onToggle={() => toggleModelCard("openai")}
+            setBusy={setBusy}
+            setError={setError}
+            onConnectedChange={(value) =>
+              setConnectedOverride({ forDataValue: dataOpenAiConnected, value })
+            }
+            onSaved={onSaved}
+          />
+        </div>
       </div>
+
+      <div className="st-cat-group" style={{ marginTop: 18 }}>
+        <p className="st-section-kicker">Model &amp; reply style</p>
+        <div className="st-group-card">
+          <div className="st-gemini-card">
+            <button
+              type="button"
+              className="st-accordion-head"
+              aria-expanded={expandedModelCard.advanced}
+              onClick={() => toggleModelCard("advanced")}
+            >
+              <div className="st-gemini-identity">
+                <span className="st-gemini-heading">
+                  <span className="st-gemini-icon" aria-hidden="true">
+                    <Cpu size={15} strokeWidth={2.1} />
+                  </span>
+                  <h3 className="st-gemini-title">Default Model</h3>
+                </span>
+                <p className="st-gemini-sub">Model used for chat and actions</p>
+              </div>
+              <div className="st-accordion-right">
+                <span className="st-status-pill connected">
+                  {activeModelObj ? activeModelObj.name : selectedModel}
+                </span>
+                <ChevronDown
+                  size={16}
+                  className={`st-accordion-chevron ${expandedModelCard.advanced ? "is-open" : ""}`}
+                  aria-hidden="true"
+                />
+              </div>
+            </button>
+            {expandedModelCard.advanced && (
+              <div className="st-field">
+                <label className="st-label" htmlFor="stAiModelSelect">
+                  AI Model
+                </label>
+                <SheetSelect
+                  id="stAiModelSelect"
+                  className="st-select"
+                  title="AI Model"
+                  aria-label="AI Model"
+                  searchable={true}
+                  searchPlaceholder="Search models…"
+                  value={selectedModel}
+                  onChange={(val) => onSelectModel?.(val)}
+                  options={modelOptions}
+                />
+              </div>
+            )}
+          </div>
 
       <div className="st-gemini-card">
         <button
@@ -626,13 +634,13 @@ export function SettingsModelTab({
           onClick={() => toggleModelCard("instructions")}
         >
           <div className="st-gemini-identity">
-            <span className="st-gemini-icon" aria-hidden="true">
-              <SlidersHorizontal size={17} />
-            </span>
-            <div>
+            <span className="st-gemini-heading">
+              <span className="st-gemini-icon" aria-hidden="true">
+                <SlidersHorizontal size={15} strokeWidth={2.1} />
+              </span>
               <h3 className="st-gemini-title">Custom Instructions</h3>
-              <p className="st-gemini-sub">Tone, focus, and reply style</p>
-            </div>
+            </span>
+            <p className="st-gemini-sub">Tone, focus, and reply style</p>
           </div>
           <div className="st-accordion-right">
             <span
@@ -706,6 +714,8 @@ export function SettingsModelTab({
             </div>
           </div>
         )}
+      </div>
+        </div>
       </div>
 
       {!data.keyStorageReady && (

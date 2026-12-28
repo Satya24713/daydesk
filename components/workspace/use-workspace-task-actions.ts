@@ -1,12 +1,12 @@
 "use client";
 
-import { useCallback, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useCallback, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/client";
 import { haptic } from "@/lib/haptics";
 import { getLinkedTrackerId } from "@/lib/task-tracker-links";
 import type { Metric } from "@/lib/tracking";
-import type { AppData, Journal, Task } from "@/lib/types";
+import type { AppData, Journal, Subtask, Task } from "@/lib/types";
 import {
   computeOverdueTriageUpdates,
   computeSnoozeTarget,
@@ -42,6 +42,8 @@ export function useWorkspaceTaskActions({
   setTriagingOverdue: Dispatch<SetStateAction<boolean>>;
   setLogMetric: Dispatch<SetStateAction<Metric | null>>;
 }) {
+  const subtaskRevRef = useRef<Map<string, number>>(new Map());
+
   const startBusy = useCallback(
     (id: string) => {
       if (!busyLock.acquire(id)) return false;
@@ -246,47 +248,74 @@ export function useWorkspaceTaskActions({
     [setData],
   );
 
+  const showCompletionToast = useCallback(
+    (
+      task: Task,
+      completing: boolean,
+      undoAction: { label: string; onClick: () => void },
+    ) => {
+      const linkedMetricId = completing ? getLinkedTrackerId(task.id) : "";
+      const linkedMetric = linkedMetricId
+        ? metrics.find((m) => m.id === linkedMetricId) || null
+        : null;
+      toast.success(
+        completing ? "A little lighter. Task complete." : "Task reopened",
+        linkedMetric
+          ? {
+              action: {
+                label: `Log ${linkedMetric.title}`,
+                onClick: () => {
+                  haptic("light");
+                  setLogMetric(linkedMetric);
+                },
+              },
+              cancel: undoAction,
+            }
+          : { action: undoAction },
+      );
+    },
+    [metrics, setLogMetric],
+  );
+
   const toggle = useCallback(
     async (task: Task) => {
       if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
       const completing = !task.done;
+      const prevSubtasks = task.subtasks ?? [];
+      let nextSubtasks: Subtask[] | undefined;
+      if (prevSubtasks.length > 0) {
+        if (completing && prevSubtasks.some((s) => !s.done)) {
+          nextSubtasks = prevSubtasks.map((s) => (s.done ? s : { ...s, done: true }));
+        } else if (!completing && prevSubtasks.every((s) => s.done)) {
+          nextSubtasks = prevSubtasks.map((s) => ({ ...s, done: false }));
+        }
+      }
       const optimisticTask: Task = {
         ...task,
         done: completing ? 1 : 0,
         completed_at: completing ? new Date().toISOString() : null,
+        ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
       };
       await runOptimisticTaskPatch({
         task,
         optimisticTask,
-        patch: { done: completing },
-        undoPatch: { done: !!task.done },
+        patch: {
+          done: completing,
+          ...(nextSubtasks ? { subtasks: nextSubtasks } : {}),
+        },
+        undoPatch: {
+          done: !!task.done,
+          ...(nextSubtasks ? { subtasks: prevSubtasks } : {}),
+        },
         onOptimisticApplied: () => {
           if (completing) haptic("success");
         },
         onSuccess: (undoAction) => {
-          const linkedMetricId = completing ? getLinkedTrackerId(task.id) : "";
-          const linkedMetric = linkedMetricId
-            ? metrics.find((m) => m.id === linkedMetricId) || null
-            : null;
-          toast.success(
-            task.done ? "Task reopened" : "A little lighter. Task complete.",
-            linkedMetric
-              ? {
-                  action: {
-                    label: `Log ${linkedMetric.title}`,
-                    onClick: () => {
-                      haptic("light");
-                      setLogMetric(linkedMetric);
-                    },
-                  },
-                  cancel: undoAction,
-                }
-              : { action: undoAction },
-          );
+          showCompletionToast(task, completing, undoAction);
         },
       });
     },
-    [busyIdsRef, metrics, runOptimisticTaskPatch, setLogMetric, startBusy],
+    [busyIdsRef, runOptimisticTaskPatch, showCompletionToast, startBusy],
   );
 
   const snoozeToTomorrow = useCallback(
@@ -383,12 +412,86 @@ export function useWorkspaceTaskActions({
     }
   }, [overdueTasks, runTaskDueBatch, setTriagingOverdue, today, triagingOverdue, tz]);
 
+  const updateSubtasks = useCallback(
+    async (task: Task, nextSubtasks: Subtask[]) => {
+      const previous = task.subtasks ?? [];
+      const hasSubtasks = nextSubtasks.length > 0;
+      const allDone = hasSubtasks && nextSubtasks.every((s) => s.done);
+      const shouldAutoComplete = !task.done && allDone;
+      const shouldAutoReopen = !!task.done && hasSubtasks && !allDone;
+      const nextRev = (subtaskRevRef.current.get(task.id) ?? 0) + 1;
+      subtaskRevRef.current.set(task.id, nextRev);
+
+      if (shouldAutoComplete || shouldAutoReopen) {
+        if (busyIdsRef.current.has(task.id) || !startBusy(task.id)) return;
+        const completing = shouldAutoComplete;
+        const optimisticTask: Task = {
+          ...task,
+          subtasks: nextSubtasks,
+          done: completing ? 1 : 0,
+          completed_at: completing ? new Date().toISOString() : null,
+        };
+        await runOptimisticTaskPatch({
+          task,
+          optimisticTask,
+          patch: { subtasks: nextSubtasks, done: completing },
+          undoPatch: { subtasks: previous, done: !!task.done },
+          onOptimisticApplied: () => {
+            if (completing) haptic("success");
+          },
+          onSuccess: (undoAction) => {
+            showCompletionToast(task, completing, undoAction);
+          },
+        });
+        return;
+      }
+
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              tasks: prev.tasks.map((t) =>
+                t.id === task.id ? { ...t, subtasks: nextSubtasks } : t,
+              ),
+            }
+          : prev,
+      );
+      try {
+        await api(`tasks/${task.id}`, "PATCH", { subtasks: nextSubtasks });
+      } catch (err) {
+        if (subtaskRevRef.current.get(task.id) === nextRev) {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === task.id ? { ...t, subtasks: previous } : t,
+                  ),
+                }
+              : prev,
+          );
+        }
+        toast.error(
+          err instanceof Error ? err.message : "Couldn't update subtasks.",
+        );
+      }
+    },
+    [
+      busyIdsRef,
+      runOptimisticTaskPatch,
+      setData,
+      showCompletionToast,
+      startBusy,
+    ],
+  );
+
   return {
     startBusy,
     stopBusy,
     saved,
     handleJournalUpdated,
     handleJournalDeleted,
+    updateSubtasks,
     toggle,
     snoozeToTomorrow,
     triageOverdueToToday,

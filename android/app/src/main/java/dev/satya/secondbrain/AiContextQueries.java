@@ -37,7 +37,7 @@ final class AiContextQueries {
 
     private static JSONArray loadAiTasks(SQLiteDatabase db) throws Exception {
         JSONArray tasks = new JSONArray();
-        try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DatabaseHelper.DEFAULT_USER_ID})) {
+        try (Cursor t = db.rawQuery("SELECT title, substr(notes, 1, 400), tag, kind, priority, due_at, done, id, completed_at, COALESCE(subtasks_json, '[]') FROM tasks WHERE user_id = ? ORDER BY done ASC, CASE WHEN done = 0 THEN (CASE WHEN due_at IS NULL THEN 1 ELSE 0 END) ELSE 0 END, CASE WHEN done = 0 THEN due_at END ASC, CASE WHEN done = 1 THEN COALESCE(completed_at, updated_at, created_at) END DESC LIMIT 100", new String[]{DatabaseHelper.DEFAULT_USER_ID})) {
             while (t.moveToNext()) {
                 JSONObject item = new JSONObject();
                 item.put("title", t.getString(0));
@@ -49,6 +49,8 @@ final class AiContextQueries {
                 item.put("done", t.getInt(6) == 1);
                 item.put("id", t.getString(7));
                 item.put("completed_at", t.isNull(8) ? JSONObject.NULL : t.getString(8));
+                JSONArray subtasks = DatabaseHelper.parseSubtasksArray(t.isNull(9) ? "[]" : t.getString(9));
+                if (subtasks.length() > 0) item.put("subtasks", subtasks);
                 tasks.put(item);
             }
         }
@@ -196,7 +198,7 @@ final class AiContextQueries {
 
         StringBuilder sql = new StringBuilder(
                 "SELECT t.id, t.title, substr(t.notes, 1, 500) AS notes, t.tag, t.kind, t.priority, t.due_at, t.done, t.completed_at, " +
-                "l.metric_id AS metric_id " +
+                "COALESCE(t.subtasks_json, '[]') AS subtasks_json, l.metric_id AS metric_id " +
                 "FROM tasks t LEFT JOIN task_tracker_links l ON l.task_id = t.id AND l.user_id = t.user_id " +
                 "WHERE t.user_id = ?");
         List<String> args = new ArrayList<>();

@@ -56,6 +56,7 @@ function AutomationNotificationsCard({
 }) {
   return (
     <section className="auto-notif-stack" aria-label="Notification preferences">
+      <p className="st-section-kicker">Alerts</p>
       {!notif.hasPermission && (
         <div className="auto-perm-bar" role="status">
           <div className="auto-perm-copy">
@@ -81,37 +82,39 @@ function AutomationNotificationsCard({
         </p>
       )}
 
-      <article className={`auto-card auto-notif-card ${!notif.taskRemindersEnabled ? "is-paused" : ""}`}>
-        <div className="auto-notif-row">
-          <div className="auto-notif-text">
-            <span className="auto-row-title">Task due reminders</span>
-            <span className="auto-row-sub">
-              Notify at scheduled task times with 1-tap Mark Done
-            </span>
+      <div className="st-group-card auto-notif-group">
+        <article className={`auto-card auto-notif-card ${!notif.taskRemindersEnabled ? "is-paused" : ""}`}>
+          <div className="auto-notif-row">
+            <div className="auto-notif-text">
+              <span className="auto-row-title">Task due reminders</span>
+              <span className="auto-row-sub">
+                Notify at scheduled task times with 1-tap Mark Done
+              </span>
+            </div>
+            <ToggleSwitch
+              checked={notif.taskRemindersEnabled}
+              label="Task due reminders"
+              onChange={() => onToggle("taskRemindersEnabled")}
+            />
           </div>
-          <ToggleSwitch
-            checked={notif.taskRemindersEnabled}
-            label="Task due reminders"
-            onChange={() => onToggle("taskRemindersEnabled")}
-          />
-        </div>
-      </article>
+        </article>
 
-      <article className={`auto-card auto-notif-card ${!notif.aiNotificationsEnabled ? "is-paused" : ""}`}>
-        <div className="auto-notif-row">
-          <div className="auto-notif-text">
-            <span className="auto-row-title">AI reply notifications</span>
-            <span className="auto-row-sub">
-              Notify when automations or background replies finish
-            </span>
+        <article className={`auto-card auto-notif-card ${!notif.aiNotificationsEnabled ? "is-paused" : ""}`}>
+          <div className="auto-notif-row">
+            <div className="auto-notif-text">
+              <span className="auto-row-title">AI reply notifications</span>
+              <span className="auto-row-sub">
+                Notify when automations or background replies finish
+              </span>
+            </div>
+            <ToggleSwitch
+              checked={notif.aiNotificationsEnabled}
+              label="AI reply notifications"
+              onChange={() => onToggle("aiNotificationsEnabled")}
+            />
           </div>
-          <ToggleSwitch
-            checked={notif.aiNotificationsEnabled}
-            label="AI reply notifications"
-            onChange={() => onToggle("aiNotificationsEnabled")}
-          />
-        </div>
-      </article>
+        </article>
+      </div>
     </section>
   );
 }
@@ -447,17 +450,17 @@ export function AutomationsSettings({
     return (
       <div className="auto-stack">
         <div className="auto-card auto-web-note">
-          <div className="auto-web-icon" aria-hidden="true">
-            <Bell size={18} />
-          </div>
-          <div>
+          <span className="st-gemini-heading">
+            <span className="auto-web-icon" aria-hidden="true">
+              <Bell size={15} strokeWidth={2.1} />
+            </span>
             <h3 className="auto-card-title">Automations run on Android</h3>
-            <p className="auto-muted-copy">
-              Scheduled briefings, exact task reminders, and background AI replies
-              run natively in the Daydesk Android app. Open this tab on your phone
-              to manage schedules and notifications.
-            </p>
-          </div>
+          </span>
+          <p className="auto-muted-copy">
+            Scheduled briefings, exact task reminders, and background AI replies
+            run natively in the Daydesk Android app. Open this tab on your phone
+            to manage schedules and notifications.
+          </p>
         </div>
       </div>
     );

@@ -1,7 +1,11 @@
 "use client";
 
 import {
+  createContext,
+  useCallback,
+  useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -26,6 +30,175 @@ export type SheetSelectOption = {
   label: string;
   description?: string;
 };
+
+type ActiveSheetStep = {
+  id: string;
+  title: string;
+  onBack: () => void;
+};
+
+type SheetStepContextValue = {
+  activeStep: ActiveSheetStep | null;
+  slotEl: HTMLDivElement | null;
+  setSlotEl: (el: HTMLDivElement | null) => void;
+  openStep: (step: ActiveSheetStep) => void;
+  closeStep: (id: string) => void;
+};
+
+const SheetStepContext = createContext<SheetStepContextValue | null>(null);
+
+const activeSheetStepClosers: Array<{ id: string; onBack: () => void }> = [];
+
+export function closeActiveSheetStep(): boolean {
+  const top = activeSheetStepClosers[activeSheetStepClosers.length - 1];
+  if (!top) return false;
+  top.onBack();
+  return true;
+}
+
+export function useSheetStep() {
+  return useContext(SheetStepContext);
+}
+
+export function SheetStepProvider({ children }: { children: ReactNode }) {
+  const [activeStep, setActiveStep] = useState<ActiveSheetStep | null>(null);
+  const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
+
+  const openStep = useCallback((step: ActiveSheetStep) => {
+    setActiveStep(step);
+  }, []);
+
+  const closeStep = useCallback((id: string) => {
+    setActiveStep((prev) => (prev?.id === id ? null : prev));
+  }, []);
+
+  const value = useMemo(
+    () => ({ activeStep, slotEl, setSlotEl, openStep, closeStep }),
+    [activeStep, slotEl, openStep, closeStep],
+  );
+
+  return (
+    <SheetStepContext.Provider value={value}>
+      {children}
+    </SheetStepContext.Provider>
+  );
+}
+
+/**
+ * Renders the swapped Step 2 view inside a parent sheet's slot (header with Back arrow + content).
+ * Place inside a sheet container wrapped by `<SheetStepProvider>`.
+ */
+export function SheetStepSlot({ onCloseSheet }: { onCloseSheet?: () => void }) {
+  const ctx = useSheetStep();
+  const localSlotRef = useRef<HTMLDivElement>(null);
+  const setSlotEl = ctx?.setSlotEl;
+
+  useEffect(() => {
+    if (!setSlotEl) return;
+    setSlotEl(localSlotRef.current);
+    return () => setSlotEl(null);
+  }, [setSlotEl]);
+
+  const activeStep = ctx?.activeStep ?? null;
+
+  useEffect(() => {
+    if (!activeStep) return;
+    const entry = { id: activeStep.id, onBack: activeStep.onBack };
+    activeSheetStepClosers.push(entry);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (activeSheetStepClosers[activeSheetStepClosers.length - 1] !== entry) return;
+      e.preventDefault();
+      e.stopPropagation();
+      entry.onBack();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      const idx = activeSheetStepClosers.lastIndexOf(entry);
+      if (idx >= 0) activeSheetStepClosers.splice(idx, 1);
+    };
+  }, [activeStep]);
+
+  if (!ctx) return null;
+
+  return (
+    <div
+      className={activeStep ? "sheet-step-enter flex flex-col flex-1 min-h-0" : "hidden"}
+      aria-hidden={!activeStep}
+    >
+      {activeStep && (
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border-subtle)] shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                haptic("light");
+                activeStep.onBack();
+              }}
+              aria-label="Back"
+              className="h-9 w-9 -ml-1.5 inline-flex items-center justify-center rounded-full text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] transition-colors shrink-0"
+            >
+              <ChevronLeft size={20} strokeWidth={2.2} />
+            </button>
+            <h3 className="text-[15px] font-semibold text-[var(--text-primary)] m-0 truncate">
+              {activeStep.title}
+            </h3>
+          </div>
+          {onCloseSheet && (
+            <button
+              type="button"
+              onClick={onCloseSheet}
+              aria-label="Close"
+              className="h-9 w-9 inline-flex items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors shrink-0"
+            >
+              <X size={17} />
+            </button>
+          )}
+        </div>
+      )}
+      <div ref={localSlotRef} className="flex flex-col flex-1 min-h-0 overflow-hidden" />
+    </div>
+  );
+}
+
+/**
+ * Wraps Step 1 content inside a `<SheetStepProvider>` so it hides cleanly when Step 2 is active,
+ * preserving form state and scroll position without unmounting.
+ */
+export function SheetStepRoot({
+  className = "",
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  const ctx = useSheetStep();
+  const hidden = Boolean(ctx?.activeStep);
+  const hadStepRef = useRef(false);
+  const [returning, setReturning] = useState(false);
+
+  useEffect(() => {
+    if (hidden) {
+      hadStepRef.current = true;
+      setReturning(false);
+    } else if (hadStepRef.current) {
+      hadStepRef.current = false;
+      setReturning(true);
+      const timer = window.setTimeout(() => setReturning(false), 240);
+      return () => window.clearTimeout(timer);
+    }
+  }, [hidden]);
+
+  return (
+    <div
+      className={`${hidden ? "hidden" : returning ? "sheet-step-return" : "contents"} ${className}`.trim()}
+      aria-hidden={hidden || undefined}
+    >
+      {children}
+    </div>
+  );
+}
 
 export function BottomSheet({
   open,
@@ -136,25 +309,30 @@ export function BottomSheet({
         className={`np-sheet w-full sm:max-w-md bg-[var(--bg-surface)] text-[var(--text-primary)] rounded-t-3xl sm:rounded-2xl shadow-2xl border border-[var(--border-subtle)] max-h-[85dvh] flex flex-col overflow-hidden ${closing ? "is-closing" : ""}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div {...handleProps}>
-          <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
-            <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" aria-hidden="true" />
-          </div>
-          <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--border-subtle)]">
-            <h3 className="text-[15px] font-semibold text-[var(--text-primary)] m-0">
-              {title || "Choose an option"}
-            </h3>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close picker"
-              className="h-9 w-9 inline-flex items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors"
-            >
-              <X size={17} />
-            </button>
-          </div>
-        </div>
-        {children}
+        <SheetStepProvider>
+          <SheetStepRoot>
+            <div {...handleProps}>
+              <div className="flex justify-center pt-2.5 pb-1 sm:hidden">
+                <span className="h-1 w-9 rounded-full bg-[var(--border-strong)]" aria-hidden="true" />
+              </div>
+              <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--border-subtle)]">
+                <h3 className="text-[15px] font-semibold text-[var(--text-primary)] m-0">
+                  {title || "Choose an option"}
+                </h3>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="Close picker"
+                  className="h-9 w-9 inline-flex items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  <X size={17} />
+                </button>
+              </div>
+            </div>
+            {children}
+          </SheetStepRoot>
+          <SheetStepSlot onCloseSheet={onClose} />
+        </SheetStepProvider>
       </div>
     </div>,
     document.body,
@@ -194,14 +372,33 @@ export function SheetSelect({
 }) {
   const [internalOpen, setInternalOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const stepId = useId();
+  const sheetStep = useSheetStep();
   const isControlled = controlledOpen !== undefined;
   const open = isControlled ? controlledOpen : internalOpen;
 
-  const setOpen = (next: boolean) => {
+  const setOpen = useCallback((next: boolean) => {
     if (next) setQuery("");
     if (!isControlled) setInternalOpen(next);
     onOpenChange?.(next);
-  };
+  }, [isControlled, onOpenChange]);
+
+  const stepTitle = title || ariaLabel || "Select";
+  useEffect(() => {
+    if (!sheetStep) return;
+    if (open) {
+      sheetStep.openStep({
+        id: stepId,
+        title: stepTitle,
+        onBack: () => setOpen(false),
+      });
+    } else {
+      sheetStep.closeStep(stepId);
+    }
+    return () => {
+      sheetStep.closeStep(stepId);
+    };
+  }, [open, sheetStep, stepId, stepTitle, setOpen]);
 
   const selected = useMemo(
     () => options.find((opt) => opt.value === value),
@@ -245,11 +442,9 @@ export function SheetSelect({
         </button>
       )}
 
-      <BottomSheet
-        open={open}
-        title={title || ariaLabel || "Select"}
-        onClose={() => setOpen(false)}
-      >
+      {(() => {
+        const panel = (
+          <>
         {searchable && (
           <div className="px-4 pt-3 pb-2 border-b border-[var(--border-subtle)]">
             <div className="relative flex items-center">
@@ -327,7 +522,23 @@ export function SheetSelect({
             })
           )}
         </div>
-      </BottomSheet>
+          </>
+        );
+        if (sheetStep) {
+          return open && sheetStep.slotEl
+            ? createPortal(panel, sheetStep.slotEl)
+            : null;
+        }
+        return (
+          <BottomSheet
+            open={open}
+            title={stepTitle}
+            onClose={() => setOpen(false)}
+          >
+            {panel}
+          </BottomSheet>
+        );
+      })()}
     </>
   );
 }
@@ -542,6 +753,23 @@ export function DateTimeSheetPicker({
   showIcon?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const stepId = useId();
+  const sheetStep = useSheetStep();
+  useEffect(() => {
+    if (!sheetStep) return;
+    if (open) {
+      sheetStep.openStep({
+        id: stepId,
+        title,
+        onBack: () => setOpen(false),
+      });
+    } else {
+      sheetStep.closeStep(stepId);
+    }
+    return () => {
+      sheetStep.closeStep(stepId);
+    };
+  }, [open, sheetStep, stepId, title]);
   const [todayYmd, setTodayYmd] = useState(
     () => dayKey(new Date(), timezone) || new Date().toISOString().slice(0, 10),
   );
@@ -550,6 +778,7 @@ export function DateTimeSheetPicker({
   );
   const [viewYear, setViewYear] = useState(draft.year);
   const [viewMonth, setViewMonth] = useState(draft.month);
+  const [monthSlideDir, setMonthSlideDir] = useState<"next" | "prev" | null>(null);
   const calTouchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   function openSheet() {
@@ -561,6 +790,7 @@ export function DateTimeSheetPicker({
     setDraft(initial);
     setViewYear(initial.year);
     setViewMonth(initial.month);
+    setMonthSlideDir(null);
     haptic("light");
     setOpen(true);
   }
@@ -594,6 +824,7 @@ export function DateTimeSheetPicker({
 
   function stepMonth(delta: number) {
     haptic("selection");
+    setMonthSlideDir(delta > 0 ? "next" : "prev");
     const next = new Date(Date.UTC(viewYear, viewMonth + delta, 1));
     setViewYear(next.getUTCFullYear());
     setViewMonth(next.getUTCMonth());
@@ -604,6 +835,11 @@ export function DateTimeSheetPicker({
     const chipYmd = `${String(target.year).padStart(4, "0")}-${pad2(target.month + 1)}-${pad2(target.day)}`;
     if (minYmd && chipYmd < minYmd) return;
     haptic("selection");
+    const curKey = viewYear * 12 + viewMonth;
+    const nextKey = target.year * 12 + target.month;
+    if (nextKey !== curKey) {
+      setMonthSlideDir(nextKey > curKey ? "next" : "prev");
+    }
     setDraft((prev) => ({ ...prev, ...target }));
     setViewYear(target.year);
     setViewMonth(target.month);
@@ -659,7 +895,9 @@ export function DateTimeSheetPicker({
         </span>
       </button>
 
-      <BottomSheet open={open} title={title} onClose={() => setOpen(false)}>
+      {(() => {
+        const panel = (
+          <>
         <div className="overflow-y-auto px-4 py-3 space-y-3.5">
           <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {[
@@ -732,7 +970,16 @@ export function DateTimeSheetPicker({
               >
                 <ChevronLeft size={16} />
               </button>
-              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+              <span
+                key={`label-${viewYear}-${viewMonth}`}
+                className={`text-[13px] font-semibold text-[var(--text-primary)] ${
+                  monthSlideDir === "next"
+                    ? "cal-month-slide-next"
+                    : monthSlideDir === "prev"
+                      ? "cal-month-slide-prev"
+                      : ""
+                }`}
+              >
                 {monthLabel}
               </span>
               <button
@@ -756,7 +1003,17 @@ export function DateTimeSheetPicker({
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-y-1 text-center">
+            <div className="overflow-hidden">
+            <div
+              key={`grid-${viewYear}-${viewMonth}`}
+              className={`grid grid-cols-7 gap-y-1 text-center ${
+                monthSlideDir === "next"
+                  ? "cal-month-slide-next"
+                  : monthSlideDir === "prev"
+                    ? "cal-month-slide-prev"
+                    : ""
+              }`}
+            >
               {calendarCells.map((cell, idx) => {
                 if (!cell) return <span key={`empty-${idx}`} />;
                 const isSelected = cell.ymd === selectedYmd;
@@ -788,6 +1045,7 @@ export function DateTimeSheetPicker({
                   </button>
                 );
               })}
+            </div>
             </div>
           </div>
 
@@ -843,7 +1101,19 @@ export function DateTimeSheetPicker({
             Done
           </button>
         </div>
-      </BottomSheet>
+          </>
+        );
+        if (sheetStep) {
+          return open && sheetStep.slotEl
+            ? createPortal(panel, sheetStep.slotEl)
+            : null;
+        }
+        return (
+          <BottomSheet open={open} title={title} onClose={() => setOpen(false)}>
+            {panel}
+          </BottomSheet>
+        );
+      })()}
     </>
   );
 }

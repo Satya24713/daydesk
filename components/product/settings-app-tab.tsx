@@ -1,8 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Compass, Download, HardDriveDownload, Monitor, Moon, Sun, Upload } from "lucide-react";
+import { Compass, Download, HardDriveDownload, Monitor, Moon, Sparkles, Sun, Upload } from "lucide-react";
 import { api } from "@/lib/client";
 import { exportWorkspaceBackup, importWorkspaceBackup } from "@/lib/backup";
+import { haptic, readHapticsEnabled, saveHapticsEnabled } from "@/lib/haptics";
+import {
+  readLaunchSplashEnabled,
+  saveLaunchSplashEnabled,
+} from "@/components/ui/launch-splash";
 import {
   readThemePreference,
   saveThemePreference,
@@ -31,6 +36,12 @@ export function SettingsAppTab({
 }) {
   const [confirmImport, setConfirmImport] = useState<File | "native" | null>(null);
   const [themePref, setThemePref] = useState<ThemePreference>(() => readThemePreference());
+  const [launchSplashEnabled, setLaunchSplashEnabled] = useState<boolean>(() =>
+    readLaunchSplashEnabled(),
+  );
+  const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(() =>
+    readHapticsEnabled(),
+  );
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -99,17 +110,23 @@ export function SettingsAppTab({
 
   return (
     <div role="tabpanel" key="app" className="st-pref-stack st-tabpanel-enter">
-      <div className="st-pref-card">
+      <section className="st-pref-card">
         <div className="st-pref-head">
-          <span className="st-pref-icon" aria-hidden="true">
-            {themePref === "dark" ? <Moon size={17} /> : themePref === "system" ? <Monitor size={17} /> : <Sun size={17} />}
-          </span>
-          <div>
+          <div className="st-pref-heading">
+            <span className="st-pref-icon" aria-hidden="true">
+              {themePref === "dark" ? (
+                <Moon size={15} strokeWidth={2.1} />
+              ) : themePref === "system" ? (
+                <Monitor size={15} strokeWidth={2.1} />
+              ) : (
+                <Sun size={15} strokeWidth={2.1} />
+              )}
+            </span>
             <h3 className="st-pref-title">Appearance</h3>
-            <p className="st-pref-sub">
-              Espresso &amp; Linen in daylight, warm walnut dark mode at night.
-            </p>
           </div>
+          <p className="st-pref-sub">
+            Espresso &amp; Linen in daylight, warm walnut dark mode at night.
+          </p>
         </div>
         <div className="st-theme-grid" role="radiogroup" aria-label="Appearance theme">
           {(
@@ -127,40 +144,92 @@ export function SettingsAppTab({
               className={`st-theme-option ${themePref === id ? "is-active" : ""}`}
               onClick={() => selectTheme(id)}
             >
-              <Icon size={16} aria-hidden="true" />
+              <Icon size={15} strokeWidth={2} aria-hidden="true" />
               <span>{label}</span>
             </button>
           ))}
         </div>
-      </div>
+      </section>
 
-      <div className="st-pref-card">
+      <section className="st-pref-card">
         <div className="st-pref-head">
-          <span className="st-pref-icon" aria-hidden="true">
-            <HardDriveDownload size={17} />
-          </span>
-          <div>
-            <h3 className="st-pref-title">Safe copy of your data</h3>
-            <p className="st-pref-sub">
-              Android cloud backup is off for privacy. Save a local .zip copy anytime.
-            </p>
+          <div className="st-pref-heading">
+            <span className="st-pref-icon" aria-hidden="true">
+              <Sparkles size={15} strokeWidth={2.1} />
+            </span>
+            <h3 className="st-pref-title">Motion &amp; Haptics</h3>
           </div>
         </div>
-        <div className="st-backup-stats tabular">
-          <span className="st-backup-pill">
-            {totalTasks} {totalTasks === 1 ? "task" : "tasks"}
-          </span>
-          <span className="st-backup-pill">
-            {data.metrics.length} {data.metrics.length === 1 ? "tracker" : "trackers"}
-          </span>
-          <span className="st-backup-pill">
-            {totalEntries} {totalEntries === 1 ? "entry" : "entries"}
-          </span>
-          <span className="st-backup-pill">{totalJournal} journal</span>
-          <span className="st-backup-pill">
-            {data.memories.length} {data.memories.length === 1 ? "memory" : "memories"}
-          </span>
+        <div className="st-autonomy-list">
+          <label className="st-autonomy-row" style={{ padding: "6px 0" }}>
+            <span className="st-autonomy-copy">
+              <span className="st-cat-title">App opening animation</span>
+              <span className="st-cat-sub">
+                Show the Daydesk sunrise greeting when opening the app.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="st-switch"
+              checked={launchSplashEnabled}
+              aria-label="App opening animation"
+              onChange={(e) => {
+                const next = e.target.checked;
+                haptic("selection");
+                setLaunchSplashEnabled(next);
+                saveLaunchSplashEnabled(next);
+              }}
+            />
+          </label>
+          <label className="st-autonomy-row" style={{ padding: "6px 0" }}>
+            <span className="st-autonomy-copy">
+              <span className="st-cat-title">Vibration &amp; haptics</span>
+              <span className="st-cat-sub">
+                Tactile feedback when tapping buttons, swiping tasks, or toggling switches.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              className="st-switch"
+              data-no-haptic="true"
+              checked={hapticsEnabled}
+              aria-label="Vibration and haptics"
+              onChange={(e) => {
+                const next = e.target.checked;
+                setHapticsEnabled(next);
+                saveHapticsEnabled(next);
+                if (next) haptic("selection");
+              }}
+            />
+          </label>
         </div>
+      </section>
+
+      <section className="st-pref-card">
+        <div className="st-pref-head">
+          <div className="st-pref-heading">
+            <span className="st-pref-icon" aria-hidden="true">
+              <HardDriveDownload size={15} strokeWidth={2.1} />
+            </span>
+            <h3 className="st-pref-title">Safe copy of your data</h3>
+          </div>
+          <p className="st-pref-sub">
+            Android cloud backup is off for privacy. Save a local .zip copy anytime.
+          </p>
+        </div>
+        <p className="st-backup-stats tabular">
+          {totalTasks} {totalTasks === 1 ? "task" : "tasks"}
+          <span className="st-stat-dot" aria-hidden="true">·</span>
+          {data.metrics.length} {data.metrics.length === 1 ? "tracker" : "trackers"}
+          <span className="st-stat-dot" aria-hidden="true">·</span>
+          {totalEntries} {totalEntries === 1 ? "entry" : "entries"}
+          <span className="st-stat-dot" aria-hidden="true">·</span>
+          {totalJournal} journal
+          <span className="st-stat-dot" aria-hidden="true">·</span>
+          {data.memories.length} {data.memories.length === 1 ? "memory" : "memories"}
+        </p>
         <input
           ref={importInputRef}
           type="file"
@@ -243,24 +312,24 @@ export function SettingsAppTab({
             ? "Saves your Daydesk database, manifest.json, and all Markdown memories. API key stays locked in Android Keystore."
             : "Downloads workspace.json, manifest.json, and all Markdown memories in a single .zip file. Never includes your API key."}
         </p>
-      </div>
+      </section>
 
       {onOpenTour && (
-        <div className="st-pref-card">
+        <section className="st-pref-card">
           <div className="st-pref-head">
-            <span className="st-pref-icon" aria-hidden="true">
-              <Compass size={17} />
-            </span>
-            <div>
+            <div className="st-pref-heading">
+              <span className="st-pref-icon" aria-hidden="true">
+                <Compass size={15} strokeWidth={2.1} />
+              </span>
               <h3 className="st-pref-title">Interactive App Tour</h3>
-              <p className="st-pref-sub">
-                Take a quick 5-card walkthrough of tasks, journal, trackers, AI, and widgets.
-              </p>
             </div>
+            <p className="st-pref-sub">
+              Take a quick 5-card walkthrough of tasks, journal, trackers, AI, and widgets.
+            </p>
           </div>
           <button
             type="button"
-            className="st-btn st-btn-secondary w-full"
+            className="st-btn st-btn-secondary st-pref-pill-btn w-full"
             onClick={() => {
               onClose();
               onOpenTour();
@@ -269,7 +338,7 @@ export function SettingsAppTab({
             <Compass size={15} aria-hidden="true" />
             <span>Launch Interactive App Tour</span>
           </button>
-        </div>
+        </section>
       )}
 
       {error && (

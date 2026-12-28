@@ -16,9 +16,12 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 
+import android.view.Display;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -34,6 +37,9 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.WebViewAssetLoader;
 import java.util.ArrayList;
@@ -50,6 +56,7 @@ import java.util.concurrent.Executors;
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private FrameLayout rootLayout;
+    private View navBarScrimView;
     private DatabaseHelper dbHelper;
     private AndroidBridge bridge;
     private ValueCallback<Uri[]> fileCallback;
@@ -83,18 +90,51 @@ public class MainActivity extends AppCompatActivity {
         voiceController = new VoiceController(getApplicationContext());
 
         rootLayout = new FrameLayout(this);
-        rootLayout.setFitsSystemWindows(true);
         String savedUiTheme = getSharedPreferences(AndroidBridge.PREFS_NAME, Context.MODE_PRIVATE)
                 .getString("ui_theme", "light");
-        applySystemBarsTheme("dark".equals(savedUiTheme) ? "dark" : "light");
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("dark".equals(savedUiTheme) ? "#1B1612" : "#F4EEE4"));
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         rootLayout.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
+
+        navBarScrimView = new View(this);
+        FrameLayout.LayoutParams scrimParams = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                Gravity.BOTTOM
+        );
+        rootLayout.addView(navBarScrimView, scrimParams);
+
+        applySystemBarsTheme("dark".equals(savedUiTheme) ? "dark" : "light");
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, windowInsets) -> {
+            Insets sysBars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottomInset = Math.max(sysBars.bottom, ime.bottom);
+            FrameLayout.LayoutParams webParams = (FrameLayout.LayoutParams) webView.getLayoutParams();
+            if (webParams.leftMargin != sysBars.left
+                    || webParams.topMargin != sysBars.top
+                    || webParams.rightMargin != sysBars.right
+                    || webParams.bottomMargin != bottomInset) {
+                webParams.setMargins(sysBars.left, sysBars.top, sysBars.right, bottomInset);
+                webView.setLayoutParams(webParams);
+            }
+            int scrimHeight = ime.bottom > 0 ? 0 : sysBars.bottom;
+            FrameLayout.LayoutParams bottomParams = (FrameLayout.LayoutParams) navBarScrimView.getLayoutParams();
+            if (bottomParams.height != scrimHeight) {
+                bottomParams.height = scrimHeight;
+                navBarScrimView.setLayoutParams(bottomParams);
+            }
+            return WindowInsetsCompat.CONSUMED;
+        });
+
         setContentView(rootLayout);
+        ViewCompat.requestApplyInsets(rootLayout);
+        enableHighRefreshRate();
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -208,6 +248,33 @@ public class MainActivity extends AppCompatActivity {
 
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html");
         exportExecutor.execute(() -> AlarmScheduler.rescheduleAll(getApplicationContext()));
+    }
+
+    private void enableHighRefreshRate() {
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            Display display = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? getDisplay()
+                    : getWindowManager().getDefaultDisplay();
+            if (display == null) return;
+            Display.Mode current = display.getMode();
+            Display.Mode[] modes = display.getSupportedModes();
+            if (current == null || modes == null || modes.length == 0) return;
+            Display.Mode best = current;
+            for (Display.Mode mode : modes) {
+                if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+                        && mode.getPhysicalHeight() == current.getPhysicalHeight()
+                        && mode.getRefreshRate() > best.getRefreshRate()) {
+                    best = mode;
+                }
+            }
+            WindowManager.LayoutParams lp = window.getAttributes();
+            if (best.getModeId() != lp.preferredDisplayModeId) {
+                lp.preferredDisplayModeId = best.getModeId();
+                window.setAttributes(lp);
+            }
+        } catch (Exception ignored) { }
     }
 
     @Override
@@ -585,14 +652,15 @@ public class MainActivity extends AppCompatActivity {
     @SuppressWarnings("deprecation")
     public void applySystemBarsTheme(String resolvedMode) {
         boolean isDark = "dark".equals(resolvedMode);
-        int barColor = Color.parseColor(isDark ? "#14100D" : "#E8DFD2");
-        int bgColor = Color.parseColor(isDark ? "#1B1612" : "#F4EEE4");
+        int statusBarColor = Color.parseColor(isDark ? "#14100D" : "#EFE6D8");
+        int navBarColor = Color.parseColor(isDark ? "#221B16" : "#FFFDF8");
+        int bgColor = Color.parseColor(isDark ? "#14100D" : "#EFE6D8");
 
         Window window = getWindow();
         if (window != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                window.setStatusBarColor(barColor);
-                window.setNavigationBarColor(barColor);
+                window.setStatusBarColor(statusBarColor);
+                window.setNavigationBarColor(navBarColor);
             }
             WindowInsetsControllerCompat controller =
                     new WindowInsetsControllerCompat(window, window.getDecorView());
@@ -604,6 +672,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (webView != null) {
             webView.setBackgroundColor(bgColor);
+        }
+        if (navBarScrimView != null) {
+            navBarScrimView.setBackgroundColor(navBarColor);
         }
     }
 

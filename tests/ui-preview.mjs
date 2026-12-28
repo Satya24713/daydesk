@@ -324,6 +324,29 @@ function handleCollectionRoute(pathname, method, res, payload, send) {
   return true;
 }
 
+function normalizePreviewSubtasks(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      if (typeof item === "string") {
+        const title = item.trim();
+        return title ? { id: crypto.randomUUID(), title, done: false } : null;
+      }
+      if (item && typeof item === "object") {
+        const title = String(item.title || "").trim();
+        if (!title) return null;
+        return {
+          id: typeof item.id === "string" && item.id.trim() ? item.id.trim() : crypto.randomUUID(),
+          title,
+          done: Boolean(item.done),
+        };
+      }
+      return null;
+    })
+    .filter(Boolean)
+    .slice(0, 30);
+}
+
 function handleTasksRoute(pathname, method, res, payload, send) {
   if (pathname === "/api/tasks" && method === "POST") {
     const id = crypto.randomUUID();
@@ -337,6 +360,7 @@ function handleTasksRoute(pathname, method, res, payload, send) {
       due_at: payload.due_at ?? null,
       done: 0,
       completed_at: null,
+      subtasks: normalizePreviewSubtasks(payload.subtasks),
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     });
@@ -352,7 +376,13 @@ function handleTasksRoute(pathname, method, res, payload, send) {
     return true;
   }
   if (method === "PATCH") {
-    Object.assign(task, payload, { updated_at: new Date().toISOString() });
+    const { subtasks, add_subtasks, ...rest } = payload;
+    Object.assign(task, rest, { updated_at: new Date().toISOString() });
+    if (subtasks !== undefined) {
+      task.subtasks = normalizePreviewSubtasks(subtasks);
+    } else if (Array.isArray(add_subtasks)) {
+      task.subtasks = [...(task.subtasks || []), ...normalizePreviewSubtasks(add_subtasks)].slice(0, 30);
+    }
     if ("done" in payload) {
       task.done = payload.done ? 1 : 0;
       task.completed_at = task.done ? new Date().toISOString() : null;
@@ -468,12 +498,18 @@ function applyPreviewAction(a, index, createdMetrics) {
       due_at: a.due_at ?? null,
       done: 0,
       completed_at: null,
+      subtasks: normalizePreviewSubtasks(a.subtasks),
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     });
   } else if (a.type === "task_update") {
     const t = data.tasks.find((x) => x.id === a.id);
-    if (t) Object.assign(t, a, { done: a.done === undefined ? t.done : a.done ? 1 : 0 });
+    if (t) {
+      const { subtasks, add_subtasks, ...rest } = a;
+      Object.assign(t, rest, { done: a.done === undefined ? t.done : a.done ? 1 : 0 });
+      if (subtasks !== undefined) t.subtasks = normalizePreviewSubtasks(subtasks);
+      else if (Array.isArray(add_subtasks)) t.subtasks = [...(t.subtasks || []), ...normalizePreviewSubtasks(add_subtasks)].slice(0, 30);
+    }
   } else if (a.type === "task_delete") {
     data.tasks = data.tasks.filter((x) => x.id !== a.id);
   } else if (a.type === "metric") {

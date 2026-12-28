@@ -15,6 +15,7 @@ import type {
   Reminder,
   Message,
   Profile,
+  Subtask,
   Task,
 } from "./types";
 import type { ToolActivityEvent } from "./stream-channel";
@@ -188,6 +189,15 @@ export function safeAssistantResult(value: unknown) {
     value.auto_applied === 1 ||
     value.autoApplied === true;
   const canUndo = value.can_undo === true || value.can_undo === 1;
+  const linkedTrackers = Array.isArray(value.linkedTrackers)
+    ? value.linkedTrackers
+        .filter(object)
+        .map((item) => ({
+          taskId: str(item.taskId),
+          metricId: str(item.metricId),
+        }))
+        .filter((item) => Boolean(item.taskId))
+    : undefined;
   return {
     id: value.id,
     userId: typeof value.userId === "string" ? value.userId : undefined,
@@ -199,6 +209,7 @@ export function safeAssistantResult(value: unknown) {
     ...(autoApplied ? { auto_applied: true } : {}),
     ...(canUndo ? { can_undo: true } : {}),
     ...(toolTrace ? { tool_trace: toolTrace } : {}),
+    ...(linkedTrackers?.length ? { linkedTrackers } : {}),
     actions: proposal.actions,
     proposal_error:
       typeof value.proposal_error === "string"
@@ -215,23 +226,48 @@ function nullableStr(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function parseSafeSubtasks(raw: unknown): Subtask[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: Subtask[] = [];
+  for (let i = 0; i < Math.min(raw.length, 30); i++) {
+    const item = raw[i];
+    if (!object(item)) continue;
+    const title = typeof item.title === "string" ? item.title.trim() : "";
+    if (!title) continue;
+    const id =
+      typeof item.id === "string" && item.id.trim()
+        ? item.id.trim().slice(0, 64)
+        : `sub-${i}`;
+    out.push({
+      id,
+      title: title.slice(0, 200),
+      done: item.done === true || item.done === 1,
+    });
+  }
+  return out.length ? out : undefined;
+}
+
 function parseSafeTasks(raw: unknown): Task[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((t): t is Record<string, unknown> => object(t) && typeof t.id === "string" && typeof t.title === "string")
-    .map((t) => ({
-      id: t.id as string,
-      title: t.title as string,
-      notes: str(t.notes),
-      tag: str(t.tag),
-      kind: t.kind === "event" ? "event" : "task",
-      priority: t.priority === "high" || t.priority === "low" ? t.priority : "normal",
-      due_at: nullableStr(t.due_at),
-      done: t.done === true || t.done === 1 ? 1 : 0,
-      completed_at: nullableStr(t.completed_at),
-      created_at: str(t.created_at),
-      updated_at: str(t.updated_at),
-    }));
+    .map((t) => {
+      const subtasks = parseSafeSubtasks(t.subtasks);
+      return {
+        id: t.id as string,
+        title: t.title as string,
+        notes: str(t.notes),
+        tag: str(t.tag),
+        kind: t.kind === "event" ? "event" : "task",
+        priority: t.priority === "high" || t.priority === "low" ? t.priority : "normal",
+        due_at: nullableStr(t.due_at),
+        done: t.done === true || t.done === 1 ? 1 : 0,
+        completed_at: nullableStr(t.completed_at),
+        created_at: str(t.created_at),
+        updated_at: str(t.updated_at),
+        ...(subtasks ? { subtasks } : {}),
+      };
+    });
 }
 
 function parseSafeJournal(raw: unknown): Journal[] {

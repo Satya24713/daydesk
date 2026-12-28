@@ -144,7 +144,8 @@ function SearchCalmState({
                 <button
                   key={t.id}
                   type="button"
-                  className="ss-quick-tag-chip"
+                  className="ss-quick-tag-chip has-tag"
+                  style={colors as CSSProperties}
                   onClick={() => onPickTag(t.name)}
                 >
                   <span
@@ -164,7 +165,7 @@ function SearchCalmState({
       {upNextTasks.length > 0 && (
         <div className="ss-group">
           <p className="ss-section-label">Up next</p>
-          <div className="ss-result-list">
+          <div className="ss-result-list ss-task-list">
             {upNextTasks.map((task, idx) => {
               const colors = task.tag
                 ? (tagColors(task.tag, tags) as CSSProperties)
@@ -175,22 +176,21 @@ function SearchCalmState({
                   key={task.id}
                   type="button"
                   data-ss-item
-                  className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
-                  style={{ ...colors, ...staggerStyle(idx) }}
+                  className={`ss-task-card ${task.tag ? "has-tag" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  style={colors}
                   onClick={() => onSelectTask(task)}
                 >
-                  <span className="ss-check-visual" aria-hidden="true" />
+                  <span
+                    className={`ss-prio-dot is-${task.priority}`}
+                    title={`${priorityLabel(task.priority)} priority`}
+                  />
                   <div className="ss-task-main">
                     <p className="ss-task-title">{task.title}</p>
                     <div className="ss-task-meta">{schedule}</div>
                   </div>
                   <div className="ss-task-right">
                     {task.tag && <span className="ss-cat-tag">{task.tag}</span>}
-                    <span
-                      className={`ss-prio-dot is-${task.priority}`}
-                      title={`${priorityLabel(task.priority)} priority`}
-                    />
-                    <ChevronRight size={15} className="ss-chevron" />
+                    <span className="ss-check-visual" aria-hidden="true" />
                   </div>
                 </button>
               );
@@ -233,7 +233,8 @@ function SearchResultsList({
                   key={g.id}
                   type="button"
                   data-ss-item
-                  className={`ss-quick-tag-chip ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  className={`ss-quick-tag-chip has-tag ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  style={colors as CSSProperties}
                   onClick={() => onTrigger({ kind: "tag", tag: g.name })}
                 >
                   <span
@@ -255,7 +256,7 @@ function SearchResultsList({
       {results.tasks.length > 0 && (
         <div className="ss-group">
           <p className="ss-section-label">Tasks ({results.tasks.length})</p>
-          <div className="ss-result-list">
+          <div className="ss-result-list ss-task-list">
             {results.tasks.map(({ task, schedule }, i) => {
               const idx = taskOffset + i;
               const colors = task.tag
@@ -267,13 +268,14 @@ function SearchResultsList({
                   key={task.id}
                   type="button"
                   data-ss-item
-                  className={`ss-task-card ss-stagger-item ${task.tag ? "has-tag" : ""} ${isDone ? "is-done" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
-                  style={{ ...colors, ...staggerStyle(idx) }}
+                  className={`ss-task-card ${task.tag ? "has-tag" : ""} ${isDone ? "is-done" : ""} ${idx === activeIndex ? "is-highlighted" : ""}`}
+                  style={colors}
                   onClick={() => onTrigger({ kind: "task", task })}
                 >
-                  <span className="ss-check-visual" aria-hidden="true">
-                    {isDone && <Check size={13} strokeWidth={3} />}
-                  </span>
+                  <span
+                    className={`ss-prio-dot is-${task.priority}`}
+                    title={`${priorityLabel(task.priority)} priority`}
+                  />
                   <div className="ss-task-main">
                     <p className="ss-task-title">
                       <HighlightedText text={task.title} query={trimmedQuery} />
@@ -288,11 +290,9 @@ function SearchResultsList({
                         <HighlightedText text={task.tag} query={trimmedQuery} />
                       </span>
                     )}
-                    <span
-                      className={`ss-prio-dot is-${task.priority}`}
-                      title={`${priorityLabel(task.priority)} priority`}
-                    />
-                    <ChevronRight size={15} className="ss-chevron" />
+                    <span className="ss-check-visual" aria-hidden="true">
+                      {isDone && <Check size={13} strokeWidth={3} />}
+                    </span>
                   </div>
                 </button>
               );

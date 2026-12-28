@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  type CSSProperties,
 } from "react";
 import {
   CalendarDays,
@@ -13,8 +14,9 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { haptic } from "@/lib/haptics";
-import { TopHeaderActions } from "./top-header-actions";
-import type { Reminder, Task } from "@/lib/types";
+import type { Reminder, Subtask, Task } from "@/lib/types";
+import type { Metric } from "@/lib/tracking";
+import { getLinkedTrackerId } from "@/lib/task-tracker-links";
 import {
   HORIZONS,
   type Horizon,
@@ -67,31 +69,24 @@ function UpcomingTagFilter({
 
   if (!tags.length) return null;
   const activeColors = tag ? tagColorMap.get(tag) : undefined;
-  const activeStyle = activeColors
-    ? {
-        backgroundColor: activeColors["--tag-bg"],
-        color: activeColors["--tag-color"],
-        borderColor: activeColors["--tag-border"],
-      }
-    : undefined;
+  const activeTagVars = activeColors ? (activeColors as CSSProperties) : undefined;
 
   return (
     <div className="up-tag-pop-wrap" ref={wrapRef}>
-      <div className="up-split-pill">
+      <div
+        className={`up-split-pill ${tag ? "is-tagged" : ""}`}
+        style={activeTagVars}
+      >
         <button
           type="button"
           className={`up-util-btn ${tag ? "is-tagged" : ""} ${open ? "is-open" : ""}`}
           aria-expanded={open}
           aria-label="Filter by tag"
-          style={activeStyle}
           onClick={onToggleOpen}
         >
           {tag ? (
             <>
-              <span
-                className="up-tag-dot"
-                style={{ background: activeColors?.["--tag-color"] || "#0d9488" }}
-              />
+              <span className="up-tag-dot" />
               <span>{tag}</span>
             </>
           ) : (
@@ -110,7 +105,6 @@ function UpcomingTagFilter({
             type="button"
             className="up-util-clear"
             aria-label={`Clear ${tag} filter`}
-            style={activeStyle}
             onClick={() => onSetTag("")}
           >
             <X size={12} />
@@ -146,15 +140,7 @@ function UpcomingTagFilter({
                   type="button"
                   className={`up-tag-pop-chip ${active ? "is-active" : ""}`}
                   aria-pressed={active}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: colors?.["--tag-bg"],
-                          color: colors?.["--tag-color"],
-                          borderColor: colors?.["--tag-border"],
-                        }
-                      : undefined
-                  }
+                  style={colors ? (colors as CSSProperties) : undefined}
                   onClick={() => {
                     onSetTag(active ? "" : t);
                     onClose();
@@ -187,6 +173,7 @@ export const UpcomingView = memo(function UpcomingView({
   recovery,
   tasks,
   reminders = [],
+  metrics = [],
   upcomingVisibleTasks,
   upcomingGroups,
   horizon,
@@ -201,8 +188,6 @@ export const UpcomingView = memo(function UpcomingView({
   today,
   now,
   busyIds,
-  onOpenSearch,
-  onOpenSettings,
   onNewTask,
   onSelectHorizon,
   onSetCalendarDate,
@@ -211,12 +196,14 @@ export const UpcomingView = memo(function UpcomingView({
   onToggleTask,
   onSnoozeTask,
   onEditTask,
+  onUpdateSubtasks,
   onLoadArchive,
   onRefreshWorkspace,
 }: {
   recovery: boolean;
   tasks: Task[];
   reminders?: Reminder[];
+  metrics?: Metric[];
   upcomingVisibleTasks: Task[];
   upcomingGroups: UpcomingGroup[];
   horizon: Horizon;
@@ -241,11 +228,17 @@ export const UpcomingView = memo(function UpcomingView({
   onToggleTask: (task: Task) => void;
   onSnoozeTask: (task: Task) => void;
   onEditTask: (task: Task) => void;
+  onUpdateSubtasks?: (task: Task, subtasks: Subtask[]) => void;
   onLoadArchive?: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
 }) {
+  const metricTitleById = useMemo(
+    () => new Map(metrics.map((m) => [m.id, m.title])),
+    [metrics],
+  );
   const [upCalOpen, setUpCalOpen] = useState(false);
   const [upTagMenuOpen, setUpTagMenuOpen] = useState(false);
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
   const scrollListRef = useRef<HTMLDivElement | null>(null);
   const segListRef = useRef<HTMLDivElement | null>(null);
   const segBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -299,123 +292,131 @@ export const UpcomingView = memo(function UpcomingView({
             )}
             <header className="up-top-bar">
               <div className="up-title-group">
-                <h1 className="up-page-title">Upcoming horizon</h1>
+                <h1 className="up-page-title">Upcoming</h1>
                 <span className="up-count-badge" aria-label="Remaining upcoming items">
                   {horizon === "reminders" ? reminders.length : upcomingVisibleTasks.length}
                 </span>
               </div>
-              <TopHeaderActions
-                onOpenSearch={onOpenSearch}
-                onOpenSettings={onOpenSettings}
-                onNewTask={onNewTask}
-              />
-            </header>
-
-            <div ref={segListRef} className="up-segmented" role="tablist" aria-label="Time horizon">
-              <span
-                className="up-seg-thumb"
-                aria-hidden="true"
-                style={
-                  thumbBox
-                    ? {
-                        left: 0,
-                        width: `${thumbBox.width}px`,
-                        transform: `translate3d(${thumbBox.left}px, 0, 0)`,
-                      }
-                    : {
-                        width: `calc((100% - 6px) / ${HORIZONS.length})`,
-                        transform: `translate3d(${HORIZONS.indexOf(horizon) * 100}%, 0, 0)`,
-                      }
-                }
-              />
-              {HORIZON_TABS.map(([id, label]) => (
-                <button
-                  key={id}
-                  ref={(el) => {
-                    segBtnRefs.current[id] = el;
-                  }}
-                  role="tab"
-                  type="button"
-                  className="up-seg-btn"
-                  aria-selected={horizon === id}
-                  onClick={() => {
-                    onSelectHorizon(id);
-                    if (id === "unscheduled" || id === "reminders") {
-                      setUpCalOpen(false);
-                      onSetCalendarDate("");
-                    }
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {horizon !== "reminders" && (
-            <div className="up-utility-row">
-              <div className="up-utility-left">
-                {horizon !== "unscheduled" && (
-                  <div className="up-split-pill">
-                    <button
-                      type="button"
-                      className={`up-util-btn up-util-icon-btn ${calendarDate ? "is-active-blue" : ""} ${upCalOpen ? "is-open" : ""}`}
-                      aria-label="Toggle calendar"
-                      title={calendarTitle}
-                      aria-expanded={upCalOpen}
-                      onClick={() => {
-                        const scrollEl = scrollListRef.current;
-                        const isScrolledDown = Boolean(scrollEl && scrollEl.scrollTop > 24);
-                        if (upCalOpen && isScrolledDown) {
-                          scrollEl?.scrollTo({ top: 0, behavior: "smooth" });
-                        } else {
-                          const nextOpen = !upCalOpen;
-                          setUpCalOpen(nextOpen);
-                          if (nextOpen) {
-                            scrollEl?.scrollTo({ top: 0, behavior: "smooth" });
-                          }
-                        }
-                        setUpTagMenuOpen(false);
-                      }}
-                    >
-                      <CalendarDays size={15} />
-                    </button>
-                    {calendarDate && (
-                      <button
-                        type="button"
-                        className="up-util-clear is-active-blue"
-                        aria-label="Clear selected date"
-                        onClick={() => onSetCalendarDate("")}
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <UpcomingTagFilter
-                  tag={tag}
-                  tags={tags}
-                  tagColorMap={tagColorMap}
-                  pendingTagCounts={pendingTagCounts}
-                  open={upTagMenuOpen}
-                  onToggleOpen={() => setUpTagMenuOpen((v) => !v)}
-                  onSetTag={onSetTag}
-                  onClose={() => setUpTagMenuOpen(false)}
-                />
-              </div>
-
               <button
                 type="button"
-                className="up-util-btn"
-                aria-label="Switch sort order"
-                onClick={onCycleSort}
+                className="up-new-btn"
+                onClick={() => {
+                  haptic("light");
+                  onNewTask();
+                }}
               >
-                <SlidersHorizontal size={13} />
-                <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>Order:</span>
-                <strong>{sortLabel}</strong>
+                <Plus size={15} strokeWidth={2.25} aria-hidden="true" />
+                <span>New task</span>
               </button>
+            </header>
+
+            <div className="up-controls-card">
+              <div ref={segListRef} className="up-segmented" role="tablist" aria-label="Time horizon">
+                <span
+                  className="up-seg-thumb"
+                  aria-hidden="true"
+                  style={
+                    thumbBox
+                      ? {
+                          left: 0,
+                          width: `${thumbBox.width}px`,
+                          transform: `translate3d(${thumbBox.left}px, 0, 0)`,
+                        }
+                      : {
+                          width: `calc((100% - 6px) / ${HORIZONS.length})`,
+                          transform: `translate3d(${HORIZONS.indexOf(horizon) * 100}%, 0, 0)`,
+                        }
+                  }
+                />
+                {HORIZON_TABS.map(([id, label]) => (
+                  <button
+                    key={id}
+                    ref={(el) => {
+                      segBtnRefs.current[id] = el;
+                    }}
+                    role="tab"
+                    type="button"
+                    className="up-seg-btn"
+                    aria-selected={horizon === id}
+                    onClick={() => {
+                      onSelectHorizon(id);
+                      if (id === "unscheduled" || id === "reminders") {
+                        setUpCalOpen(false);
+                        onSetCalendarDate("");
+                      }
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {horizon !== "reminders" && (
+                <div className="up-utility-row">
+                  <div className="up-utility-left">
+                    {horizon !== "unscheduled" && (
+                      <div className="up-split-pill">
+                        <button
+                          type="button"
+                          className={`up-util-btn up-util-icon-btn ${calendarDate ? "is-active-blue" : ""} ${upCalOpen ? "is-open" : ""}`}
+                          aria-label="Toggle calendar"
+                          title={calendarTitle}
+                          aria-expanded={upCalOpen}
+                          onClick={() => {
+                            const scrollEl = scrollListRef.current;
+                            const isScrolledDown = Boolean(scrollEl && scrollEl.scrollTop > 24);
+                            if (upCalOpen && isScrolledDown) {
+                              scrollEl?.scrollTo({ top: 0, behavior: "smooth" });
+                            } else {
+                              const nextOpen = !upCalOpen;
+                              setUpCalOpen(nextOpen);
+                              if (nextOpen) {
+                                scrollEl?.scrollTo({ top: 0, behavior: "smooth" });
+                              }
+                            }
+                            setUpTagMenuOpen(false);
+                          }}
+                        >
+                          <CalendarDays size={15} />
+                        </button>
+                        {calendarDate && (
+                          <button
+                            type="button"
+                            className="up-util-clear is-active-blue"
+                            aria-label="Clear selected date"
+                            onClick={() => onSetCalendarDate("")}
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <UpcomingTagFilter
+                      tag={tag}
+                      tags={tags}
+                      tagColorMap={tagColorMap}
+                      pendingTagCounts={pendingTagCounts}
+                      open={upTagMenuOpen}
+                      onToggleOpen={() => setUpTagMenuOpen((v) => !v)}
+                      onSetTag={onSetTag}
+                      onClose={() => setUpTagMenuOpen(false)}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    className="up-util-btn"
+                    aria-label="Switch sort order"
+                    onClick={onCycleSort}
+                  >
+                    <SlidersHorizontal size={13} />
+                    <span style={{ color: "var(--text-muted)", fontWeight: 500 }}>Order:</span>
+                    <strong>{sortLabel}</strong>
+                  </button>
+                </div>
+              )}
             </div>
-            )}
           </div>
 
           <div className="up-scroll-content">
@@ -474,6 +475,7 @@ export const UpcomingView = memo(function UpcomingView({
                           key={task.id}
                           done={!!task.done}
                           disabled={busyIds.has(task.id)}
+                          expanded={expandedTaskId === task.id}
                           onSwipeComplete={() => onToggleTask(task)}
                           onSwipeSnooze={() => onSnoozeTask(task)}
                         >
@@ -482,8 +484,16 @@ export const UpcomingView = memo(function UpcomingView({
                             tags={tags}
                             timezone={tz}
                             busy={busyIds.has(task.id)}
+                            linkedTrackerTitle={metricTitleById.get(getLinkedTrackerId(task.id))}
+                            expanded={expandedTaskId === task.id}
+                            onToggleExpand={() => setExpandedTaskId((prev) => (prev === task.id ? null : task.id))}
                             onToggle={() => onToggleTask(task)}
                             onEdit={() => onEditTask(task)}
+                            onUpdateSubtasks={
+                              onUpdateSubtasks
+                                ? (next) => onUpdateSubtasks(task, next)
+                                : undefined
+                            }
                           />
                         </SwipeableTaskRow>
                       ))}

@@ -8,26 +8,14 @@
     <title>Daydesk — A little more headspace</title>
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <style>
-      html, body { margin: 0; background: #f4eee4; color: #241b13; font-family: system-ui, -apple-system, sans-serif; }
-      .boot-shell { min-height: 100vh; padding: 20px 18px; box-sizing: border-box; background: #f4eee4; }
-      .boot-bar { height: 22px; width: 42%; border-radius: 8px; background: #e8dfd2; margin-bottom: 18px; }
-      .boot-card { height: 64px; border-radius: 16px; background: #fffcf7; border: 1px solid #d9cebd; margin-bottom: 10px; }
+      html, body { margin: 0; background: #efe6d8; color: #241b13; font-family: system-ui, -apple-system, sans-serif; }
       @media (prefers-color-scheme: dark) {
-        html, body, .boot-shell { background: #1b1612; color: #f5ede3; }
-        .boot-bar { background: #2f261f; }
-        .boot-card { background: #251e19; border-color: #3c3027; }
+        html, body { background: #14100d; color: #f5ede3; }
       }
     </style>
   </head>
   <body class="antialiased">
-    <div id="root">
-      <div class="boot-shell" aria-hidden="true">
-        <div class="boot-bar"></div>
-        <div class="boot-card"></div>
-        <div class="boot-card"></div>
-        <div class="boot-card"></div>
-      </div>
-    </div>
+    <div id="root"></div>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>

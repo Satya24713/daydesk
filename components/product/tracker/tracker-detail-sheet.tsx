@@ -1,9 +1,10 @@
 "use client";
 
-import { memo, useEffect } from "react";
+import { memo, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import {
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Flame,
@@ -13,7 +14,8 @@ import {
   Plus,
 } from "lucide-react";
 import { haptic } from "@/lib/haptics";
-import { SheetSelect } from "@/components/ui/native-pickers";
+import { safeTimeZone } from "@/lib/dates";
+import { SheetSelect, SheetStepProvider, SheetStepRoot, SheetStepSlot } from "@/components/ui/native-pickers";
 import {
   entryTimestamp,
   isMetricPinned,
@@ -301,6 +303,49 @@ export const TrackerControlsBar = memo(function TrackerControlsBar({
   );
 });
 
+type EntryMonthGroup = {
+  key: string;
+  label: string;
+  items: MetricEntry[];
+};
+
+function groupEntriesByMonth(entries: MetricEntry[], timezone: string): EntryMonthGroup[] {
+  const safeTz = safeTimeZone(timezone);
+  const keyFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: safeTz,
+    year: "numeric",
+    month: "2-digit",
+  });
+  const labelFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: safeTz,
+    month: "long",
+    year: "numeric",
+  });
+  const groups: EntryMonthGroup[] = [];
+  const byKey = new Map<string, EntryMonthGroup>();
+
+  for (const entry of entries) {
+    const date = new Date(entryTimestamp(entry));
+    let key = "unknown";
+    let label = "Unknown date";
+    if (!Number.isNaN(date.getTime())) {
+      const parts = keyFmt.formatToParts(date);
+      const year = parts.find((p) => p.type === "year")?.value ?? "0000";
+      const month = parts.find((p) => p.type === "month")?.value ?? "00";
+      key = `${year}-${month}`;
+      label = labelFmt.format(date);
+    }
+    let group = byKey.get(key);
+    if (!group) {
+      group = { key, label, items: [] };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    group.items.push(entry);
+  }
+  return groups;
+}
+
 const TrackerDetailEntries = memo(function TrackerDetailEntries({
   selected,
   entries,
@@ -312,52 +357,97 @@ const TrackerDetailEntries = memo(function TrackerDetailEntries({
   timezone: string;
   onEditEntry: (metric: Metric, entry: MetricEntry) => void;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
+  const monthGroups = useMemo(
+    () => groupEntriesByMonth(entries, timezone),
+    [entries, timezone],
+  );
+  const [toggledMonths, setToggledMonths] = useState<Record<string, boolean>>({});
+  const latestMonthKey = monthGroups[0]?.key;
+
+  const isMonthExpanded = (key: string) =>
+    key in toggledMonths ? toggledMonths[key] : key === latestMonthKey;
+
+  const toggleMonth = (key: string) => {
+    setToggledMonths((prev) => {
+      const currentlyExpanded = key in prev ? prev[key] : key === latestMonthKey;
+      return { ...prev, [key]: !currentlyExpanded };
+    });
+  };
+
   return (
     <div className="section-card">
-      <div className="entries-header">
-        <h4 className="entries-title">Entries</h4>
-        <span className="entries-count">{entries.length} in this period</span>
-      </div>
-      {entries.length > 0 ? (
-        <div>
-          {entries.slice(0, 50).map((e) => (
-            <div className="entry-row" key={e.id}>
-              <div style={{ minWidth: 0 }}>
-                <div className="entry-time">{entryTime(entryTimestamp(e), timezone)}</div>
-                {(e.notes || e.end_at) && (
-                  <div className="entry-note">
-                    {e.notes || `Started ${entryTime(e.recorded_at, timezone)}`}
-                  </div>
-                )}
-              </div>
-              <div className="entry-right">
-                <span className="entry-val">
-                  {selected.type === "yes_no"
-                    ? e.value
-                      ? "Yes"
-                      : "No"
-                    : `${number(e.value)} ${selected.unit}`}
-                </span>
-                <button
-                  type="button"
-                  className="entry-edit-btn"
-                  aria-label="Edit entry"
-                  onClick={() => onEditEntry(selected, e)}
-                >
-                  <Pencil size={14} />
-                </button>
-              </div>
-            </div>
-          ))}
-          {entries.length > 50 && (
-            <p className="tracker-chart-note">
-              Showing the latest 50 entries. Choose Timeline to see all entries, or narrow the date
-              range.
-            </p>
-          )}
-        </div>
-      ) : (
-        <p className="tracker-no-data">No entries in this period yet.</p>
+      <button
+        type="button"
+        className={`entries-header entries-header-toggle ${collapsed ? "is-collapsed" : ""}`}
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((prev) => !prev)}
+      >
+        <span className="entries-title-wrap">
+          <h4 className="entries-title">Entries</h4>
+          <span className="entries-count tabular">{entries.length} in this period</span>
+        </span>
+        <ChevronDown size={16} className="entries-chevron" aria-hidden="true" />
+      </button>
+      {!collapsed && (
+        monthGroups.length > 0 ? (
+          <div className="entries-month-list">
+            {monthGroups.map((group) => {
+              const expanded = isMonthExpanded(group.key);
+              return (
+                <div className="entries-month-group" key={group.key}>
+                  <button
+                    type="button"
+                    className={`entries-month-header ${expanded ? "" : "is-collapsed"}`}
+                    aria-expanded={expanded}
+                    onClick={() => toggleMonth(group.key)}
+                  >
+                    <span className="entries-month-label">{group.label}</span>
+                    <span className="entries-month-meta">
+                      <span className="entries-month-count tabular">{group.items.length}</span>
+                      <ChevronDown size={14} className="entries-month-chevron" aria-hidden="true" />
+                    </span>
+                  </button>
+                  {expanded && (
+                    <div className="entries-month-body">
+                      {group.items.map((e) => (
+                        <div className="entry-row" key={e.id}>
+                          <div style={{ minWidth: 0 }}>
+                            <div className="entry-time">{entryTime(entryTimestamp(e), timezone)}</div>
+                            {(e.notes || e.end_at) && (
+                              <div className="entry-note">
+                                {e.notes || `Started ${entryTime(e.recorded_at, timezone)}`}
+                              </div>
+                            )}
+                          </div>
+                          <div className="entry-right">
+                            <span className="entry-val">
+                              {selected.type === "yes_no"
+                                ? e.value
+                                  ? "Yes"
+                                  : "No"
+                                : `${number(e.value)} ${selected.unit}`}
+                            </span>
+                            <button
+                              type="button"
+                              className="entry-edit-btn"
+                              aria-label="Edit entry"
+                              onClick={() => onEditEntry(selected, e)}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="tracker-no-data">No entries in this period yet.</p>
+        )
       )}
     </div>
   );
@@ -367,6 +457,7 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
   selected,
   selectedStats,
   selectedEntries,
+  hue,
   detailClosing,
   pinBusyId,
   range,
@@ -403,6 +494,7 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
   selected: Metric;
   selectedStats: MetricStatsResult;
   selectedEntries: MetricEntry[];
+  hue?: number;
   detailClosing: boolean;
   pinBusyId: string | null;
   range: { start: string; end: string };
@@ -452,9 +544,12 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [detailClosing, onClose]);
 
+  const sheetStyle = hue !== undefined ? ({ "--tracker-hue": String(hue) } as CSSProperties) : undefined;
+
   return createPortal(
     <div
       className={`detail-sheet is-open ${detailClosing ? "is-closing" : ""}`}
+      style={sheetStyle}
       role="dialog"
       aria-modal="true"
       aria-label={`${selected.title} details`}
@@ -463,6 +558,8 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
       }}
     >
       <div className={`detail-sheet-frame ${detailClosing ? "is-closing" : ""}`}>
+        <SheetStepProvider>
+        <SheetStepRoot>
         <div className="detail-topbar">
           <button type="button" className="back-btn" aria-label="Back to Trackers" onClick={onClose}>
             <ChevronLeft size={18} />
@@ -678,6 +775,7 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
 
           {chart !== "timeline" && (
             <TrackerDetailEntries
+              key={selected.id}
               selected={selected}
               entries={selectedEntries}
               timezone={timezone}
@@ -685,6 +783,9 @@ export const TrackerDetailSheet = memo(function TrackerDetailSheet({
             />
           )}
         </div>
+        </SheetStepRoot>
+        <SheetStepSlot onCloseSheet={onClose} />
+        </SheetStepProvider>
       </div>
     </div>,
     document.body,

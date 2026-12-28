@@ -32,6 +32,7 @@ import {
   buildScatterData,
   computeChartGoal,
   computeChartYDomain,
+  computeTrackerHueMap,
   defaultGroupingForRange,
   formatGoalLabel,
   loadSavedPeriod,
@@ -428,6 +429,7 @@ export function TrackerPanel({
       totalEntries: total,
     };
   }, [metrics, statsByMetric]);
+  const trackerHues = useMemo(() => computeTrackerHueMap(metrics), [metrics]);
   const insights = useMemo(
     () => computeTrackerInsights(metrics, entries, tasks, timezone, now),
     [metrics, entries, tasks, timezone, now],
@@ -512,6 +514,7 @@ export function TrackerPanel({
                   metric={m}
                   stats={statsByMetric.get(m.id)!}
                   rowIdx={rowIdx}
+                  hue={trackerHues.get(m.id)}
                   isSelected={detailOpen && selected?.id === m.id}
                   isFutureRange={isFutureRange}
                   onSelect={handleSelectMetric}
@@ -525,6 +528,7 @@ export function TrackerPanel({
               selected={selected}
               selectedStats={selectedStats}
               selectedEntries={selectedEntries}
+              hue={trackerHues.get(selected.id)}
               detailClosing={detailClosing}
               pinBusyId={pinBusyId}
               range={range}

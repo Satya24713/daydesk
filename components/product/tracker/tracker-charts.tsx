@@ -34,29 +34,31 @@ import {
   type SeriesPoint,
 } from "@/lib/tracker-helpers";
 
+const METRIC_CHART_ACCENT = "var(--metric-accent, " + CHART_ACCENT + ")";
+const METRIC_CHART_ACCENT_SOFT = "var(--metric-accent-bar-soft, " + CHART_ACCENT_SOFT + ")";
 const LINE_CURSOR_STYLE = {
   stroke: "var(--border-strong)",
   strokeWidth: 1,
   strokeDasharray: "3 3",
 };
-const BAR_CURSOR_STYLE = { fill: "var(--accent-soft)" };
+const BAR_CURSOR_STYLE = { fill: "var(--metric-accent-soft, var(--accent-soft))" };
 const SCATTER_CURSOR_STYLE = {
   stroke: "var(--border-strong)",
   strokeDasharray: "3 3",
 };
 const AREA_DOT_STYLE = {
   r: 4,
-  fill: CHART_ACCENT,
+  fill: METRIC_CHART_ACCENT,
   stroke: "var(--bg-surface)",
   strokeWidth: 2,
 };
 const AREA_ACTIVE_DOT_STYLE = {
   r: 6.5,
-  fill: CHART_ACCENT,
+  fill: METRIC_CHART_ACCENT,
   stroke: "var(--bg-surface)",
   strokeWidth: 2.5,
   style: {
-    filter: "drop-shadow(0 0 6px var(--motion-ai-glow))",
+    filter: "drop-shadow(0 0 6px var(--metric-accent-glow, var(--motion-ai-glow)))",
   },
 };
 const BAR_RADIUS: [number, number, number, number] = [8, 8, 2, 2];
@@ -238,7 +240,7 @@ export const TrackerHeatmap = memo(function TrackerHeatmap({
                           ? "var(--bg-subtle)"
                           : p.value < 0
                             ? `rgba(220, 38, 38, ${intensity})`
-                            : `rgba(var(--accent-rgb), ${intensity})`,
+                            : `hsl(var(--tracker-hue, 28) 74% var(--metric-heatmap-l, 48%) / ${intensity})`,
                     }}
                   >
                     <span>{Number(p.date.slice(-2))}</span>
@@ -394,8 +396,8 @@ export const TrackerChart = memo(function TrackerChart({
           <AreaChart data={series} margin={effectiveMargin}>
             <defs>
               <linearGradient id={areaGradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={CHART_ACCENT} stopOpacity={0.24} />
-                <stop offset="100%" stopColor={CHART_ACCENT} stopOpacity={0} />
+                <stop offset="0%" stopColor={METRIC_CHART_ACCENT} stopOpacity={0.26} />
+                <stop offset="100%" stopColor={METRIC_CHART_ACCENT} stopOpacity={0} />
               </linearGradient>
             </defs>
             <CartesianGrid
@@ -433,7 +435,7 @@ export const TrackerChart = memo(function TrackerChart({
               dataKey="value"
               name={metricTitle}
               type="monotone"
-              stroke={CHART_ACCENT}
+              stroke={METRIC_CHART_ACCENT}
               strokeWidth={2.5}
               fill={`url(#${areaGradId})`}
               dot={AREA_DOT_STYLE}
@@ -488,7 +490,7 @@ export const TrackerChart = memo(function TrackerChart({
                 return (
                   <Cell
                     key={point.date}
-                    fill={met ? CHART_ACCENT : CHART_ACCENT_SOFT}
+                    fill={met ? METRIC_CHART_ACCENT : METRIC_CHART_ACCENT_SOFT}
                   />
                 );
               })}
@@ -528,7 +530,7 @@ export const TrackerChart = memo(function TrackerChart({
             />
             <Scatter
               data={scatterData}
-              fill={CHART_ACCENT}
+              fill={METRIC_CHART_ACCENT}
               isAnimationActive={false}
             />
           </ScatterChart>
@@ -559,7 +561,7 @@ export const TrackerChart = memo(function TrackerChart({
             <Bar
               dataKey="count"
               name="Entries"
-              fill={CHART_ACCENT}
+              fill={METRIC_CHART_ACCENT}
               radius={BAR_RADIUS}
               maxBarSize={32}
               isAnimationActive={false}

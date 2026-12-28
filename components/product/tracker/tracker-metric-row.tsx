@@ -1,6 +1,6 @@
 "use client";
 
-import { memo } from "react";
+import { memo, type CSSProperties } from "react";
 import { Pin, Plus } from "lucide-react";
 import { staggerStyle } from "@/lib/motion";
 import { isMetricPinned, metricStats, metricUnit, type Metric } from "@/lib/tracking";
@@ -83,6 +83,7 @@ export const TrackerMetricRow = memo(function TrackerMetricRow({
   metric: m,
   stats: s,
   rowIdx,
+  hue,
   isSelected,
   isFutureRange,
   onSelect,
@@ -91,6 +92,7 @@ export const TrackerMetricRow = memo(function TrackerMetricRow({
   metric: Metric;
   stats: MetricStatsResult;
   rowIdx: number;
+  hue?: number;
   isSelected: boolean;
   isFutureRange: boolean;
   onSelect: (id: string) => void;
@@ -124,10 +126,15 @@ export const TrackerMetricRow = memo(function TrackerMetricRow({
   const segFilled = Math.round((s.goalCompletion / 100) * segCount);
   const pinned = isMetricPinned(m);
 
+  const rowStyle = {
+    ...staggerStyle(rowIdx),
+    ...(hue !== undefined ? { "--tracker-hue": String(hue) } : {}),
+  } as CSSProperties;
+
   return (
     <div
       role="listitem"
-      style={staggerStyle(rowIdx)}
+      style={rowStyle}
       className={`tk-row tk-row-stagger ${s.goalMet ? "is-reached" : ""} ${pinned ? "is-featured" : ""} ${isSelected ? "is-selected" : ""}`}
     >
       <button

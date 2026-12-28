@@ -523,3 +523,22 @@ test("safeMessages, safeAssistantResult, and safeWorkspaceData preserve tool_tra
     auto_delete: false,
   });
 });
+
+test("safeAssistantResult preserves auto-apply flags and linkedTrackers", () => {
+  const res = safeAssistantResult({
+    id: "m_auto_1",
+    reply: "Added your task.",
+    applied: true,
+    auto_applied: 1,
+    can_undo: 1,
+    linkedTrackers: [
+      { taskId: "t1", metricId: "m1" },
+      { taskId: "", metricId: "m2" },
+    ],
+    actions: [{ type: "create_task", title: "Review notes" }],
+  });
+  assert.equal(res.applied, true);
+  assert.equal(res.auto_applied, true);
+  assert.equal(res.can_undo, true);
+  assert.deepEqual(res.linkedTrackers, [{ taskId: "t1", metricId: "m1" }]);
+});

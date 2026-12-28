@@ -300,6 +300,16 @@ public class ChatPipelineRegressionTest {
         assertTrue(p.contains("LIVE SELF-TESTS"));
         String tools = AssistantPromptSupport.buildGeminiTools().toString();
         assertTrue(tools.contains("EmbeddingGemma 2"));
+
+        // All three system prompts share the exact canonical action schemas so they cannot drift.
+        String coreSchemas = AssistantPromptSupport.buildActionSchemasBlock(false);
+        String fullSchemas = AssistantPromptSupport.buildActionSchemasBlock(true);
+        assertTrue(AndroidBridge.STATIC_SYSTEM_PROMPT.contains(AssistantPromptSupport.CORE_ACTION_TYPES));
+        assertTrue(AndroidBridge.STATIC_SYSTEM_PROMPT.contains(coreSchemas));
+        assertTrue(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT.contains(AssistantPromptSupport.ALL_ACTION_TYPES));
+        assertTrue(AndroidBridge.NATIVE_TOOLS_SYSTEM_PROMPT.contains(fullSchemas));
+        assertTrue(AssistantPromptSupport.DEBUG_WEB_PROXY_SYSTEM_PROMPT.contains(AssistantPromptSupport.ALL_ACTION_TYPES));
+        assertTrue(AssistantPromptSupport.DEBUG_WEB_PROXY_SYSTEM_PROMPT.contains(fullSchemas));
     }
 
     @Test
@@ -327,7 +337,9 @@ public class ChatPipelineRegressionTest {
 
     @Test
     public void databaseV17AndToolTraceSanitizationAndRecordingWork() throws Exception {
-        assertEquals(17, DatabaseHelper.DATABASE_VERSION);
+        assertTrue(
+                "DATABASE_VERSION must remain >= 17 (found " + DatabaseHelper.DATABASE_VERSION + ")",
+                DatabaseHelper.DATABASE_VERSION >= 17);
         assertEquals("[]", DatabaseHelper.sanitizeToolTraceJson(""));
         assertEquals("[]", DatabaseHelper.sanitizeToolTraceJson("{broken"));
 
@@ -360,6 +372,31 @@ public class ChatPipelineRegressionTest {
         assertEquals("done", sanitized.getJSONObject(0).getString("status"));
         assertFalse(sanitized.getJSONObject(0).has("durationMs"));
         assertTrue(sanitized.getJSONObject(0).getString("summary").length() <= 160);
+    }
+
+    @Test
+    public void subtaskBooleanParsingAndChecklistExtractionWork() throws Exception {
+        assertTrue(DatabaseHelper.parseSubtaskDone(Boolean.TRUE));
+        assertTrue(DatabaseHelper.parseSubtaskDone(1));
+        assertTrue(DatabaseHelper.parseSubtaskDone("true"));
+        assertTrue(DatabaseHelper.parseSubtaskDone("TRUE"));
+        assertTrue(DatabaseHelper.parseSubtaskDone("1"));
+        assertTrue(DatabaseHelper.parseSubtaskDone("yes"));
+        assertFalse(DatabaseHelper.parseSubtaskDone(Boolean.FALSE));
+        assertFalse(DatabaseHelper.parseSubtaskDone(0));
+        assertFalse(DatabaseHelper.parseSubtaskDone("false"));
+        assertFalse(DatabaseHelper.parseSubtaskDone("0"));
+        assertFalse(DatabaseHelper.parseSubtaskDone(null));
+
+        DatabaseHelper.ExtractedNoteSubtasks parsed =
+                DatabaseHelper.extractChecklistSubtasksFromNotes(
+                        "Overview\nSubtasks:\n- [ ] Draft outline\n* [x] Share link");
+        assertEquals("Overview", parsed.cleanedNotes);
+        assertEquals(2, parsed.subtasks.length());
+        assertEquals("Draft outline", parsed.subtasks.getJSONObject(0).getString("title"));
+        assertFalse(parsed.subtasks.getJSONObject(0).getBoolean("done"));
+        assertEquals("Share link", parsed.subtasks.getJSONObject(1).getString("title"));
+        assertTrue(parsed.subtasks.getJSONObject(1).getBoolean("done"));
     }
 
     @Test

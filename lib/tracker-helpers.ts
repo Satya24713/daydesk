@@ -318,6 +318,61 @@ export function buildHeatmapMonths<T extends SeriesPoint>(dailySeries: T[]) {
   return groups;
 }
 
+const SEMANTIC_TRACKER_HUES: [RegExp, number][] = [
+  [/water|hydrat|drink|fluid/i, 204],
+  [/sleep|rest|nap|bed/i, 246],
+  [/code|coding|deep work|focus|work|study|program/i, 272],
+  [/walk|run|step|workout|gym|exercise|cardio|cycle|bike|fit/i, 16],
+  [/read|book|journal|write|note/i, 154],
+  [/meditat|mindful|breath|calm|yoga/i, 178],
+  [/coffee|caffeine|tea/i, 30],
+  [/mood|energy|happy|gratitude/i, 42],
+  [/expense|spend|money|save|budget/i, 138],
+  [/heart|health|medicine|vitamin|pill/i, 348],
+];
+
+function hashTrackerHue(seed: string): number {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (Math.imul(hash, 31) + seed.charCodeAt(i)) >>> 0;
+  }
+  return hash % 360;
+}
+
+/**
+ * Assigns each tracker a unique, deterministic HSL hue (0..359) using
+ * semantic seeds plus golden-angle spreading so no two trackers share a bar color.
+ */
+export function computeTrackerHueMap(metrics: Metric[]): Map<string, number> {
+  const result = new Map<string, number>();
+  const used: number[] = [];
+  const minGap = Math.min(34, Math.floor(280 / Math.max(1, metrics.length)));
+
+  for (const m of metrics) {
+    const label = `${m.title} ${m.category || ""}`.trim();
+    const semantic = SEMANTIC_TRACKER_HUES.find(([re]) => re.test(label));
+    let candidate = semantic ? semantic[1] : hashTrackerHue(m.id || m.title);
+
+    for (let attempt = 0; attempt < 360; attempt += 1) {
+      let distinct = true;
+      for (let i = 0; i < used.length; i += 1) {
+        const diff = Math.abs(used[i] - candidate);
+        if (Math.min(diff, 360 - diff) < minGap) {
+          distinct = false;
+          break;
+        }
+      }
+      if (distinct) break;
+      candidate = (candidate + 137) % 360;
+    }
+
+    used.push(candidate);
+    result.set(m.id, candidate);
+  }
+  return result;
+}
+
+
 export function buildScatterData(
   selectedEntries: MetricEntry[],
   timezone: string,

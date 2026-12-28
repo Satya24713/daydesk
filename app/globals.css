@@ -136,7 +136,7 @@ input:focus-visible,
 textarea:focus-visible,
 select:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: none;
 }
 input[type="checkbox"]:focus-visible,
 input[type="radio"]:focus-visible {
@@ -1257,23 +1257,6 @@ select {
   min-width: 30px;
   min-height: 30px;
 }
-.loading-state > div {
-  height: 64px;
-  background: #f0f3f8;
-  border-radius: var(--radius-sm);
-  margin: 14px 0;
-  animation: pulse 1.5s ease-in-out infinite;
-}
-.loading-state > div:nth-child(2) {
-  width: 88%;
-}
-.loading-state > div:nth-child(3) {
-  width: 70%;
-}
-.loading-state p {
-  font-size: var(--text-body);
-  color: #909eba;
-}
 .error-state {
   padding: 35px;
   background: var(--bg-surface);
@@ -1641,43 +1624,6 @@ select {
   }
   .workspace-footer > span:last-child {
     display: none;
-  }
-  .mobile-nav {
-    display: flex;
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    z-index: var(--z-header);
-    border-top: 1px solid #e1e6ee;
-    background: var(--bg-surface);
-    padding: 9px 10px max(9px, env(safe-area-inset-bottom));
-    justify-content: space-around;
-    align-items: center;
-    box-shadow: 0 -5px 25px #1f304805;
-  }
-  .mobile-nav > button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    color: #929eb5;
-    min-width: 55px;
-    min-height: 48px;
-    font-size: var(--text-micro);
-  }
-  .mobile-nav > button.active {
-    color: #4565be;
-  }
-  .mobile-nav > button.mobile-add {
-    min-width: 46px;
-    min-height: 46px;
-    border-radius: var(--radius-lg);
-    background: #294cdd;
-    color: var(--primary-foreground);
-    box-shadow: 0 3px 8px #294cdd25;
-    margin: -10px 3px 0;
   }
   .assistant-panel.mobile-open {
     width: 100%;

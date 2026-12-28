@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Metric } from "@/lib/tracking";
 import { haptic } from "@/lib/haptics";
+import { TrackerIcon } from "./tracker-icon-picker";
 
 export function QuickHabitsStrip({
   metrics,
@@ -69,8 +70,8 @@ export function QuickHabitsStrip({
           onScroll={syncScroll}
         >
           {metrics.map((m) => {
-            const isInterval = m.type === "time_interval";
-            const isYesNo = m.type === "yes_no";
+            const showUnit =
+              m.type !== "time_interval" && m.type !== "yes_no" && Boolean(m.unit);
             return (
               <button
                 key={m.id}
@@ -82,23 +83,11 @@ export function QuickHabitsStrip({
                   onLog(m);
                 }}
               >
-                {isInterval ? (
-                  <>
-                    <Clock size={13} className="plus-amt" aria-hidden="true" />
-                    <span>{m.title}</span>
-                  </>
-                ) : isYesNo ? (
-                  <>
-                    <span className="plus-amt" aria-hidden="true">✓</span>
-                    <span>{m.title}</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="plus-amt" aria-hidden="true">+</span>
-                    <span>{m.title}</span>
-                    {m.unit && <span className="unit">{m.unit}</span>}
-                  </>
-                )}
+                <span className="plus-amt inline-flex items-center justify-center" aria-hidden="true">
+                  <TrackerIcon icon={m.icon} metric={m} size={14} />
+                </span>
+                <span>{m.title}</span>
+                {showUnit && <span className="unit">{m.unit}</span>}
               </button>
             );
           })}

@@ -7,6 +7,12 @@ const eslintConfig = defineConfig([
   globalIgnores([
     "dist/**",
     "android/**",
+    ".agent/**",
+    ".agents/**",
+    ".serena/**",
+    ".skylos/**",
+    ".fallow/**",
+    ".impeccable/**",
     ".sites-runtime/**",
     ".next/**",
     ".vinext/**",

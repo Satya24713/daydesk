@@ -286,7 +286,7 @@
 }
 
 .mobile-nav > button.mobile-add:hover {
-  transform: translate3d(0, -26px, 0) scale(1.04);
+  transform: translate3d(0, -30px, 0) scale(1.04);
 }
 
 .mobile-nav > button.mobile-add:hover::after,
@@ -301,7 +301,7 @@
 }
 
 .mobile-nav > button.mobile-add:active {
-  transform: translate3d(0, -22px, 0) scale(0.93);
+  transform: translate3d(0, -26px, 0) scale(0.93);
   transition-duration: var(--motion-instant);
 }
 
@@ -1187,6 +1187,136 @@
 
 .mobile-nav > button:not(.mobile-add):active {
   transform: scale(0.92);
+}
+
+/* Per-icon micro-animations on bottom nav tap/navigation (260–340ms crisp 2D choreography) */
+.nav-tab-svg {
+  overflow: visible;
+}
+
+/* Today (Sun): crisp 45deg ray rotation + subtle core pulse */
+.nav-tab-sun.is-nav-anim .nav-sun-rays {
+  transform-origin: 12px 12px;
+  animation: navSunRaysSpin 340ms cubic-bezier(0.22, 1.16, 0.36, 1) both;
+}
+
+.nav-tab-sun.is-nav-anim .nav-sun-core {
+  transform-origin: 12px 12px;
+  animation: navSunCorePop 280ms cubic-bezier(0.22, 1.16, 0.36, 1) both;
+}
+
+/* Upcoming (Calendar): crisp 2D spring settle + staggered date-dot pop-in */
+.nav-tab-cal.is-nav-anim .nav-cal-body {
+  transform-origin: 12px 12px;
+  animation: navCalBounce 280ms cubic-bezier(0.22, 1.16, 0.36, 1) both;
+}
+
+.nav-tab-cal.is-nav-anim .nav-cal-pins {
+  transform-origin: 12px 3.5px;
+  animation: navCalPinsTap 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.nav-tab-cal.is-nav-anim .nav-cal-dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: navCalDotPop 220ms cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+.nav-tab-cal.is-nav-anim .nav-cal-dot-1 { animation-delay: 20ms; }
+.nav-tab-cal.is-nav-anim .nav-cal-dot-2 { animation-delay: 48ms; }
+.nav-tab-cal.is-nav-anim .nav-cal-dot-3 { animation-delay: 76ms; }
+.nav-tab-cal.is-nav-anim .nav-cal-dot-4 { animation-delay: 104ms; }
+.nav-tab-cal.is-nav-anim .nav-cal-dot-5 { animation-delay: 132ms; }
+.nav-tab-cal.is-nav-anim .nav-cal-dot-6 { animation-delay: 160ms; }
+
+/* Tracker (Chart): staggered 5-bar spring wave + fast trendline trace */
+.nav-tab-chart.is-nav-anim .nav-chart-area {
+  animation: navChartAreaIn 280ms ease-out 40ms both;
+}
+
+.nav-tab-chart.is-nav-anim .nav-chart-bar {
+  transform-origin: center 21px;
+  animation: navChartBarRise 290ms cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+
+.nav-tab-chart.is-nav-anim .nav-chart-bar-1 { animation-delay: 0ms; }
+.nav-tab-chart.is-nav-anim .nav-chart-bar-2 { animation-delay: 22ms; }
+.nav-tab-chart.is-nav-anim .nav-chart-bar-3 { animation-delay: 44ms; }
+.nav-tab-chart.is-nav-anim .nav-chart-bar-4 { animation-delay: 66ms; }
+.nav-tab-chart.is-nav-anim .nav-chart-bar-5 { animation-delay: 88ms; }
+
+.nav-tab-chart.is-nav-anim .nav-chart-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  animation: navChartLineTrace 310ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Journal (Book): natural half-open unfold with right-page follow-through */
+.nav-tab-book.is-nav-anim .nav-book-left {
+  transform-origin: 12px 12px;
+  animation: navBookOpen 300ms cubic-bezier(0.22, 1.14, 0.36, 1) both;
+}
+
+.nav-tab-book.is-nav-anim .nav-book-right {
+  transform-origin: 12px 12px;
+  animation: navBookOpen 300ms cubic-bezier(0.22, 1.14, 0.36, 1) 35ms both;
+}
+
+@keyframes navSunRaysSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(45deg); }
+}
+
+@keyframes navSunCorePop {
+  0% { transform: scale(0.86); }
+  55% { transform: scale(1.07); }
+  100% { transform: scale(1); }
+}
+
+@keyframes navCalBounce {
+  0% { transform: translateY(1px) scale(0.94); }
+  55% { transform: translateY(-1.2px) scale(1.04); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+@keyframes navCalPinsTap {
+  0% { transform: translateY(0.8px); }
+  50% { transform: translateY(-0.8px); }
+  100% { transform: translateY(0); }
+}
+
+@keyframes navCalDotPop {
+  0% { opacity: 0; transform: scale(0.3); }
+  70% { opacity: 1; transform: scale(1.18); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes navChartAreaIn {
+  0% { opacity: 0; }
+  100% { opacity: 0.26; }
+}
+
+@keyframes navChartBarRise {
+  0% { transform: scaleY(0.45); }
+  65% { transform: scaleY(1.07); }
+  100% { transform: scaleY(1); }
+}
+
+@keyframes navChartLineTrace {
+  0% { stroke-dashoffset: 1; }
+  100% { stroke-dashoffset: 0; }
+}
+
+@keyframes navBookOpen {
+  0% { transform: scaleX(0.62) translateY(0.6px); }
+  65% { transform: scaleX(1.04) translateY(-0.4px); }
+  100% { transform: scaleX(1) translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-tab-svg.is-nav-anim * {
+    animation: none !important;
+  }
 }
 
 /* ---------- Today toolbar, task check & quick habits ---------- */
@@ -2306,26 +2436,43 @@
   min-width: 0;
 }
 
-/* ---------- Wave 5A: Sliding Pill Indicator on .mobile-nav ---------- */
+/* ---------- Wave 5A: Text-Length Active Indicator on .mobile-nav ---------- */
 @media (max-width: 1050px) {
   .mobile-nav {
     --pager-progress: 0;
     --pager-slot: 0;
   }
 
-  .mobile-nav::after {
+  .mobile-nav > button:not(.mobile-add) > span {
+    position: relative;
+    display: inline-block;
+    padding-bottom: 5px;
+  }
+
+  .mobile-nav > button:not(.mobile-add) > span::after {
     content: "";
     position: absolute;
-    bottom: calc(4px + env(safe-area-inset-bottom));
-    left: 6px;
-    width: calc((100% - 12px) / 5);
+    left: 0;
+    right: 0;
+    bottom: 0;
     height: 3px;
     border-radius: var(--radius-pill);
-    background: var(--accent, var(--accent));
+    background: var(--accent);
     pointer-events: none;
-    transition: transform 260ms var(--motion-ease-out);
-    transform: translate3d(calc(var(--pager-slot, 0) * 100%), 0, 0) scaleX(0.45);
-    opacity: 0.9;
+    opacity: 0;
+    transform: scaleX(0);
+    transform-origin: center;
+    transition:
+      transform 220ms var(--motion-ease-out),
+      opacity 180ms var(--motion-ease-out);
+  }
+
+  .mobile-nav > button:not(.mobile-add).active > span::after {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  :root[data-theme="dark"] .mobile-nav > button:not(.mobile-add).active > span::after {
+    box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.38);
   }
 }
 
@@ -2362,24 +2509,57 @@
   }
 }
 
-@keyframes taskReopenLift {
-  0% {
-    opacity: 0.86;
-    transform: translate3d(0, 0, 0);
+@keyframes taskCapsuleFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+    visibility: visible;
   }
-  100% {
+  to {
     opacity: 1;
-    transform: translate3d(0, -2px, 0);
+    transform: scale(1);
+    visibility: visible;
   }
 }
+
+
 
 .task-row .check-target {
   position: relative;
 }
 
+/* Capsule base transition: 200ms ease-in-out opacity + subtle scale, no display toggling */
+.task-capsule-list [data-swipe-row],
+.completed-surface [data-swipe-row],
+#upcomingView .up-day-list [data-swipe-row] {
+  opacity: 1;
+  transform: scale(1);
+  visibility: visible;
+  transition:
+    opacity 200ms ease-in-out,
+    transform 200ms ease-in-out,
+    visibility 0ms linear 0ms;
+}
+
+.task-capsule-list [data-swipe-row]:has(.task-row.is-completing),
+.task-capsule-list [data-swipe-row][data-strike-committing="true"],
+.completed-surface [data-swipe-row]:has(.task-row.is-reopening),
+.completed-surface [data-swipe-row][data-strike-committing="true"],
+#upcomingView .up-day-list [data-swipe-row]:has(.task-row.is-completing),
+#upcomingView .up-day-list [data-swipe-row]:has(.task-row.is-reopening),
+#upcomingView .up-day-list [data-swipe-row][data-strike-committing="true"] {
+  opacity: 0;
+  transform: scale(0.97);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 200ms ease-in-out,
+    transform 200ms ease-in-out,
+    visibility 0ms linear 200ms;
+}
+
 .task-row.is-completing {
-  transition: transform 220ms var(--motion-ease-out), opacity 220ms var(--motion-ease-out);
-  transform: scale(0.985);
+  pointer-events: none;
 }
 
 .task-row.is-completing .task-check {
@@ -2404,7 +2584,7 @@
 
 .task-row .task-title {
   position: relative;
-  display: inline-block;
+  display: block;
 }
 
 .task-row.is-completing .task-title {
@@ -2427,7 +2607,7 @@
 }
 
 .task-row.is-reopening {
-  animation: taskReopenLift 180ms var(--motion-ease-out) forwards;
+  pointer-events: none;
 }
 
 .task-row.is-reopening .task-check {
@@ -2442,19 +2622,119 @@
   transition: color 150ms ease;
 }
 
+/* ---------- Task Completion Fade In / Fade Out (200ms ease-in-out) ---------- */
+@keyframes completedGroupEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.completed-group {
+  animation: completedGroupEnter 200ms ease-in-out both;
+}
+
+.completed-surface [data-swipe-row]:has(.task-row.is-entering-completed) {
+  animation: taskCapsuleFadeIn 200ms ease-in-out both;
+}
+
+.task-capsule-list [data-swipe-row]:has(.task-row.is-entering-active) {
+  animation: taskCapsuleFadeIn 200ms ease-in-out both;
+}
+
+
+
 @media (prefers-reduced-motion: reduce) {
   .tab-pager-track,
-  .mobile-nav::after,
-  .st-tabs-thumb {
+  .mobile-nav > button:not(.mobile-add) > span::after,
+  .st-tabs-thumb,
+  .task-capsule-list [data-swipe-row],
+  .completed-surface [data-swipe-row],
+  #upcomingView .up-day-list [data-swipe-row] {
     transition: none !important;
   }
+  .task-row.is-completing,
   .task-row.is-completing .check-target::after,
   .task-row.is-completing .task-title::after,
-  .task-row.is-reopening {
+  .task-row.is-reopening,
+  .task-row.is-entering-completed,
+  .task-row.is-entering-active,
+  .completed-surface [data-swipe-row]:has(.task-row.is-entering-completed),
+  .task-capsule-list [data-swipe-row]:has(.task-row.is-entering-active),
+  .completed-group,
+  .sheet-step-enter,
+  .sheet-step-return,
+  .cal-month-slide-next,
+  .cal-month-slide-prev {
     animation: none !important;
   }
   .task-row.is-completing .check-target::after,
   .task-row.is-completing .task-title::after {
     opacity: 0;
   }
+}
+
+/* ---------- Sheet Step & Calendar Month Slide Transitions ---------- */
+@keyframes sheetStepSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheetStepRootReturn {
+  from {
+    opacity: 0.45;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes calMonthSlideNext {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes calMonthSlidePrev {
+  from {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sheet-step-enter {
+  animation: sheetStepSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sheet-step-return {
+  animation: sheetStepRootReturn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cal-month-slide-next {
+  animation: calMonthSlideNext 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.cal-month-slide-prev {
+  animation: calMonthSlidePrev 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

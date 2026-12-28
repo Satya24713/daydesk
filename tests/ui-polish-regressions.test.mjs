@@ -4,9 +4,9 @@ import fs from "node:fs";
 
 test("UI polish regressions: nav notch, voice overlay, chat header, upcoming, journal, settings, toast", () => {
   const workspace = fs.readFileSync("components/workspace.tsx", "utf8");
-  // Concentric bottom-nav notch SVG (R=33 centered at (58, 11))
-  assert.match(workspace, /viewBox="0 0 116 48"/);
-  assert.match(workspace, /A33 33 0 0 0 91 10\.62/);
+  // Concentric circular bottom-nav notch SVG (104x48, exact 4px gap around 56px FAB)
+  assert.match(workspace, /viewBox="0 0 104 48"/);
+  assert.match(workspace, /A32 32 0 0 0 83\.65 10\.73/);
   // Toast supports left/right/bottom swipe-to-dismiss
   assert.match(workspace, /swipeDirections=\{\["left", "right", "bottom"\]\}/);
   // Search note clicks route to JournalView full-screen reader (no legacy JournalEditor modal)

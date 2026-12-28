@@ -10,12 +10,37 @@ const INTERACTIVE_SELECTOR =
   'button, [role="button"], [role="tab"], [role="option"], input[type="checkbox"], a';
 const GLOBAL_HAPTIC_DEBOUNCE_MS = 150;
 const SELECTION_MIN_INTERVAL_MS = 22;
+const HAPTICS_STORAGE_KEY = "daydesk_haptics_enabled";
 
 let lastHapticAt = 0;
 let lastSelectionAt = 0;
+let cachedHapticsEnabled: boolean | null = null;
+
+export function readHapticsEnabled(): boolean {
+  if (cachedHapticsEnabled !== null) return cachedHapticsEnabled;
+  if (typeof window === "undefined") return true;
+  try {
+    const raw = window.localStorage.getItem(HAPTICS_STORAGE_KEY);
+    cachedHapticsEnabled = raw !== "0" && raw !== "false";
+    return cachedHapticsEnabled;
+  } catch {
+    return true;
+  }
+}
+
+export function saveHapticsEnabled(enabled: boolean): void {
+  cachedHapticsEnabled = enabled;
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(HAPTICS_STORAGE_KEY, enabled ? "1" : "0");
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+}
 
 export function haptic(style: HapticStyle = "light"): void {
   if (typeof window === "undefined") return;
+  if (!readHapticsEnabled()) return;
   const now = Date.now();
   if (style === "selection") {
     if (now - lastSelectionAt < SELECTION_MIN_INTERVAL_MS) return;
